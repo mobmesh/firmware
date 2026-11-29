@@ -41,6 +41,8 @@ bool     modRadioChannelsActive();             // the second channel is on and n
 bool     modRadioCanRetune();                  // false while a packet is arriving, waiting or being sent, or a receive owner is armed
 bool     modRadioTune(uint8_t channel);
 uint8_t  modRadioChannelNow();
+const ModRadioChannel* modRadioChannelInfo(uint8_t channel);
+void     modRadioChannelsAdopt(uint8_t channel);   // the ULP left the chip listening on this channel
 uint32_t modRadioChannelRecv(uint8_t channel);
 uint32_t modRadioChannelSent(uint8_t channel);
 uint32_t modRadioSettingsGen();                // changes whenever something outside the channel code sets radio parameters

@@ -1,0 +1,356 @@
+#include <Arduino.h>
+#include "MediaMeshUlp.h"
+#include <helpers/CoreIntegration.h>
+
+static MmUlpStats stats;
+const MmUlpStats& mmUlpStats() { return stats; }
+
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(MOBMESH_HAS_SX1262) && defined(P_LORA_NSS) && defined(P_LORA_SCLK) \
+    && defined(P_LORA_MOSI) && defined(P_LORA_MISO) && defined(P_LORA_BUSY) && defined(P_LORA_DIO_1)
+#include <soc/rtc_io_reg.h>
+#include <driver/rtc_io.h>
+#include <driver/gpio.h>
+#include <esp_sleep.h>
+#include <ulp_common.h>
+#include <esp32s3/ulp.h>
+
+// RTC slow memory words: program at 0x400, data at 0x700; rx-duty-cycle's FEM gate keeps 0x780 and up.
+#define ULP_PROG 0x400
+#define D_BASE   0x700
+enum { D_RUN, D_BUSY, D_CH, D_LEFT, D_HOLD, D_SWAPS, D_WOKE, D_VIS0, D_VIS1, D_HOLDMAX, D_RX0, D_RX1, D_CNT, D_PHASE, D_HOLDS, D_TICKS };
+#define D_IRQS   (D_BASE + 16)
+#define D_S0     (D_BASE + 24)
+#define D_S1     (D_BASE + 64)
+#define SCRIPT_WORDS 40
+
+extern int _rtc_force_slow_end;
+static bool loaded;
+static uint32_t overhead_us;   // measured: each tick runs this much past the timer period
+static const gpio_num_t pins_out[] = {(gpio_num_t)P_LORA_NSS, (gpio_num_t)P_LORA_SCLK, (gpio_num_t)P_LORA_MOSI};
+static const gpio_num_t pins_in[] = {(gpio_num_t)P_LORA_MISO, (gpio_num_t)P_LORA_BUSY, (gpio_num_t)P_LORA_DIO_1};
+
+static inline volatile uint32_t* rtcWord(uint32_t w) { return RTC_SLOW_MEM + w; }
+static inline uint32_t data(int i) { return *rtcWord(D_BASE + i) & 0xFFFF; }
+static inline void setData(int i, uint32_t v) { *rtcWord(D_BASE + i) = v; }
+
+bool mmUlpAvailable() {
+  for (gpio_num_t p : pins_out) if (!rtc_gpio_is_valid_gpio(p)) return false;
+  for (gpio_num_t p : pins_in) if (!rtc_gpio_is_valid_gpio(p)) return false;
+  return reinterpret_cast<uintptr_t>(&_rtc_force_slow_end) <= reinterpret_cast<uintptr_t>(rtcWord(ULP_PROG));
+}
+
+enum { L_HALT = 1, L_WAKE, L_DONE, L_CMD, L_BUSY, L_BYTE, L_RUNEND, L_AFTERIRQ, L_AFTERSWAP, L_SWAP, L_TO1, L_LEFT0, L_LEFTSET,
+       L_HOLDHDR, L_HOLDSET, L_CMDGO, L_RE1, L_BYTEEND };
+
+// The SDK reserves no RTC memory for the ULP, so its loader refuses any address: labels are resolved and the words copied here.
+static int place(const ulp_insn_t* in, size_t count, uint32_t base, size_t* placed) {
+  int16_t at[32];
+  for (int16_t& a : at) a = -1;
+  uint32_t real = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (in[i].macro.opcode != OPCODE_MACRO) real++;
+    else if (in[i].macro.sub_opcode == SUB_OPCODE_MACRO_LABEL && in[i].macro.label < 32) at[in[i].macro.label] = real;
+  }
+  if (base + real > D_BASE) return 1;
+  real = 0;
+  int pending = -1;
+  for (size_t i = 0; i < count; i++) {
+    if (in[i].macro.opcode == OPCODE_MACRO) {
+      if (in[i].macro.sub_opcode == SUB_OPCODE_MACRO_BRANCH) pending = in[i].macro.label;
+      continue;
+    }
+    ulp_insn_t x = in[i];
+    if (pending >= 0) {
+      if (pending >= 32 || at[pending] < 0) return 2;
+      int off = at[pending] - (int)real;
+      if (x.b.opcode == OPCODE_BRANCH && x.b.sub_opcode == SUB_OPCODE_B) {
+        if (off > 127 || off < -127) return 3;
+        x.b.offset = off < 0 ? -off : off;
+        x.b.sign = off < 0;
+      } else if (x.bx.opcode == OPCODE_BRANCH && x.bx.sub_opcode == SUB_OPCODE_BX) {
+        x.bx.addr = base + at[pending];
+      } else {
+        return 4;
+      }
+      pending = -1;
+    }
+    memcpy((void*)rtcWord(base + real), &x, sizeof(uint32_t));
+    real++;
+  }
+  *placed = real;
+  return 0;
+}
+
+// One tick: wake the CPU on a finished packet, else count down the visit; at its end hold while a packet is arriving, then retune.
+static bool load() {
+  const uint32_t nss = rtc_io_number_get(pins_out[0]), sck = rtc_io_number_get(pins_out[1]), mosi = rtc_io_number_get(pins_out[2]);
+  const uint32_t miso = rtc_io_number_get(pins_in[0]), busy = rtc_io_number_get(pins_in[1]), dio1 = rtc_io_number_get(pins_in[2]);
+  static ulp_insn_t p[260];
+  size_t n = 0;
+#define ADD(i) do { const ulp_insn_t t_ = i; p[n++] = t_; } while (0)
+#define SET(x) I_WR_REG(RTC_GPIO_OUT_W1TS_REG, RTC_GPIO_OUT_DATA_W1TS_S + (x), RTC_GPIO_OUT_DATA_W1TS_S + (x), 1)
+#define CLR(x) I_WR_REG(RTC_GPIO_OUT_W1TC_REG, RTC_GPIO_OUT_DATA_W1TC_S + (x), RTC_GPIO_OUT_DATA_W1TC_S + (x), 1)
+  const ulp_insn_t head[] = {
+    I_MOVI(R2, D_BASE),
+    I_LD(R0, R2, D_RUN),
+    M_BL(L_HALT, 1),
+    I_MOVI(R0, 1),
+    I_ST(R0, R2, D_BUSY),
+    I_LD(R0, R2, D_TICKS),
+    I_ADDI(R0, R0, 1),
+    I_ST(R0, R2, D_TICKS),
+    I_RD_REG(RTC_GPIO_IN_REG, RTC_GPIO_IN_NEXT_S + dio1, RTC_GPIO_IN_NEXT_S + dio1),
+    M_BG(L_WAKE, 0),
+    I_LD(R0, R2, D_LEFT),
+    I_SUBI(R0, R0, 1),
+    I_ST(R0, R2, D_LEFT),
+    M_BG(L_DONE, 0),
+    I_MOVI(R0, 0),
+    I_ST(R0, R2, D_PHASE),
+    I_MOVI(R1, D_IRQS),
+    M_BX(L_CMD),
+
+    M_LABEL(L_AFTERIRQ),
+    I_MOVI(R2, D_BASE),
+    I_LD(R0, R2, D_RX1),
+    I_ANDI(R0, R0, 0x10),   // header valid: stay until RX done wakes the CPU
+    M_BG(L_HOLDHDR, 0),
+    I_LD(R0, R2, D_RX1),
+    I_ANDI(R0, R0, 0x04),   // preamble detected: stay a few ticks for its header
+    M_BE(L_SWAP, 0),
+    I_LD(R0, R2, D_HOLD),
+    M_BE(L_SWAP, 0),
+    I_SUBI(R0, R0, 1),
+    I_ST(R0, R2, D_HOLD),
+    M_LABEL(L_HOLDHDR),
+    M_LABEL(L_HOLDSET),
+    I_MOVI(R0, 1),
+    I_ST(R0, R2, D_LEFT),
+    I_LD(R0, R2, D_HOLDS),
+    I_ADDI(R0, R0, 1),
+    I_ST(R0, R2, D_HOLDS),
+    M_BX(L_DONE),
+
+    M_LABEL(L_SWAP),
+    I_MOVI(R0, 1),
+    I_ST(R0, R2, D_PHASE),
+    I_LD(R0, R2, D_CH),
+    M_BE(L_TO1, 0),
+    I_MOVI(R0, 0),
+    I_ST(R0, R2, D_CH),
+    I_MOVI(R1, D_S0),
+    M_BX(L_CMD),
+    M_LABEL(L_TO1),
+    I_MOVI(R0, 1),
+    I_ST(R0, R2, D_CH),
+    I_MOVI(R1, D_S1),
+    M_BX(L_CMD),
+
+    M_LABEL(L_AFTERSWAP),
+    I_MOVI(R2, D_BASE),
+    I_LD(R0, R2, D_CH),
+    M_BE(L_LEFT0, 0),
+    I_LD(R0, R2, D_VIS1),
+    M_BX(L_LEFTSET),
+    M_LABEL(L_LEFT0),
+    I_LD(R0, R2, D_VIS0),
+    M_LABEL(L_LEFTSET),
+    I_ST(R0, R2, D_LEFT),
+    I_LD(R0, R2, D_HOLDMAX),
+    I_ST(R0, R2, D_HOLD),
+    I_LD(R0, R2, D_SWAPS),
+    I_ADDI(R0, R0, 1),
+    I_ST(R0, R2, D_SWAPS),
+
+    M_LABEL(L_DONE),
+    I_MOVI(R2, D_BASE),
+    I_MOVI(R0, 0),
+    I_ST(R0, R2, D_BUSY),
+    M_LABEL(L_HALT),
+    I_HALT(),
+
+    M_LABEL(L_WAKE),
+    I_MOVI(R0, 1),
+    I_ST(R0, R2, D_WOKE),
+    I_MOVI(R0, 0),
+    I_ST(R0, R2, D_RUN),
+    I_ST(R0, R2, D_BUSY),
+    I_HALT(),   // no WAKE: one issued while the CPU is up stays latched and ends every later light sleep at once; DIO1 wakes the CPU instead
+
+    // Runs the command list at R1: [count, bytes...], 0 ends; keeps the last two bytes read.
+    M_LABEL(L_CMD),
+    I_LD(R0, R1, 0),
+    I_ADDI(R1, R1, 1),
+    M_BG(L_CMDGO, 0),
+    M_BX(L_RUNEND),
+    M_LABEL(L_CMDGO),
+    I_MOVI(R2, D_BASE + D_CNT),
+    I_ST(R0, R2, 0),
+    M_LABEL(L_BUSY),
+    I_RD_REG(RTC_GPIO_IN_REG, RTC_GPIO_IN_NEXT_S + busy, RTC_GPIO_IN_NEXT_S + busy),
+    M_BG(L_BUSY, 0),
+    CLR(nss),
+    M_LABEL(L_BYTE),
+    I_LD(R2, R1, 0),
+    I_ADDI(R1, R1, 1),
+    I_MOVI(R3, 0),
+  };
+  for (const ulp_insn_t& i : head) p[n++] = i;
+  // SPI mode 0, MSB first: MOSI set while SCK is low, MISO sampled while it is high.
+  for (int bit = 0; bit < 8; bit++) {
+    ADD(I_ANDI(R0, R2, 0x80));
+    ADD(I_BL(3, 1));
+    ADD(SET(mosi));
+    ADD(I_BG(2, 0));
+    ADD(CLR(mosi));
+    ADD(SET(sck));
+    ADD(I_RD_REG(RTC_GPIO_IN_REG, RTC_GPIO_IN_NEXT_S + miso, RTC_GPIO_IN_NEXT_S + miso));
+    ADD(I_LSHI(R3, R3, 1));
+    ADD(I_ORR(R3, R3, R0));
+    ADD(CLR(sck));
+    ADD(I_LSHI(R2, R2, 1));
+  }
+  const ulp_insn_t tail[] = {
+    I_MOVI(R0, D_BASE + D_RX0),
+    I_LD(R2, R0, 1),
+    I_ST(R2, R0, 0),
+    I_ST(R3, R0, 1),
+    I_MOVI(R2, D_BASE + D_CNT),
+    I_LD(R0, R2, 0),
+    I_SUBI(R0, R0, 1),
+    I_ST(R0, R2, 0),
+    M_BL(L_BYTEEND, 1),
+    M_BX(L_BYTE),
+    M_LABEL(L_BYTEEND),
+    SET(nss),
+    M_BX(L_CMD),
+    M_LABEL(L_RUNEND),
+    I_MOVI(R2, D_BASE),
+    I_LD(R0, R2, D_PHASE),
+    M_BG(L_RE1, 0),
+    M_BX(L_AFTERIRQ),
+    M_LABEL(L_RE1),
+    M_BX(L_AFTERSWAP),
+  };
+  for (const ulp_insn_t& i : tail) p[n++] = i;
+#undef SET
+#undef ADD
+#undef CLR
+  size_t size = n;
+  int err = place(p, n, ULP_PROG, &size);
+  stats.load_err = err;
+  stats.prog_size = size;
+  if (err != 0) return false;
+  const uint32_t irq[] = {4, 0x12, 0, 0, 0, 0};
+  for (size_t i = 0; i < sizeof(irq) / sizeof(irq[0]); i++) *rtcWord(D_IRQS + i) = irq[i];
+  return true;
+}
+
+static bool writeScript(uint8_t channel, uint32_t at) {
+  const ModRadioChannel* c = modRadioChannelInfo(channel);
+  return c && modRadioRawRxScript(c->freq, c->bw, c->sf, c->cr, c->tx_preamble, (uint32_t*)rtcWord(at), SCRIPT_WORDS) > 0;
+}
+
+static void pinsToUlp() {
+  rtc_gpio_set_level(pins_out[0], 1);
+  rtc_gpio_set_level(pins_out[1], 0);
+  rtc_gpio_set_level(pins_out[2], 0);
+  for (gpio_num_t p : pins_out) {
+    rtc_gpio_init(p);
+    rtc_gpio_set_direction(p, RTC_GPIO_MODE_OUTPUT_ONLY);
+  }
+  for (gpio_num_t p : pins_in) {
+    rtc_gpio_init(p);
+    rtc_gpio_set_direction(p, RTC_GPIO_MODE_INPUT_ONLY);
+  }
+}
+
+static void pinsToCpu() {
+  for (gpio_num_t p : pins_out) rtc_gpio_deinit(p);
+  for (gpio_num_t p : pins_in) rtc_gpio_deinit(p);
+}
+
+static bool waitIdle(uint32_t us) {
+  uint32_t t0 = micros();
+  while (data(D_BUSY) != 0) if (micros() - t0 > us) return false;
+  return true;
+}
+
+bool mmUlpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, uint8_t left_ticks, uint8_t hold_ticks, uint32_t max_us) {
+  if (!mmUlpAvailable()) return false;
+  if (!loaded && !(loaded = load())) { stats.fail = 1; return false; }
+  if (!writeScript(0, D_S0) || !writeScript(1, D_S1)) { stats.fail = 2; return false; }
+  if (gpio_get_level(pins_in[2])) { stats.fail = 3; return false; }
+  setData(D_BUSY, 0);
+  setData(D_CH, modRadioChannelNow());
+  setData(D_LEFT, left_ticks ? left_ticks : 1);
+  setData(D_HOLD, hold_ticks);
+  setData(D_HOLDMAX, hold_ticks);
+  setData(D_SWAPS, 0);
+  setData(D_HOLDS, 0);
+  setData(D_TICKS, 0);
+  setData(D_WOKE, 0);
+  setData(D_VIS0, visit_ticks0);
+  setData(D_VIS1, visit_ticks1);
+  setData(D_RUN, 1);
+  pinsToUlp();
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_ON);
+  esp_sleep_enable_ext1_wakeup(1ULL << pins_in[2], ESP_EXT1_WAKEUP_ANY_HIGH);   // a finished packet wakes the CPU
+  esp_sleep_enable_timer_wakeup(max_us);
+  uint32_t period = tick_us > overhead_us + 200 ? tick_us - overhead_us : 200;
+  ulp_set_wakeup_period(0, period);
+  uint32_t slept_from = micros();
+  bool measure = stats.swap_us == 0;
+  if (measure) setData(D_LEFT, 1);   // first run swaps at once, so its length can be timed
+  if (ulp_run(ULP_PROG) != ESP_OK) {
+    stats.fail = 4;
+  } else {
+    if (measure) {
+      uint32_t t0 = micros(), started = 0;
+      while (data(D_BUSY) == 0 && micros() - t0 < 20000) {}
+      started = micros();
+      while (data(D_BUSY) != 0 && micros() - started < 20000) {}
+      if (data(D_SWAPS) == 1) stats.swap_us = micros() - started;
+    }
+    esp_light_sleep_start();
+  }
+
+  setData(D_RUN, 0);
+  if (!waitIdle(5000)) stats.late++;
+  ulp_timer_stop();
+  waitIdle(2000);
+  pinsToCpu();
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_AUTO);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_AUTO);
+  uint32_t slept = micros() - slept_from, ticks = data(D_TICKS);
+  if (ticks >= 20) {
+    uint32_t actual = slept / ticks;
+    stats.tick_us = actual;
+    int32_t err = (int32_t)actual - (int32_t)tick_us;   // positive: ticks still run long
+    int32_t next = (int32_t)overhead_us + err / 2, cap = (int32_t)tick_us - 200;
+    overhead_us = next < 0 ? 0 : (uint32_t)(next > cap ? cap : next);
+  }
+  stats.overhead_us = overhead_us;
+  stats.sleeps++;
+  stats.swaps += data(D_SWAPS);
+  stats.holds += data(D_HOLDS);
+  if (data(D_WOKE)) stats.wakes++;
+  modRadioChannelsAdopt(data(D_CH) & 1);
+  // The finished packet's rising edge passed while DIO1 was on the RTC side, so the driver's interrupt fires from the level.
+  // Inside a critical section the level interrupt latches once; outside it, a high DIO1 re-fires it without end.
+  static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+  portENTER_CRITICAL(&mux);
+  if (gpio_get_level(pins_in[2])) {
+    gpio_set_intr_type(pins_in[2], GPIO_INTR_HIGH_LEVEL);
+    gpio_set_intr_type(pins_in[2], GPIO_INTR_POSEDGE);
+  }
+  portEXIT_CRITICAL(&mux);
+  return true;
+}
+
+#else
+bool mmUlpAvailable() { return false; }
+bool mmUlpSleep(uint32_t, uint8_t, uint8_t, uint8_t, uint8_t, uint32_t) { return false; }
+#endif

@@ -23,6 +23,7 @@ void     modRadioRawPreamble(uint16_t symbols) { preamble = symbols; }
 void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint32_t* b) { *a = 10; *b = 100; }
 void     modRadioRawHold(uint32_t, uint32_t) { }
 bool     modRadioRawRxAgain() { fast_rx++; irq = 0; return true; }
+void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) { }
 bool     modRadioRawStartReceive() { full_rx++; irq = 0; return true; }
 uint16_t modRadioRawIrqFlags() { return irq; }
 bool     modRadioRawPacketWaiting() { return waiting; }

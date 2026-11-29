@@ -158,6 +158,38 @@ void modRadioRawHold(uint32_t preamble_ms, uint32_t payload_ms) {
   radio.setPreambleMillis(preamble_ms);
   radio.setMaxPayloadMillis(payload_ms);
 }
+// The ULP's receive script for one channel: [count, bytes...] commands, 0 ends; one byte per word.
+static uint8_t modRawBwCode(float bw) {
+  const float khz[] = {7.8f, 10.4f, 15.6f, 20.8f, 31.25f, 41.7f, 62.5f, 125.0f, 250.0f, 500.0f};
+  const uint8_t code[] = {0x00, 0x08, 0x01, 0x09, 0x02, 0x0A, 0x03, 0x04, 0x05, 0x06};
+  for (int i = 0; i < 10; i++) if (fabsf(bw - khz[i]) < 0.05f) return code[i];
+  return 0x04;
+}
+size_t modRadioRawRxScript(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uint32_t* out, size_t cap) {
+  uint32_t frf = (uint32_t)((double)freq * (double)(1UL << 25) / 32.0);
+  uint8_t ldro = ((float)(1UL << sf) / bw) >= 16.0f ? 1 : 0;
+  const uint8_t s[] = {
+    2, 0x80, RADIOLIB_SX126X_STANDBY_XOSC,
+    5, 0x86, (uint8_t)(frf >> 24), (uint8_t)(frf >> 16), (uint8_t)(frf >> 8), (uint8_t)frf,
+    5, 0x8B, sf, modRawBwCode(bw), (uint8_t)(cr - 4), ldro,
+    3, 0x02, 0x43, 0xFF,
+    7, 0x8C, (uint8_t)(preamble >> 8), (uint8_t)preamble, radio.headerType, radio.implicitLen, radio.crcTypeLoRa, radio.invertIQEnabled,
+    4, 0x82, 0xFF, 0xFF, 0xFF,
+    0};
+  if (sizeof(s) > cap) return 0;
+  for (size_t i = 0; i < sizeof(s); i++) out[i] = s[i];
+  return sizeof(s);
+}
+// After the ULP retuned the chip: RadioLib's cached settings follow, so later changes are not skipped as unchanged.
+void modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble) {
+  radio.freqMHz = freq;
+  radio.bandwidthKhz = bw;
+  radio.bandwidth = modRawBwCode(bw);
+  radio.spreadingFactor = sf;
+  radio.codingRate = cr - 4;
+  radio.ldrOptimize = ((float)(1UL << sf) / bw) >= 16.0f ? 1 : 0;
+  radio.preambleLengthLoRa = preamble;
+}
 bool modRadioRawRxAgain() {
   return radio.clearIrqStatus() == RADIOLIB_ERR_NONE
       && radio.setPacketParams(radio.preambleLengthLoRa, radio.crcTypeLoRa, radio.implicitLen, radio.headerType,
@@ -177,6 +209,8 @@ void     modRadioRawPreamble(uint16_t)      { }
 void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint32_t* b) { *a = *b = 0; }
 void     modRadioRawHold(uint32_t, uint32_t) { }
 bool     modRadioRawRxAgain()               { return false; }
+size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) { return 0; }
+void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) { }
 uint16_t modRadioRawIrqFlags()              { return 0; }
 bool     modRadioRawPacketWaiting()         { return false; }
 bool     modRadioRawIsReceiving()           { return false; }
@@ -218,6 +252,8 @@ void     modRadioRawPreamble(uint16_t)      { }
 void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint32_t* b) { *a = *b = 0; }
 void     modRadioRawHold(uint32_t, uint32_t) { }
 bool     modRadioRawRxAgain()               { return false; }
+size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) { return 0; }
+void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) { }
 uint16_t modRadioRawIrqFlags()              { return 0; }
 bool     modRadioRawPacketWaiting()         { return false; }
 bool     modRadioRawIsReceiving()           { return false; }

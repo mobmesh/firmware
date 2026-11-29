@@ -192,6 +192,8 @@ void     modRadioRawPreamble(uint16_t symbols); // the value the next receive or
 void     modRadioRawHoldFor(float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uint32_t* preamble_ms, uint32_t* payload_ms);
 void     modRadioRawHold(uint32_t preamble_ms, uint32_t payload_ms);
 bool     modRadioRawRxAgain();                 // RX to RX: clear IRQs, packet params, RX; the IRQ map and buffer bases stay
+size_t   modRadioRawRxScript(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uint32_t* out, size_t cap);   // the ULP's retune bytes
+void     modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble);   // RadioLib follows a ULP retune
 uint16_t modRadioRawIrqFlags();
 bool     modRadioRawPacketWaiting();           // DIO1 high, without an SPI read
 bool     modRadioRawIsReceiving();             // a packet is arriving now

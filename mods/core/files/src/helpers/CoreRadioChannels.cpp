@@ -82,6 +82,21 @@ bool modRadioTune(uint8_t channel) {
 
 uint8_t modRadioChannelNow() { return now_on; }
 
+const ModRadioChannel* modRadioChannelInfo(uint8_t channel) { return channel < 2 ? &channels[channel] : nullptr; }
+
+void modRadioChannelsAdopt(uint8_t channel) {
+  if (channel == now_on || channel > 1) return;
+  const ModRadioChannel& c = channels[channel];
+  leaveChannel(false);
+  modRadioRawAdopt(c.freq, c.bw, c.sf, c.cr, c.tx_preamble);
+  if (!hold_known[channel]) {
+    modRadioRawHoldFor(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
+    hold_known[channel] = true;
+  }
+  modRadioRawHold(hold_preamble_ms[channel], hold_payload_ms[channel]);
+  enterChannel(channel);
+}
+
 uint8_t modRadioNoteRecv() {
   recv_on[now_on]++;
   return now_on;
