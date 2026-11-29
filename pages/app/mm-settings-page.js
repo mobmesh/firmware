@@ -58,7 +58,7 @@ const GROUPS={
     {label:'Timed power off',mod:'power-guard',minutes:{placeholder:'Minutes, 1-1440',send:m=>'poweroff '+m*60,confirm:m=>'Power this repeater off for '+m+' minutes? It wakes by itself.'},hint:'Deep sleep for a while, then wake.'}]},
   routing:{title:'Routing',fields:[
     {label:'Direct-retry',mod:'direct-retry',readFirst:true,get:'get direct.retry',choices:[['On','set direct.retry on'],['Off','set direct.retry off']],run:'get direct.retry.stats',runLabel:'Stats',hint:'Resend a direct packet when no echo is heard. Stats: resends, echoes and replies since boot.'},
-    {label:'Sinkhole',mod:'flood-gate',get:'sinkhole',sinkhole:true,hint:'Temporarily control traffic that might be spamming the mesh using your repeater, or just watch it closely.'}]}
+    {label:'Sinkhole',mod:'flood-gate',get:'sinkhole',sinkhole:true,hint:'Temporarily control channel floods or adverts that might be spamming the mesh through your repeater, or just watch them closely. Advert limits hold back repeats from one origin; Watch only counts.'}]}
 };
 const group=GROUPS[params.get('group')]||GROUPS.diag;
 $('title').textContent='MobMesh · '+group.title;
@@ -271,25 +271,42 @@ function lnastudy(box,head,out){
 }
 
 function sinkhole(box,head,out){
-  const action=el('select'),inputs={};
+  const action=el('select'),kind=el('select'),inputs={};
   for(const [v,t] of [['add','Block'],['watch','Watch'],['remove','Remove']])action.append(new Option(t,v));
+  for(const [v,t] of [['chan','Channel floods'],['advert','Adverts']])kind.append(new Option(t,v));
   const row=el('div','inputs'),preview=el('code','preview');
   const spec=[['hash','Hash (a1b2) or *'],['hours','Hours 1-168'],['chan','Channel: public, #name, 0xNN'],['depth','Depth 1-63 or any'],['minbytes','Min bytes 2 or 3']];
   for(const [k,ph] of spec){const i=el('input');i.placeholder=ph;i.autocomplete='off';i.spellcheck=false;inputs[k]=i;}
   const command=()=>{
     const v=k=>inputs[k].value.trim(),remove=action.value==='remove',parts=['sinkhole',action.value,v('hash')];
     if(!remove&&v('hours'))parts.push(v('hours'));
-    if(v('chan'))parts.push('chan',v('chan'));
+    if(kind.value==='advert')parts.push('advert');else if(v('chan'))parts.push('chan',v('chan'));
     if(!remove&&v('depth'))parts.push('depth',v('depth'));
     if(!remove&&v('minbytes'))parts.push('minbytes',v('minbytes'));
     return parts.join(' ');
   };
-  const update=()=>{const remove=action.value==='remove';for(const k of ['hours','depth','minbytes'])inputs[k].disabled=remove;preview.textContent=inputs.hash.value.trim()?command():'Enter a hash or *';refresh();};
-  action.onchange=update;for(const i of Object.values(inputs))i.oninput=update;
-  row.append(action,...Object.values(inputs));
+  const update=()=>{const remove=action.value==='remove';for(const k of ['hours','depth','minbytes'])inputs[k].disabled=remove;inputs.chan.disabled=kind.value==='advert';preview.textContent=inputs.hash.value.trim()?command():'Enter a hash or *';refresh();};
+  action.onchange=kind.onchange=update;for(const i of Object.values(inputs))i.oninput=update;
+  row.append(action,kind,...Object.values(inputs));
   const sendRow=el('div','inputs');sendRow.append(preview,button('Send',()=>send(command(),out),'act fill',()=>!inputs.hash.value.trim()));
-  head.append(button('List',()=>send('sinkhole',out)),button('Stats',()=>send('sinkhole stats',out)));
-  box.append(row,sendRow);update();
+  // Automatic advert checks: off, watch (count only) or on, per origin.
+  const modes=()=>{const m=el('select');for(const [v,t] of [['off','Off'],['watch','Watch'],['on','On']])m.append(new Option(t,v));return m;};
+  const limit=modes(),replay=modes(),minutes=el('input');minutes.placeholder='Minutes 1-1440';minutes.inputMode='numeric';minutes.autocomplete='off';
+  const minutesOk=()=>/^\d+$/.test(minutes.value.trim())&&+minutes.value>=1&&+minutes.value<=1440;
+  // Each control shows the get glyph until a read fills it with the repeater's current setting, then its Set button.
+  const glyph=()=>{const r=button('',()=>read(),'icon refresh');r.title='Get current value';r.setAttribute('aria-label','Get current value');r.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>';return r;};
+  const limitGet=glyph(),replayGet=glyph();
+  const limitSet=button('Set',async()=>fill(await send('sinkhole advert limit '+limit.value+' '+minutes.value.trim(),out)),'act',()=>!minutesOk());
+  const replaySet=button('Set',async()=>fill(await send('sinkhole advert replay '+replay.value,out)));
+  limitSet.hidden=replaySet.hidden=true;
+  const fill=text=>{const m=/limit (off|watch|on) (\d+)m.*replay (off|watch|on)/.exec(text||'');if(m){limit.value=m[1];minutes.value=m[2];replay.value=m[3];limitGet.hidden=replayGet.hidden=true;limitSet.hidden=replaySet.hidden=false;}refresh();};
+  const read=async()=>fill(await send('sinkhole advert',out));
+  minutes.oninput=refresh;
+  const autoHead=el('div','section','Automatic advert checks'),autoRow=el('div','inputs');
+  autoRow.append(el('span','label','One advert per origin per window'),limit,minutes,limitGet,limitSet,
+    el('span','label','Replayed adverts'),replay,replayGet,replaySet);
+  head.append(button('List',()=>send('sinkhole',out)),button('Stats',()=>send('sinkhole stats',out)),button('Adverts',read));
+  box.append(row,sendRow,autoHead,autoRow);update();
 }
 
 function field(f){

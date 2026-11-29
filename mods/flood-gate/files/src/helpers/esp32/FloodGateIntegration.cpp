@@ -14,8 +14,16 @@
 #define SINKHOLE_MAGIC       0x534B4834UL   // "SKH4"
 #define SINKHOLE_SAVE_MS     600000UL       // remaining time on flash is at most this stale
 #define SINKHOLE_REPLY_MAX   160            // the caller's reply buffer, serial and mesh alike
+#define ADVERT_PATH          "/sinkhole-adv"
+#define ADVERT_MAGIC         0x534B4131UL   // "SKA1"
+#define ADVERT_TRACK         32             // origins remembered by the automatic checks
+#define ADVERT_KEY_BYTES     6              // public-key prefix that identifies an origin
+#define ADVERT_DEF_MINUTES   10
+#define ADVERT_MAX_MINUTES   1440
+#define ADVERT_TS_OFFSET     32             // the advert timestamp follows the 32-byte public key
 
-enum : uint8_t { SCOPE_CHAN = 1, SCOPE_CHAN_ONE = 2 };
+enum : uint8_t { SCOPE_CHAN = 1, SCOPE_CHAN_ONE = 2, SCOPE_ADVERT = 3 };
+enum : uint8_t { MODE_OFF = 0, MODE_WATCH = 1, MODE_ON = 2 };
 
 struct SinkholeEntry {
   uint8_t  active;
@@ -48,7 +56,33 @@ static uint32_t last_save_ms = 0;
 static uint32_t stat_drops = 0;
 static uint32_t stat_minbytes = 0;
 static uint32_t stat_watched = 0;
+static uint32_t stat_adverts = 0;
 static uint8_t active_count = 0;   // lets the forward hook return at once when no entry is live
+
+// Automatic advert checks; both off by default, and off they cost nothing.
+struct AdvertConfig {
+  uint32_t magic;
+  uint8_t  limit;       // MODE_*: at most one relayed advert per origin per window
+  uint8_t  replay;      // MODE_*: an advert no newer than the last relayed one for its origin
+  uint16_t minutes;     // the limit's window
+};
+
+// One remembered origin. The table resets on reboot.
+struct AdvertSeen {
+  uint8_t  key[ADVERT_KEY_BYTES];
+  uint8_t  used;
+  uint32_t relayed_ms;  // when an advert from this origin last passed every enabled check
+  uint32_t relayed_ts;  // that advert's own timestamp
+  uint32_t seen_ms;     // the least recently seen origin is replaced first
+};
+
+struct AdvertCounts {
+  uint32_t limit_held, limit_watched, replay_held, replay_watched;
+};
+
+static AdvertConfig adv_cfg = {ADVERT_MAGIC, MODE_OFF, MODE_OFF, ADVERT_DEF_MINUTES};
+static AdvertSeen adv_seen[ADVERT_TRACK];
+static AdvertCounts adv_counts;
 
 // Mounted here rather than assumed: this mod does not require hotspot-ota, which otherwise calls ModFS.begin() first.
 static bool ensureMounted() {
@@ -74,9 +108,33 @@ static void load() {
   if (!ok) memset(entries, 0, sizeof(entries));
   for (auto& e : entries) {
     e.label[sizeof(e.label) - 1] = 0;
-    if (e.hash_len > sizeof(e.hash) || e.left_ms == 0 || (e.scope != SCOPE_CHAN && e.scope != SCOPE_CHAN_ONE)) e.active = 0;
+    if (e.hash_len > sizeof(e.hash) || e.left_ms == 0 || e.scope < SCOPE_CHAN || e.scope > SCOPE_ADVERT) e.active = 0;
   }
   recount();
+}
+
+static void loadAdvertConfig() {
+  if (!ensureMounted() || !ModFS.exists(ADVERT_PATH)) return;
+  File f = ModFS.open(ADVERT_PATH, "r");
+  if (!f) return;
+  AdvertConfig c = {};
+  bool ok = f.read((uint8_t*)&c, sizeof(c)) == sizeof(c) && c.magic == ADVERT_MAGIC && c.limit <= MODE_ON
+            && c.replay <= MODE_ON && c.minutes >= 1 && c.minutes <= ADVERT_MAX_MINUTES;
+  f.close();
+  if (ok) adv_cfg = c;
+}
+
+// Both checks off leaves no file, the same as a node that never set them.
+static void saveAdvertConfig() {
+  if (!ensureMounted()) return;
+  if (adv_cfg.limit == MODE_OFF && adv_cfg.replay == MODE_OFF && adv_cfg.minutes == ADVERT_DEF_MINUTES) {
+    if (ModFS.exists(ADVERT_PATH)) ModFS.remove(ADVERT_PATH);
+    return;
+  }
+  File f = ModFS.open(ADVERT_PATH, "w", true);
+  if (!f) return;
+  f.write((const uint8_t*)&adv_cfg, sizeof(adv_cfg));
+  f.close();
 }
 
 // Every change to the table passes through here, so the count stays current.
@@ -122,6 +180,7 @@ void floodGateLoop() {
   if (!booted) {
     booted = true;
     load();
+    loadAdvertConfig();
     last_tick_ms = last_save_ms = millis();
     return;
   }
@@ -143,18 +202,14 @@ static int matchAt(const SinkholeEntry& e, const mesh::Packet* packet, uint8_t s
   return NO_MATCH;
 }
 
-// Channel floods only. Every matching entry counts a hit, so watch entries see floods an enforcing entry drops.
-bool floodGateAllowFlood(const mesh::Packet* packet, bool scope_known) {
-  (void)scope_known;
-  if (!active_count) return true;
-  uint8_t type = packet->getPayloadType();
-  if (type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA) return true;
+// Entries of one kind, channel or advert. Every matching entry counts a hit, so watch entries see floods an enforcing entry drops.
+static bool allowByEntries(const mesh::Packet* packet, bool advert) {
   uint8_t size = packet->getPathHashSize();
   uint8_t count = packet->getPathHashCount();
   bool allow = true, by_width = false;
   for (int i = 0; i < SINKHOLE_MAX; i++) {
     SinkholeEntry& e = entries[i];
-    if (!e.active) continue;
+    if (!e.active || (e.scope == SCOPE_ADVERT) != advert) continue;
     if (e.scope == SCOPE_CHAN_ONE && (packet->payload_len < 1 || packet->payload[0] != e.channel)) continue;
     if (e.minbytes && size >= e.minbytes) continue;
     int at = matchAt(e, packet, size, count);
@@ -174,8 +229,54 @@ bool floodGateAllowFlood(const mesh::Packet* packet, bool scope_known) {
   if (!allow) {
     stat_drops++;
     if (by_width) stat_minbytes++;
+    if (advert) stat_adverts++;
   }
   return allow;
+}
+
+// The remembered origin for this key, or a free or least recently seen slot taken over for it.
+static AdvertSeen* trackOrigin(const uint8_t* key, uint32_t now, bool& fresh) {
+  AdvertSeen* spare = nullptr;
+  for (auto& t : adv_seen) {
+    if (t.used && memcmp(t.key, key, ADVERT_KEY_BYTES) == 0) {
+      fresh = false;
+      return &t;
+    }
+    if (!spare || (spare->used && (!t.used || now - t.seen_ms > now - spare->seen_ms))) spare = &t;
+  }
+  fresh = true;
+  memcpy(spare->key, key, ADVERT_KEY_BYTES);
+  spare->used = 1;
+  return spare;
+}
+
+// Watch checks count what they would hold; the table follows the decision as if every enabled check were enforcing.
+static bool allowByOrigin(const mesh::Packet* packet) {
+  if (adv_cfg.limit == MODE_OFF && adv_cfg.replay == MODE_OFF) return true;
+  if (packet->payload_len < ADVERT_TS_OFFSET + 4) return true;
+  uint32_t now = millis(), ts;
+  memcpy(&ts, &packet->payload[ADVERT_TS_OFFSET], 4);
+  bool fresh;
+  AdvertSeen* t = trackOrigin(packet->payload, now, fresh);
+  t->seen_ms = now;
+  bool by_limit = !fresh && adv_cfg.limit != MODE_OFF && now - t->relayed_ms < adv_cfg.minutes * 60000UL;
+  bool by_replay = !fresh && adv_cfg.replay != MODE_OFF && ts <= t->relayed_ts;
+  if (by_limit) ++(adv_cfg.limit == MODE_ON ? adv_counts.limit_held : adv_counts.limit_watched);
+  if (by_replay) ++(adv_cfg.replay == MODE_ON ? adv_counts.replay_held : adv_counts.replay_watched);
+  if (!by_limit && !by_replay) {
+    t->relayed_ms = now;
+    t->relayed_ts = ts;
+  }
+  return !((by_limit && adv_cfg.limit == MODE_ON) || (by_replay && adv_cfg.replay == MODE_ON));
+}
+
+// Channel floods meet channel entries; adverts meet advert entries, then the automatic checks. Everything else passes.
+bool floodGateAllowFlood(const mesh::Packet* packet, bool scope_known) {
+  (void)scope_known;
+  uint8_t type = packet->getPayloadType();
+  if (type == PAYLOAD_TYPE_ADVERT) return (!active_count || allowByEntries(packet, true)) && allowByOrigin(packet);
+  if (!active_count || (type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA)) return true;
+  return allowByEntries(packet, false);
 }
 
 static int hexNibble(char c) {
@@ -256,7 +357,7 @@ static const char* parseChannelArg(char* tok[], int n, int& i, SinkholeEntry& e)
 
 // Everything after the hash, in any order; an error, or nullptr.
 static const char* parseRule(char* tok[], int n, SinkholeEntry& e, uint32_t& hours) {
-  bool have_hours = false, have_chan = false, have_depth = false, have_min = false;
+  bool have_hours = false, have_chan = false, have_depth = false, have_min = false, have_advert = false;
   hours = SINKHOLE_DEF_HOURS;
   e.scope = SCOPE_CHAN;
   e.depth = SINKHOLE_DEF_DEPTH;
@@ -266,7 +367,10 @@ static const char* parseRule(char* tok[], int n, SinkholeEntry& e, uint32_t& hou
       have_hours = true;
       hours = strtoul(t, nullptr, 10);
       if (hours < 1 || hours > SINKHOLE_MAX_HOURS) return "Error: hours 1-168";
-    } else if (strcmp(t, "chan") == 0 && !have_chan) {
+    } else if (strcmp(t, "advert") == 0 && !have_advert && !have_chan) {
+      have_advert = true;
+      e.scope = SCOPE_ADVERT;
+    } else if (strcmp(t, "chan") == 0 && !have_chan && !have_advert) {
       have_chan = true;
       const char* err = parseChannelArg(tok, n, i, e);
       if (err) return err;
@@ -283,7 +387,7 @@ static const char* parseRule(char* tok[], int n, SinkholeEntry& e, uint32_t& hou
       if (strcmp(t, "2") != 0 && strcmp(t, "3") != 0) return "Error: minbytes 2-3";
       e.minbytes = t[0] - '0';
     } else {
-      return "Error: sinkhole add|watch <hash|*> [hours] [chan <channel>] [depth <n|any>] [minbytes <2|3>]";
+      return "Error: sinkhole add|watch <hash|*> [hours] [chan <channel>|advert] [depth <n|any>] [minbytes <2|3>]";
     }
   }
   if (!e.hash_len && have_depth) return "Error: depth needs a hash";
@@ -325,8 +429,9 @@ static const char* keyText(const SinkholeEntry& e, char out[7]) {
 static int describe(int i, char* out, size_t cap) {
   const SinkholeEntry& e = entries[i];
   char key[7], left[8];
-  int at = snprintf(out, cap, "%d. key:%s rule:%s chan:%s", i + 1, keyText(e, key), e.watch ? "watch" : "drop",
-                    e.scope == SCOPE_CHAN ? "any" : e.label);
+  int at = snprintf(out, cap, "%d. key:%s rule:%s", i + 1, keyText(e, key), e.watch ? "watch" : "drop");
+  if (e.scope == SCOPE_ADVERT) at += snprintf(out + at, cap - at, " type:advert");
+  else at += snprintf(out + at, cap - at, " chan:%s", e.scope == SCOPE_CHAN ? "any" : e.label);
   if (e.hash_len && e.depth) at += snprintf(out + at, cap - at, " depth:%u", e.depth);
   else if (e.hash_len) at += snprintf(out + at, cap - at, " depth:any");
   if (e.minbytes) at += snprintf(out + at, cap - at, " minbytes:%u", e.minbytes);
@@ -390,10 +495,11 @@ static void handleRemove(char* tok[], int n, char* reply) {
   bool given = i < n;
   const char* err = nullptr;
   if (n < 3 || !parseHash(tok[2], e)) {
-    err = "Error: sinkhole remove <hash|*> [chan <channel>]";
+    err = "Error: sinkhole remove <hash|*> [chan <channel>|advert]";
   } else if (given) {
-    if (strcmp(tok[i], "chan") != 0) err = "Error: sinkhole remove <hash|*> [chan <channel>]";
-    else if (!(err = parseChannelArg(tok, n, i, e)) && i + 1 != n) err = "Error: sinkhole remove <hash|*> [chan <channel>]";
+    if (strcmp(tok[i], "advert") == 0 && i + 1 == n) e.scope = SCOPE_ADVERT;
+    else if (strcmp(tok[i], "chan") != 0) err = "Error: sinkhole remove <hash|*> [chan <channel>|advert]";
+    else if (!(err = parseChannelArg(tok, n, i, e)) && i + 1 != n) err = "Error: sinkhole remove <hash|*> [chan <channel>|advert]";
   }
   if (err) {
     strcpy(reply, err);
@@ -427,8 +533,8 @@ static void handleClear(char* reply) {
 static void handleStats(char* reply) {
   int used = 0;
   for (auto& e : entries) used += e.active != 0;
-  sprintf(reply, "drops %lu (minbytes %lu), watch matches %lu, entries %d/%d", (unsigned long)stat_drops,
-          (unsigned long)stat_minbytes, (unsigned long)stat_watched, used, SINKHOLE_MAX);
+  sprintf(reply, "drops %lu (minbytes %lu, adverts %lu), watch matches %lu, entries %d/%d", (unsigned long)stat_drops,
+          (unsigned long)stat_minbytes, (unsigned long)stat_adverts, (unsigned long)stat_watched, used, SINKHOLE_MAX);
 }
 
 static int parseSlot(const char* s) {
@@ -449,8 +555,9 @@ static void handleList(char* tok[], int n, char* reply) {
   for (int i = from - 1; i < SINKHOLE_MAX; i++) {
     if (!entries[i].active) continue;
     any = true;
-    char row[24], key[7];
-    int len = snprintf(row, sizeof(row), "\n%d. %s %s", i + 1, keyText(entries[i], key), entries[i].watch ? "watch" : "drop");
+    char row[32], key[7];
+    int len = snprintf(row, sizeof(row), "\n%d. %s %s%s", i + 1, keyText(entries[i], key), entries[i].watch ? "watch" : "drop",
+                       entries[i].scope == SCOPE_ADVERT ? " advert" : "");
     if (used + len + 9 >= SINKHOLE_REPLY_MAX) {
       sprintf(reply + used, "\nnext %d", i + 1);
       return;
@@ -480,6 +587,60 @@ static void handleShow(char* tok[], int n, char* reply) {
   }
 }
 
+static const char* modeText(uint8_t m) { return m == MODE_ON ? "on" : m == MODE_WATCH ? "watch" : "off"; }
+
+static bool parseMode(const char* s, uint8_t& m) {
+  if (strcmp(s, "off") == 0) m = MODE_OFF;
+  else if (strcmp(s, "watch") == 0) m = MODE_WATCH;
+  else if (strcmp(s, "on") == 0) m = MODE_ON;
+  else return false;
+  return true;
+}
+
+// `limit <mode> <minutes>m held <n> watched <n>, replay <mode> held <n> watched <n>, tracked <n>/32`
+static void describeAdvert(char* reply) {
+  int tracked = 0;
+  for (auto& t : adv_seen) tracked += t.used != 0;
+  char a[8], b[8], c[8], d[8];
+  sprintf(reply, "limit %s %um held %s watched %s, replay %s held %s watched %s, tracked %d/%d", modeText(adv_cfg.limit),
+          adv_cfg.minutes, shortCount(adv_counts.limit_held, a), shortCount(adv_counts.limit_watched, b),
+          modeText(adv_cfg.replay), shortCount(adv_counts.replay_held, c), shortCount(adv_counts.replay_watched, d), tracked,
+          ADVERT_TRACK);
+}
+
+// sinkhole advert [limit <off|watch|on> [minutes] | replay <off|watch|on>]
+static void handleAdvert(char* tok[], int n, char* reply) {
+  static const char* usage = "Error: sinkhole advert [limit <off|watch|on> [minutes] | replay <off|watch|on>]";
+  if (n == 2) {
+    describeAdvert(reply);
+    return;
+  }
+  uint8_t mode;
+  if (n < 4 || !parseMode(tok[3], mode)) {
+    strcpy(reply, usage);
+    return;
+  }
+  if (strcmp(tok[2], "limit") == 0 && n <= 5) {
+    if (n == 5) {
+      unsigned long m = isNumber(tok[4]) ? strtoul(tok[4], nullptr, 10) : 0;
+      if (m < 1 || m > ADVERT_MAX_MINUTES) {
+        strcpy(reply, "Error: minutes 1-1440");
+        return;
+      }
+      adv_cfg.minutes = m;
+    }
+    adv_cfg.limit = mode;
+  } else if (strcmp(tok[2], "replay") == 0 && n == 4) {
+    adv_cfg.replay = mode;
+  } else {
+    strcpy(reply, usage);
+    return;
+  }
+  saveAdvertConfig();
+  strcpy(reply, "OK - ");
+  describeAdvert(reply + 5);
+}
+
 bool floodGateHandleCli(const ModCliContext& context, char* command, char* reply) {
   (void)context;
   if (memcmp(command, "sinkhole", 8) != 0 || (command[8] != 0 && command[8] != ' ')) return false;
@@ -492,6 +653,7 @@ bool floodGateHandleCli(const ModCliContext& context, char* command, char* reply
   else if (strcmp(tok[1], "remove") == 0) handleRemove(tok, n, reply);
   else if (strcmp(tok[1], "clear") == 0 && n == 2) handleClear(reply);
   else if (strcmp(tok[1], "stats") == 0 && n == 2) handleStats(reply);
-  else strcpy(reply, "Error: sinkhole [list [from]] | show <slot> | add | watch | remove | clear | stats");
+  else if (strcmp(tok[1], "advert") == 0) handleAdvert(tok, n, reply);
+  else strcpy(reply, "Error: sinkhole [list [from]] | show <slot> | add | watch | remove | clear | stats | advert");
   return true;
 }
