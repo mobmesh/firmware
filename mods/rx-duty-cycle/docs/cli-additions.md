@@ -27,6 +27,7 @@ get radio.rxdc
 | --- | --- |
 | `> <mode>, armed, rx <us>us sleep <us>us, arms <n>, fails <n>, calib <s>s ago` | Duty-cycling; `calibrating` or `paused for a reading` in place of `armed` while the noise floor is measured |
 | `> auto, idle (power saving off)` | Mode is auto; power saving is not running |
+| `> auto, inactive (radio2)` | A second channel (`set radio2`) is time-sharing the radio; continuous receive until it is off or held on main |
 | `> <mode>, continuous (no safe timing at these radio settings)` | The current SF and bandwidth leave no safe listen and sleep pair |
 | `> <mode>, continuous (arming failed), err <code>` | Three arms in a row failed; continuous until the mode or radio settings change |
 | `> off` | Mode is off |

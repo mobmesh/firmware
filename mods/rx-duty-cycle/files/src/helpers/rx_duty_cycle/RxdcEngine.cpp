@@ -149,6 +149,7 @@ void RxdcEngine::agcReset(RxdcRadio& r) {
 }
 
 RxdcState RxdcEngine::state() const {
+  if (_mode == RXDC_MODE_AUTO && _power && _channels) return RXDC_S_CHANNELS;
   if (!wanted()) return RXDC_S_OFF;
   if (_calib) return RXDC_S_CALIBRATING;
   if (_paused) return RXDC_S_PAUSED;

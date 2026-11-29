@@ -168,6 +168,34 @@ int main() {
   CHECK(e.start(r, t + 75) == RXDC_PASS);
   e.requestRearm();
   CHECK(e.loop(r, t + 76) == 0 && !e.busyHold());
+
+  // A second channel turns on: the loop restarts, the start disarms into continuous receive, and the status says why.
+  t += 100;
+  e.setPowerSaving(true);
+  e.loop(r, t);
+  CHECK(e.start(r, t + 1) == 0 && e.armed());
+  e.loop(r, t + 2);
+  e.start(r, t + 3);
+  e.floorDone(t + 4);
+  e.loop(r, t + 4);
+  CHECK(e.start(r, t + 4) == 0 && e.armed());
+  e.setChannels(true);
+  stops = r.stops;
+  CHECK((e.loop(r, t + 5) & RXDC_RESTART) && e.busyHold());
+  CHECK(e.start(r, t + 6) == RXDC_PASS && !e.armed() && r.stops == stops + 1);
+  CHECK(e.state() == RXDC_S_CHANNELS && !e.busyHold());
+  // Later receive starts stay continuous while it hops, and nothing calibrates.
+  arms = r.arms;
+  CHECK(e.loop(r, t + 6 + RXDC_CALIB_EVERY_MS) == 0 && e.start(r, t + 7 + RXDC_CALIB_EVERY_MS) == RXDC_PASS && r.arms == arms);
+  // Off again: the next start re-arms.
+  e.setChannels(false);
+  t += 2 * RXDC_CALIB_EVERY_MS;
+  CHECK(e.loop(r, t) & RXDC_RESTART);
+  CHECK(e.start(r, t + 1) == 0 && e.armed() && e.state() == RXDC_S_ARMED);
+  // With power saving off the second channel changes nothing visible.
+  e.setPowerSaving(false);
+  e.setChannels(true);
+  CHECK(e.state() == RXDC_S_OFF);
   {
     // A transmit stops the duty cycle: the reported state stays armed, the radio is not, so the FEM gate must not take CTX.
     FakeRadio tr;

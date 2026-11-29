@@ -319,10 +319,16 @@ static void buildEvidence(const NoiseView& nv) {
 
 // ---------------------------------------------------------------- output
 
+// Counts leave the second channel out, so a report says it was on.
+static void noteRadio2() {
+  if (outRowCount(out) > 1 && modRadioChannelsOn()) outLine(out, "radio2 on: main channel figures only");
+}
+
 // One row goes back as the reply; more go out through the shim's extra-reply queue.
 static void emit(const ModCliContext& context, char* reply) {
   char row[DIAG_ROW_MAX + 1];
   uint16_t pos = 0;
+  noteRadio2();
   int rows = outRowCount(out);
   if (rows <= 1) {
     if (!outRow(out, &pos, row)) row[0] = 0;
@@ -338,6 +344,7 @@ static void emitLate(const ModReplyTarget& target) {
   static char rows[DIAG_ROWS_MAX][DIAG_ROW_MAX + 1];
   uint16_t pos = 0;
   int n = 0;
+  noteRadio2();
   while (n < DIAG_ROWS_MAX && outRow(out, &pos, rows[n])) n++;
   modReplyLate(target, &rows[0][0], DIAG_ROW_MAX + 1, n);
 }
@@ -1389,6 +1396,8 @@ bool diagReportsSleepBusy() {
 void diagReportsLoop() {
   if (!booted) boot();
   uint32_t now = millis();
+  // The LNA comparisons count main-channel packets, so a second channel waits on main while they run.
+  coreRadioChannelsHold(CORE_HOLD_STUDY, (run != nullptr && run->study.active) || auto_step != AUTO_IDLE);
   // Short jobs need every pass while they run; everything else is gated to its own interval.
   if (scan_state != SCAN_IDLE) scanTick(now);
   if (burst_active) burstTick(now);

@@ -62,7 +62,7 @@ class CurrentProjectModelTestCase(unittest.TestCase):
         self.assertEqual(rows[("heltec_v4", "room_server")].ota_role_id, 2)
         self.assertEqual(rows[("heltec_v4", "repeater")].mods,
                          ("shim", "core", "hotspot-ota", "timing-safety", "try-settings", "power-guard", "sync-settings",
-                          "flood-gate", "diag-reports", "direct-retry", "rx-duty-cycle"))
+                          "flood-gate", "diag-reports", "direct-retry", "rx-duty-cycle", "media-mesh"))
         self.assertEqual(rows[("xiao_c3", "repeater")].mods,
                          ("shim", "core", "hotspot-ota", "timing-safety", "try-settings", "sync-settings", "flood-gate",
                           "diag-reports", "direct-retry", "rx-duty-cycle"))

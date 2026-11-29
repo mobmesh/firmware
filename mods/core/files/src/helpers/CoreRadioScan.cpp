@@ -2,6 +2,7 @@
 #include <helpers/CoreIntegration.h>
 
 bool coreRadioRssiNow(float* out) {
+  if (modRadioChannelNow() != 0) return false;   // a reading from a second channel is not this channel's floor
   uint32_t asked = millis();
   while (modRxMode(MOD_RX_PAUSE, nullptr) == 1) {   // a duty-cycled receiver opens a settled continuous window first
     if (millis() - asked > 250) {
@@ -17,6 +18,7 @@ bool coreRadioRssiNow(float* out) {
 }
 
 void coreRadioScanEnter(float bw) {
+  coreRadioChannelsHold(CORE_HOLD_SCAN, true);
   modRadioIdle();
   modRadioSetScanBandwidth(bw);
 }
@@ -38,4 +40,5 @@ void coreRadioScanLeave(float freq, float bw, uint8_t sf, uint8_t cr) {
   modRadioIdle();
   modRadioSetParams(freq, bw, sf, cr);
   modRadioResetAgc();
+  coreRadioChannelsHold(CORE_HOLD_SCAN, false);
 }

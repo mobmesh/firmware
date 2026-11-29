@@ -1,0 +1,17 @@
+# Mod-level facts. build_src_filter is derived from what is under files/, so the two
+# cannot drift apart.
+name: media-mesh
+
+env_flags: [WITH_MEDIA_MESH]
+
+integration:
+  header: helpers/media_mesh/MediaMeshIntegration.h
+  hooks:
+    loop: mediaMeshLoop
+    discover_trailer: mediaMeshDiscoverTrailer
+    idle_sleep: mediaMeshIdleSleep
+    idle_rest: mediaMeshIdleRestAllowed
+    cli:
+      handler: mediaMeshHandleCli
+      # Claims only its own keys, below diag-reports' 150.
+      priority: 160

@@ -16,7 +16,13 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 SHIM_OWNED = {
     "examples/simple_repeater/main.cpp",
     "examples/simple_room_server/main.cpp",
+    "src/Dispatcher.cpp",
+    "src/Packet.cpp",
+    "src/Packet.h",
 }
+
+# Radio drivers name chips, which a mod's patch may not; their mod-facing reach is the adapter.
+SHIM_ONLY_PREFIXES = ("src/helpers/radiolib/",)
 
 # Files shim shares with another mod, where ownership is per region rather than per file.
 SHIM_SHARED = {
@@ -63,6 +69,18 @@ class PatchOwnershipTestCase(unittest.TestCase):
                 trespass, set(),
                 f"{mod}/{os.path.basename(patch)} patches shim-owned entry point(s) "
                 f"{sorted(trespass)}. Add the hook to mods/shim instead, then call it from here.",
+            )
+
+    def test_no_mod_patches_a_radio_driver(self):
+        for patch in sorted(glob.glob(os.path.join(REPO_ROOT, "mods", "*", "patches", "*.patch"))):
+            mod = os.path.basename(os.path.dirname(os.path.dirname(patch)))
+            if mod == "shim":
+                continue
+            drivers = {f for f in patched_files(patch) if f.startswith(SHIM_ONLY_PREFIXES)}
+            self.assertEqual(
+                drivers, set(),
+                f"{mod}/{os.path.basename(patch)} patches radio driver(s) {sorted(drivers)}. "
+                f"Add a hook to mods/shim and reach the radio from the adapter.",
             )
 
     def test_only_shim_adds_hook_calls_to_upstream(self):

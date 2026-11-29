@@ -23,3 +23,38 @@ bool coreRadioRssiNow(float* out);
 void coreRadioScanEnter(float bw);
 float coreRadioScanRead(float mhz);
 void coreRadioScanLeave(float freq, float bw, uint8_t sf, uint8_t cr);
+
+// One radio time-sharing two channels. Off until a mod sets them; elsewhere available() is false and channel 0 is all there is.
+struct ModRadioChannel {
+  float freq;
+  float bw;
+  uint8_t sf;
+  uint8_t cr;
+  uint16_t tx_preamble;
+  uint16_t rx_hold_preamble;   // 0 = the stock preamble hold
+};
+bool     modRadioChannelsAvailable();
+void     modRadioChannelsSet(const ModRadioChannel& main, const ModRadioChannel& second, bool on, bool tx);
+void     modRadioChannelsClear();              // back on the main channel, second channel off
+bool     modRadioChannelsOn();                 // the second channel is set, held or not
+bool     modRadioChannelsActive();             // the second channel is on and not held: the duty-cycled receiver stands aside
+bool     modRadioCanRetune();                  // false while a packet is arriving, waiting or being sent, or a receive owner is armed
+bool     modRadioTune(uint8_t channel);
+uint8_t  modRadioChannelNow();
+uint32_t modRadioChannelRecv(uint8_t channel);
+uint32_t modRadioChannelSent(uint8_t channel);
+uint32_t modRadioSettingsGen();                // changes whenever something outside the channel code sets radio parameters
+
+// Reasons the radio stays on the main channel; hotspot and OTA hold through the sleep inhibit.
+enum {
+  CORE_HOLD_SCAN    = 0x01,
+  CORE_HOLD_STUDY   = 0x02,
+  CORE_HOLD_OVERLAP = 0x04,
+  CORE_HOLD_OTA     = 0x08,
+};
+void     coreRadioChannelsHold(uint8_t reason, bool on);
+uint8_t  coreRadioChannelsHeld();
+const char* coreRadioHoldText(uint8_t held);   // the first reason, as `get radio2.status` shows it
+
+void coreAgcReset();
+void coreBeforeDeepSleep();

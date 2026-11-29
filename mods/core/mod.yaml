@@ -10,3 +10,6 @@ integration:
       priority: 0
     loop: coreLoop
     recv: coreRecv
+    # First in each list: the radio is back on its main channel before any other mod acts.
+    agc_reset: coreAgcReset
+    before_deep_sleep: coreBeforeDeepSleep

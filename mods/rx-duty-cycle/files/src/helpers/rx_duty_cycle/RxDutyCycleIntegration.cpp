@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <helpers/ModFS.h>
+#include <helpers/CoreIntegration.h>
 #include <helpers/ConfigSerializer.h>
 #include <helpers/rx_duty_cycle/RxdcEngine.h>
 
@@ -396,6 +397,7 @@ int16_t rxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
     case MOD_RX_LOOP:
       radio_task = xTaskGetCurrentTaskHandle();
       engine.setPowerSaving(modPowerSavingOn());
+      engine.setChannels(modRadioChannelsActive());
       return engine.loop(radio_io, now);
     case MOD_RX_PARAMS:     engine.params(radio_io); return 0;
     case MOD_RX_PAUSE:
@@ -407,6 +409,7 @@ int16_t rxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
       return 0;
     case MOD_RX_FLOOR_DONE: engine.floorDone(now); return 0;
     case MOD_RX_BUSY:       return engine.busyHold() ? 1 : 0;
+    case MOD_RX_ARMED:      return engine.armed() ? 1 : 0;
 #if defined(RXDC_FEM_GATE)
     case MOD_RX_SLEEP:      femSleep(); return 0;
     case MOD_RX_WAKE:       femWake(); return 0;
@@ -436,6 +439,7 @@ static const char* stateText(RxdcState s) {
     case RXDC_S_PAUSED:      return "paused for a reading";
     case RXDC_S_NO_GEOMETRY: return "continuous (no safe timing at these radio settings)";
     case RXDC_S_FALLBACK:    return "continuous (arming failed)";
+    case RXDC_S_CHANNELS:    return "inactive (radio2)";
   }
   return "?";
 }

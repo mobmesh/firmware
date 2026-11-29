@@ -16,7 +16,8 @@ behaves like upstream. [`core`](../core/README.md), carried with it on every tar
 ## What it touches
 
 A single patch adds the call points to the repeater's and room server's `main.cpp`
-and `MyMesh.cpp`, and to `Mesh.cpp` and `Dispatcher.cpp` for direct routing. That's the only place any mod reaches into upstream code, and a
+and `MyMesh.cpp`, to `Mesh.cpp` and `Dispatcher.cpp` for direct routing and per-channel sends, to the radio wrappers, and a
+channel field to `Packet`. That's the only place any mod reaches into upstream code, and a
 test makes sure it stays that way.
 
 `timing-safety` is the exception: it fixes upstream code directly instead of adding

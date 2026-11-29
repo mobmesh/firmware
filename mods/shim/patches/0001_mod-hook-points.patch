@@ -1,5 +1,5 @@
 diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
-index be7d68e3..01ac8b26 100644
+index be7d68e3..c16f869d 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
 @@ -1,8 +1,18 @@
@@ -150,7 +150,24 @@ index be7d68e3..01ac8b26 100644
      } else {
        MESH_DEBUG_PRINTLN("onPeerDataRecv: possible replay attack detected");
      }
-@@ -1015,6 +1086,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
+@@ -940,12 +1011,14 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
+ 
+     if ((filter & (1 << ADV_TYPE_REPEATER)) != 0 && _prefs.discovery_mod_timestamp >= since) {
+       bool prefix_only = packet->payload[0] & 1;
+-      uint8_t data[6 + PUB_KEY_SIZE];
++      uint8_t data[6 + PUB_KEY_SIZE + MOD_DISCOVER_TRAILER_MAX];
+       data[0] = CTL_TYPE_NODE_DISCOVER_RESP | ADV_TYPE_REPEATER;   // low 4-bits for node type
+       data[1] = packet->_snr;   // let sender know the inbound SNR ( x 4)
+       memcpy(&data[2], &tag, 4);     // include tag from request, for client to match to
+       memcpy(&data[6], self_id.pub_key, PUB_KEY_SIZE);
+-      auto resp = createControlData(data, prefix_only ? 6 + 8 : 6 + PUB_KEY_SIZE);
++      size_t len = prefix_only ? 6 + 8 : 6 + PUB_KEY_SIZE;
++      len += modDiscoverTrailer(packet->payload[0], &data[len]);
++      auto resp = createControlData(data, len);
+       if (resp) {
+         sendZeroHop(resp, getRetransmitDelay(resp)*4);  // apply random delay (widened x4), as multiple nodes can respond to this
+       }
+@@ -1015,6 +1088,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
    dirty_contacts_expiry = 0;
    last_read_time = 0;
    set_radio_at = revert_radio_at = 0;
@@ -160,7 +177,7 @@ index be7d68e3..01ac8b26 100644
    _logging = false;
    region_load_active = false;
    recv_pkt_region = NULL;
-@@ -1338,6 +1412,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1338,6 +1414,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        region_load_active = false;
  
        sprintf(reply, "OK - loaded %d regions", region_map.getCount());
@@ -169,7 +186,7 @@ index be7d68e3..01ac8b26 100644
      } else {
        char *np = command;
        while (*np == ' ') np++;   // skip indent
-@@ -1418,7 +1494,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1418,7 +1496,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        strcpy(reply, "OK - Discover sent");
      }
    } else{
@@ -185,7 +202,7 @@ index be7d68e3..01ac8b26 100644
    }
  }
  
-@@ -1455,6 +1538,10 @@ void MyMesh::loop() {
+@@ -1455,6 +1540,10 @@ void MyMesh::loop() {
      MESH_DEBUG_PRINTLN("Radio params restored");
    }
  
@@ -197,7 +214,7 @@ index be7d68e3..01ac8b26 100644
    if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {
      telemetry.reset();
 diff --git a/examples/simple_repeater/main.cpp b/examples/simple_repeater/main.cpp
-index cb1a7d69..b8aafdbc 100644
+index cb1a7d69..7f899e57 100644
 --- a/examples/simple_repeater/main.cpp
 +++ b/examples/simple_repeater/main.cpp
 @@ -2,6 +2,8 @@
@@ -279,8 +296,9 @@ index cb1a7d69..b8aafdbc 100644
 +    modRxMode(MOD_RX_WAKE, nullptr);
  #else
      if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000)) { // To check if it is time to sleep
+-      board.sleep(30); // Sleep. Wake up after a while or when receiving a LoRa packet
 +      modRxMode(MOD_RX_SLEEP, nullptr);   // the receive-mode owner may hand pins to the ULP for the sleep
-       board.sleep(30); // Sleep. Wake up after a while or when receiving a LoRa packet
++      if (!modIdleSleep()) board.sleep(30); // Sleep. Wake up after a while or when receiving a LoRa packet
 +      modRxMode(MOD_RX_WAKE, nullptr);
 +      return;
      }
@@ -507,7 +525,7 @@ index dad05bba..323a251a 100644
    // `command` must stay NUL-terminated within its bounds. If it ever isn't,
    // strlen() above can return >= sizeof(command) and the loop below would then
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index c0610b7f..697ec866 100644
+index c0610b7f..c9fe960d 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
 @@ -1,4 +1,5 @@
@@ -524,6 +542,45 @@ index c0610b7f..697ec866 100644
        if (outbound->isRouteFlood()) {
          n_sent_flood++;
        } else {
+@@ -204,6 +206,7 @@ void Dispatcher::checkRecv() {
+       } else {
+         if (tryParsePacket(pkt, raw, len)) {
+           pkt->_snr = _radio->getLastSNR() * 4.0f;
++          pkt->channel = modRadioNoteRecv();
+           score = _radio->packetScore(_radio->getLastSNR(), len);
+           air_time = _radio->getEstAirtimeFor(len);
+           rx_air_time += air_time;
+@@ -259,7 +262,9 @@ void Dispatcher::checkRecv() {
+ }
+ 
+ void Dispatcher::processRecvPacket(Packet* pkt) {
++  modRecvBegin(pkt->channel);
+   DispatcherAction action = onRecvPacket(pkt);
++  modRecvEnd();
+   if (action == ACTION_RELEASE) {
+     _mgr->free(pkt);
+   } else if (action == ACTION_MANUAL_HOLD) {
+@@ -305,6 +310,12 @@ void Dispatcher::checkSend() {
+   cad_busy_start = 0;  // reset busy state
+ 
+   outbound = _mgr->getNextOutbound(_ms->getMillis());
++  if (outbound && !modRadioPrepareTx(outbound->channel)) {
++    logTxFail(outbound, outbound->getRawLength());
++    releasePacket(outbound);
++    outbound = NULL;
++    return;
++  }
+   if (outbound) {
+     int len = 0;
+     uint8_t raw[MAX_TRANS_UNIT];
+@@ -360,6 +371,7 @@ Packet* Dispatcher::obtainNewPacket() {
+   } else {
+     pkt->payload_len = pkt->path_len = 0;
+     pkt->_snr = 0;
++    pkt->channel = modRecvChannel();
+   }
+   return pkt;
+ }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
 index 9dc42f0b..0a242b10 100644
 --- a/src/Mesh.cpp
@@ -574,6 +631,30 @@ index 9dc42f0b..0a242b10 100644
    sendPacket(packet, pri, delay_millis);
  }
  
+diff --git a/src/Packet.cpp b/src/Packet.cpp
+index aad3e2f4..573912b7 100644
+--- a/src/Packet.cpp
++++ b/src/Packet.cpp
+@@ -8,6 +8,7 @@ Packet::Packet() {
+   header = 0;
+   path_len = 0;
+   payload_len = 0;
++  channel = 0;
+ }
+ 
+ bool Packet::isValidPathLen(uint8_t path_len) {
+diff --git a/src/Packet.h b/src/Packet.h
+index c19d9e9d..3cd71049 100644
+--- a/src/Packet.h
++++ b/src/Packet.h
+@@ -49,6 +49,7 @@ public:
+   uint8_t path[MAX_PATH_SIZE];
+   uint8_t payload[MAX_PACKET_PAYLOAD];
+   int8_t _snr;
++  uint8_t channel;   // radio channel it arrived on or leaves on; 0 = main. Never on the air.
+ 
+   /**
+    * \brief calculate the hash of payload + type
 diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
 index 436dc5c9..b6fc0221 100644
 --- a/src/helpers/CommonCLI.cpp

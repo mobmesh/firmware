@@ -84,9 +84,11 @@ enum ModRxEvent {
   MOD_RX_BUSY,                         // 1 holds the CPU awake: a calibration window or a pause is open
   MOD_RX_SLEEP,                        // the CPU is about to enter light sleep (radio nullptr)
   MOD_RX_WAKE,                         // the CPU is back from light sleep (radio nullptr)
+  MOD_RX_ARMED,                        // 1 while the owner holds the radio in its own receive mode
 };
 enum { MOD_RX_PASS = 1, MOD_RX_RESTART = 1, MOD_RX_FRESH_FLOOR = 2 };
 int16_t modRxMode(ModRxEvent event, PhysicalLayer* radio);
+void modRadioRxObserve(ModRxEvent event);   // core sees every event first, owner or not
 bool modDirectResend(const mesh::Packet* packet);
 bool modDirectReply(const uint8_t* data, size_t len, uint32_t delay_millis);
 uint32_t modAirtimeFor(int len);
@@ -110,11 +112,15 @@ uint16_t modBoardBattMilliVolts();
 float    modBoardMcuTemperature();             // upstream's own MCU reading, NAN where the board has none
 void     modBoardDeepSleep(uint32_t secs);     // does not return
 void     modBoardInhibitSleep(bool inhibit);
+bool     modBoardSleepInhibited();
+void     modBoardLightSleep(uint32_t micros_to_sleep);
+bool     modIdleSleep();                       // true when a mod handled this idle pass instead of the board's long sleep
+bool     modIdleRestAllowed();                 // false when loop()'s 1 ms idle rest could overrun timed work
 uint32_t modClockGet();
 bool     modRadioIsReceiving();
 float    modRadioCurrentRssi();
 void     modBeforeAgcReset();                  // called by the radio wrapper just before each AGC reset
-void     modRadioCounters(uint32_t* recv, uint32_t* errors);   // packets decoded and failed decodes since boot
+void     modRadioCounters(uint32_t* recv, uint32_t* errors);   // main-channel packets decoded and failed decodes since boot
 uint32_t modAirtimeTotalSecs();                // transmit plus receive airtime since boot
 
 // Raw RSSI sweeps, SX126x only; elsewhere available() is false and the rest do nothing.
@@ -124,13 +130,13 @@ void  modRadioSetScanBandwidth(float bw);
 void  modRadioScanCalibrate(float mhz);
 void  modRadioRawStandby();
 void  modRadioRawTune(float mhz);
-void  modRadioRawStartReceive();
+bool  modRadioRawStartReceive();
 float modRadioRawRssi();
 void  modRadioSetParams(float freq, float bw, uint8_t sf, uint8_t cr);
 void  modRadioResetAgc();
 // SX126x AGC lock-up guard: register 0x08B5 (bit 0 = protection on) and the two bytes at 0x08BF (08 12 = receiver locked); false elsewhere.
 bool  modRadioGuardRead(uint8_t* guard, uint8_t state[2]);
-uint16_t modRadioIrqPeek();                // SX126x IRQ flags, read without clearing; 0 on other radios
+uint16_t modRadioIrqPeek();                // main-channel SX126x IRQ flags since the last peek, live ones not cleared; 0 on other radios
 void     modClockSet(uint32_t epoch);
 
 // Straight into upstream's CLI chain, bypassing mod dispatch, so validation stays in
@@ -169,6 +175,31 @@ bool modSignDetached(const uint8_t* data, size_t len, uint8_t signature[64]);
 bool modSendGroup(const uint8_t* secret, uint8_t hash, const uint8_t* data,
                   size_t len, bool scoped, const uint8_t scope_key[16],
                   uint32_t* packet_id, uint32_t* airtime_ms);
+
+// One radio time-sharing two channels: the Dispatcher's call sites. The rest lives in core.
+uint8_t  modRadioNoteRecv();                   // counts a reception and returns its channel
+bool     modRadioPrepareTx(uint8_t channel);   // tunes for a send; false when it may not transmit there
+void     modRecvBegin(uint8_t channel);        // a received packet is being processed: what it creates goes back on its channel
+void     modRecvEnd();
+uint8_t  modRecvChannel();                     // the channel a new packet starts on
+
+// Raw two-channel primitives, SX126x on ESP32 only; elsewhere available() is false and the rest do nothing.
+bool     modRadioRawChannelsAvailable();
+void     modRadioRawXoscStandby(bool on);      // standby keeps the TCXO running
+void     modRadioRawStandbyXosc();
+void     modRadioRawModem(float bw, uint8_t sf, uint8_t cr);   // writes only what differs
+void     modRadioRawPreamble(uint16_t symbols); // the value the next receive or send writes
+void     modRadioRawHoldFor(float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uint32_t* preamble_ms, uint32_t* payload_ms);
+void     modRadioRawHold(uint32_t preamble_ms, uint32_t payload_ms);
+bool     modRadioRawRxAgain();                 // RX to RX: clear IRQs, packet params, RX; the IRQ map and buffer bases stay
+uint16_t modRadioRawIrqFlags();
+bool     modRadioRawPacketWaiting();           // DIO1 high, without an SPI read
+bool     modRadioRawIsReceiving();             // a packet is arriving now
+bool     modRadioInRecvMode();
+void     modRadioRawCounters(uint32_t* recv, uint32_t* errors);   // both channels
+
+#define MOD_DISCOVER_TRAILER_MAX 12
+size_t   modDiscoverTrailer(uint8_t request_flags, uint8_t* out);   // bytes appended to a discovery reply
 
 // The live tempradio trial, or false when none runs. Both timers are consulted: pending_*
 // are untested before the 2s apply and stale after the revert, which clears only the timer.

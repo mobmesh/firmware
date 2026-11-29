@@ -28,7 +28,8 @@
         "flood-gate",
         "diag-reports",
         "direct-retry",
-        "rx-duty-cycle"
+        "rx-duty-cycle",
+        "media-mesh"
       ],
       "build_flags_append": [
         "-UDISPLAY_CLASS"

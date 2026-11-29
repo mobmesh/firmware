@@ -63,7 +63,7 @@ diag radio
 
 **Confidence:** `(sure: seen 5 of 7 days)` when the same cause showed in the same hours on 3 or more recorded days, `(seen 1 of 2 days)` below that, `(early: 10h seen)` on the first day.
 
-**Effect:** instant, except when no interference scan is cached or the last is a day old: then `ok, scanning ~2s` comes back first and the report follows a short scan of the channel and two bandwidths either side. While the automatic captures are off or paused, the report ends with `Auto captures off.` or `Auto captures paused <n>m.`
+**Effect:** instant, except when no interference scan is cached or the last is a day old: then `ok, scanning ~2s` comes back first and the report follows a short scan of the channel and two bandwidths either side. While the automatic captures are off or paused, the report ends with `Auto captures off.` or `Auto captures paused <n>m.` With media-mesh's `radio2` on, every report of more than one line ends with `radio2 on: main channel figures only`: counts leave the second channel out.
 
 ## diag probe
 
@@ -223,7 +223,7 @@ diag radio.lna stop
 | `📶 LNA: 🔴 Not Working` | The floor moved less than 10 dB between on and off |
 | `📶 LNA: ⚪ Not Enough Data` | Fewer than 30 decided pairs or 2 neighbours |
 
-**Effect:** switches the live LNA in paired 4-6 minute blocks; the saved `radio.fem.rxgain` is not written. Ends at the requested length, or early once the result is clear after at least 24 hours (or the requested length, if shorter), then restores the LNA. A `set` or `tryset` of `radio.fem.rxgain` ends it without a restore. Saved hourly; resumes after a reboot unless the LNA setting changed meanwhile.
+**Effect:** switches the live LNA in paired 4-6 minute blocks; the saved `radio.fem.rxgain` is not written. Ends at the requested length, or early once the result is clear after at least 24 hours (or the requested length, if shorter), then restores the LNA. A `set` or `tryset` of `radio.fem.rxgain` ends it without a restore. Saved hourly; resumes after a reboot unless the LNA setting changed meanwhile. A `radio2` second channel stays on main while the study runs.
 
 ## LNA auto
 
@@ -251,7 +251,7 @@ get radio.fem.rxgain
 | Refresh | A block running on runs off one day in 14, so both records stay current |
 | Overload | The daily engine run's `LNA overload` verdict bans on for 7 days in the blocks of the hours the LNA was on with failed decodes or freezes; with none named, every hour it was on; with no record, all day |
 
-Tests transmit (two direct pings each, a third after a failed on-ping) and stop while `diag auto` is off or paused, on a low battery (150 mV above power-guard's engage voltage, 3.45 V on builds without it), while a `diag radio.lna` study runs, and for 15 minutes after another feature (power-guard's low-battery drop) moves the LNA. `set radio.fem.rxgain on|off` (or a `tryset`) leaves auto and keeps its scores for a later `auto`. `clear diag confirm` wipes the scores and leaves auto on. `diag radio.lna` ends with the auto state, a row of the 12 blocks (`+` on, `-` off, `.` undecided (off), `x` retired), the gain against fixed off, the ban in force, the floor shift, the test tallies and the tests discarded or skipped; the diag 📶 line shows the auto state.
+Tests transmit (two direct pings each, a third after a failed on-ping) and stop while `diag auto` is off or paused, on a low battery (150 mV above power-guard's engage voltage, 3.45 V on builds without it), while a `diag radio.lna` study runs, and for 15 minutes after another feature (power-guard's low-battery drop) moves the LNA. A `radio2` second channel stays on main while a test runs. `set radio.fem.rxgain on|off` (or a `tryset`) leaves auto and keeps its scores for a later `auto`. `clear diag confirm` wipes the scores and leaves auto on. `diag radio.lna` ends with the auto state, a row of the 12 blocks (`+` on, `-` off, `.` undecided (off), `x` retired), the gain against fixed off, the ban in force, the floor shift, the test tallies and the tests discarded or skipped; the diag 📶 line shows the auto state.
 
 ## diag batt
 

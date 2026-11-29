@@ -11,6 +11,7 @@
 #include <helpers/diag_reports/DiagReportsIntegration.h>
 #include <helpers/direct_retry/DirectRetryIntegration.h>
 #include <helpers/rx_duty_cycle/RxDutyCycleIntegration.h>
+#include <helpers/media_mesh/MediaMeshIntegration.h>
 
 bool modHandleCliCommand(uint32_t sender_timestamp, char* command, char* reply,
                          const char* fw_version, const char* fw_build_date) {
@@ -19,6 +20,7 @@ bool modHandleCliCommand(uint32_t sender_timestamp, char* command, char* reply,
   if (hotspotOtaHandleCli(context, command, reply)) return true;
   if (powerGuardHandleCli(context, command, reply)) return true;
   if (directRetryHandleCli(context, command, reply)) return true;
+  if (mediaMeshHandleCli(context, command, reply)) return true;
   if (diagReportsHandleCli(context, command, reply)) return true;
   if (floodGateHandleCli(context, command, reply)) return true;
   if (rxdcHandleCli(context, command, reply)) return true;
