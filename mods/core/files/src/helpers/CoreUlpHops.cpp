@@ -1,9 +1,26 @@
 #include <Arduino.h>
-#include "MediaMeshUlp.h"
+#include <stdio.h>
+#include <string.h>
 #include <helpers/CoreIntegration.h>
 
-static MmUlpStats stats;
-const MmUlpStats& mmUlpStats() { return stats; }
+#define ULP_MIN_TICK_US 2300   // each ULP start costs about 1.9 ms
+#define ULP_MAX_SLEEP_US 1000000UL
+
+static CoreUlpStats stats;
+static bool hops_off;   // `set radio2.ulp off`, until the next boot
+static uint8_t ulp_owner;
+const CoreUlpStats& coreUlpStats() { return stats; }
+bool coreUlpHopsOn() { return !hops_off && coreUlpAvailable(); }
+
+bool coreUlpTake(uint8_t owner) {
+  if (ulp_owner && ulp_owner != owner) return false;
+  ulp_owner = owner;
+  return true;
+}
+
+void coreUlpGive(uint8_t owner) {
+  if (ulp_owner == owner) ulp_owner = 0;
+}
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(MOBMESH_HAS_SX1262) && defined(P_LORA_NSS) && defined(P_LORA_SCLK) \
     && defined(P_LORA_MOSI) && defined(P_LORA_MISO) && defined(P_LORA_BUSY) && defined(P_LORA_DIO_1)
@@ -34,7 +51,7 @@ static inline volatile uint32_t* rtcWord(uint32_t w) { return RTC_SLOW_MEM + w; 
 static inline uint32_t data(int i) { return *rtcWord(D_BASE + i) & 0xFFFF; }
 static inline void setData(int i, uint32_t v) { *rtcWord(D_BASE + i) = v; }
 
-bool mmUlpAvailable() {
+bool coreUlpAvailable() {
   for (gpio_num_t p : pins_out) if (!rtc_gpio_is_valid_gpio(p)) return false;
   for (gpio_num_t p : pins_in) if (!rtc_gpio_is_valid_gpio(p)) return false;
   return reinterpret_cast<uintptr_t>(&_rtc_force_slow_end) <= reinterpret_cast<uintptr_t>(rtcWord(ULP_PROG));
@@ -279,11 +296,12 @@ static bool waitIdle(uint32_t us) {
   return true;
 }
 
-bool mmUlpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, uint8_t left_ticks, uint8_t hold_ticks0, uint8_t hold_ticks1, uint32_t max_us) {
-  if (!mmUlpAvailable()) return false;
+static bool ulpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, uint8_t left_ticks, uint8_t hold_ticks0, uint8_t hold_ticks1, uint32_t max_us) {
+  if (!coreUlpAvailable()) return false;
   if (!loaded && !(loaded = load())) { stats.fail = 1; return false; }
   if (!writeScript(0, D_S0) || !writeScript(1, D_S1)) { stats.fail = 2; return false; }
   if (gpio_get_level(pins_in[2])) { stats.fail = 3; return false; }
+  if (!coreUlpTake(CORE_ULP_HOPS)) { stats.fail = 5; return false; }
   if (modRadioRawGuardRestore()) stats.guard++;   // nothing else restores it before the next AGC reset, and without it a loud signal can freeze the gain
   setData(D_BUSY, 0);
   const uint8_t ch = modRadioChannelNow();
@@ -327,6 +345,7 @@ bool mmUlpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, ui
   ulp_timer_stop();
   waitIdle(2000);
   pinsToCpu();
+  coreUlpGive(CORE_ULP_HOPS);
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_AUTO);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_AUTO);
@@ -356,7 +375,33 @@ bool mmUlpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, ui
   return true;
 }
 
+bool coreUlpHopSleep(const uint32_t visit_us[2], uint32_t left_us) {
+  if (!coreUlpHopsOn()) return false;
+  const uint32_t hold_ms[2] = {modRadioChannelHoldMs(0), modRadioChannelHoldMs(1)};
+  const CoreUlpPlan p = coreUlpPlan(visit_us, stats.swap_us ? stats.swap_us : 1500, hold_ms, left_us, ULP_MIN_TICK_US);
+  return ulpSleep(p.tick_us, p.ticks[0], p.ticks[1], p.left, p.hold[0], p.hold[1], ULP_MAX_SLEEP_US);
+}
+
+static int resetReason() { return (int)esp_reset_reason(); }
 #else
-bool mmUlpAvailable() { return false; }
-bool mmUlpSleep(uint32_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint32_t) { return false; }
+bool coreUlpAvailable() { return false; }
+bool coreUlpHopSleep(const uint32_t*, uint32_t) { return false; }
+static int resetReason() { return 0; }
 #endif
+
+bool coreUlpCli(char* command, char* reply) {
+  if (strcmp(command, "set radio2.ulp on") == 0 || strcmp(command, "set radio2.ulp off") == 0) {
+    hops_off = command[16] == 'f';
+    sprintf(reply, "OK ulp %s", coreUlpHopsOn() ? "on" : "off");
+    return true;
+  }
+  if (strcmp(command, "get radio2.ulp") == 0) {
+    const CoreUlpStats& u = stats;
+    sprintf(reply, "> %s; sleeps=%lu swaps=%lu holds=%lu wakes=%lu late=%lu fail=%lu err=0x%lx size=%lu rst=%d up=%lus tick=%luus corr=%luus swap=%luus guard=%lu", coreUlpHopsOn() ? "on" : "off",
+            (unsigned long)u.sleeps, (unsigned long)u.swaps, (unsigned long)u.holds, (unsigned long)u.wakes, (unsigned long)u.late,
+            (unsigned long)u.fail, (unsigned long)u.load_err, (unsigned long)u.prog_size, resetReason(), (unsigned long)(millis() / 1000),
+            (unsigned long)u.tick_us, (unsigned long)u.overhead_us, (unsigned long)u.swap_us, (unsigned long)u.guard);
+    return true;
+  }
+  return false;
+}

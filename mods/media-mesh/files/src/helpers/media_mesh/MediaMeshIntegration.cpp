@@ -5,7 +5,6 @@
 #include <helpers/CoreIntegration.h>
 #include <helpers/ConfigSerializer.h>
 #include <helpers/media_mesh/MediaMeshProfile.h>
-#include <helpers/media_mesh/MediaMeshUlp.h>
 
 #define PROFILE_PATH     "/rmedia.json"
 #define REGION_NAME      "mediamesh"
@@ -100,8 +99,6 @@ static bool readMainChannel(MmChannel* out) {
   return false;
 }
 
-#define ULP_MIN_TICK_US 2300
-static bool ulp_hops;   // bench: `set radio2.ulp on` hands hopping to the ULP while the CPU sleeps
 
 static void publish() {
   timing = mmTiming(main_channel, profile, switch_us);
@@ -198,27 +195,13 @@ bool mediaMeshIdleSleep() {
   if (coreRadioChannelsHeld()) return visit_channel != 0;
   uint32_t visit = timing.visit_us[visit_channel], elapsed = micros() - visit_at_us;
   if (elapsed + wake_margin_us + SLEEP_MIN_US >= visit || !modRadioCanRetune()) return true;
-  if (ulp_hops) {
-    // The swapping tick stops listening while it runs, so each visit gets its cost added and rounds up: the radio listens at least the designed time.
-    uint32_t swap = mmUlpStats().swap_us ? mmUlpStats().swap_us : 1500;
-    uint32_t need0 = timing.visit_us[0] + swap, need1 = timing.visit_us[1] + swap;
-    uint32_t tick = ULP_MIN_TICK_US, best_extra = UINT32_MAX;
-    for (uint32_t t = ULP_MIN_TICK_US; t <= need0; t += 50) {
-      uint32_t k0 = (need0 + t - 1) / t, k1 = (need1 + t - 1) / t;
-      uint32_t extra = (k0 * t - need0) + (k1 * t - need1);
-      if (extra < best_extra) { best_extra = extra; tick = t; }
-    }
-    uint32_t ticks0 = (need0 + tick - 1) / tick, ticks1 = (need1 + tick - 1) / tick, left_us = visit - elapsed;
-    uint8_t left = (uint8_t)((left_us + tick - 1) / tick);
-    // A preamble holds each channel as long as the CPU path does, through the sync word and header: 70 ms on main lost packets whose preamble was seen early.
-    uint32_t hold0 = (modRadioChannelHoldMs(0) * 1000 + tick - 1) / tick, hold1 = (modRadioChannelHoldMs(1) * 1000 + tick - 1) / tick;
-    if (mmUlpSleep(tick, (uint8_t)ticks0, ticks1 > 255 ? 255 : ticks1, left, hold0 > 255 ? 255 : hold0, hold1 > 255 ? 255 : hold1, 1000000UL)) {
-      sleep_count++;
-      slept_since_hop = true;
-      visit_channel = modRadioChannelNow();
-      visit_at_us = micros();
-      return true;
-    }
+  // Where the board supports it the ULP makes the hops, so the CPU sleeps through many visits instead of one.
+  if (coreUlpHopsOn() && coreUlpHopSleep(timing.visit_us, visit - elapsed)) {
+    sleep_count++;
+    slept_since_hop = true;
+    visit_channel = modRadioChannelNow();
+    visit_at_us = micros();
+    return true;
   }
   uint32_t want = visit - elapsed - wake_margin_us, started = micros();
   modBoardLightSleep(want);
@@ -340,19 +323,6 @@ static void formatStatus(char* reply) {
 bool mediaMeshHandleCli(const ModCliContext& context, char* command, char* reply) {
   (void)context;
   if (!booted) boot();
-  if (strcmp(command, "set radio2.ulp on") == 0 || strcmp(command, "set radio2.ulp off") == 0) {
-    ulp_hops = command[15] == 'o' && command[16] == 'n' && mmUlpAvailable();
-    sprintf(reply, "OK ulp %s", ulp_hops ? "on" : "off");
-    return true;
-  }
-  if (strcmp(command, "get radio2.ulp") == 0) {
-    const MmUlpStats& u = mmUlpStats();
-    sprintf(reply, "> %s; sleeps=%lu swaps=%lu holds=%lu wakes=%lu late=%lu fail=%lu err=0x%lx size=%lu rst=%d up=%lus tick=%luus corr=%luus swap=%luus guard=%lu", ulp_hops ? "on" : "off",
-            (unsigned long)u.sleeps, (unsigned long)u.swaps, (unsigned long)u.holds, (unsigned long)u.wakes, (unsigned long)u.late,
-            (unsigned long)u.fail, (unsigned long)u.load_err, (unsigned long)u.prog_size, (int)esp_reset_reason(), (unsigned long)(millis() / 1000),
-            (unsigned long)u.tick_us, (unsigned long)u.overhead_us, (unsigned long)u.swap_us, (unsigned long)u.guard);
-    return true;
-  }
   if (strcmp(command, "get radio2") == 0) {
     mmFormat(profile, timing, reply, 160);
     return true;

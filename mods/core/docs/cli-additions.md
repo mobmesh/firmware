@@ -18,6 +18,8 @@ Commands answered by `core` on every MobMesh build, over serial and authenticate
 | [`trace`](#trace) | The same probe with each link's SNR both ways |
 | [`get tz`](#tz) | Local time offset used in reports |
 | [`set tz <offset>`](#tz) | Set the local time offset |
+| [`set radio2.ulp <on\|off>`](#radio2ulp) | Let the ULP make second-channel hops while the CPU sleeps |
+| [`get radio2.ulp`](#radio2ulp) | ULP hop counters and timing |
 
 ## ver
 
@@ -152,3 +154,28 @@ set diag.tz <offset>
 
 **Effect:** reports print local times when the offset is not 0, and UTC times when it is 0.
 
+## radio2.ulp
+
+```text
+set radio2.ulp <on|off>
+get radio2.ulp
+```
+
+With a second channel on and power saving on, the ULP coprocessor makes the hops while the CPU sleeps; a finished packet wakes the CPU. On by default wherever it can run: an ESP32-S3 with an SX126x whose radio lines are all RTC-capable, checked at runtime. `off` lasts until the next reboot, for comparisons.
+
+**Response:** `OK ulp on` or `OK ulp off`; `off` where the board cannot use the ULP. For `get`:
+
+```text
+> on|off; sleeps=<n> swaps=<n> holds=<n> wakes=<n> late=<n> fail=<n> err=0x<hex> size=<n> rst=<n> up=<s>s tick=<us>us corr=<us>us swap=<us>us guard=<n>
+```
+
+| Field | Meaning |
+| --- | --- |
+| `sleeps`, `swaps` | CPU sleeps with the ULP hopping, and the hops it made |
+| `holds` | Ticks it stayed put while a packet was arriving |
+| `wakes` | Times it stopped for a finished packet |
+| `late` | Times it was still busy when the CPU took the radio back |
+| `fail`, `err`, `size` | Last refusal (1 load, 2 script, 3 packet waiting, 4 start, 5 ULP in use), the loader's result and the program length |
+| `rst`, `up` | Reset reason and seconds since boot |
+| `tick`, `corr`, `swap` | Measured tick, the correction applied to its timer, and the time one hop takes |
+| `guard` | Sleeps that found the AGC lock-up guard cleared and set it again |

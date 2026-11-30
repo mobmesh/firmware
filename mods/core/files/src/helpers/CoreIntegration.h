@@ -59,5 +59,32 @@ void     coreRadioChannelsHold(uint8_t reason, bool on);
 uint8_t  coreRadioChannelsHeld();
 const char* coreRadioHoldText(uint8_t held);   // the first reason, as `get radio2.status` shows it
 
+// ULP hops: on an ESP32-S3 whose SX126x lines are all RTC GPIO, the ULP retunes between the two channels while the CPU light-sleeps.
+struct CoreUlpPlan {
+  uint32_t tick_us;
+  uint8_t ticks[2];   // ticks per visit, the swap included
+  uint8_t left;       // ticks left of the visit under way
+  uint8_t hold[2];    // ticks a preamble seen on each channel holds it
+};
+// Ticks no shorter than min_tick_us, chosen so each visit plus its swap rounds up as little as possible.
+CoreUlpPlan coreUlpPlan(const uint32_t visit_us[2], uint32_t swap_us, const uint32_t hold_ms[2], uint32_t left_us, uint32_t min_tick_us);
+struct CoreUlpStats {
+  uint32_t sleeps, swaps, holds, wakes, late;
+  uint32_t fail, load_err, prog_size;   // last refusal: 1 load, 2 script, 3 packet waiting, 4 start, 5 ULP in use
+  uint32_t tick_us, overhead_us;        // measured tick length and the correction applied to the timer period
+  uint32_t swap_us;                     // one tick that swaps: interrupt read plus retune, timed once
+  uint32_t guard;                       // sleeps that found the AGC lock-up guard cleared and set it again
+};
+bool coreUlpAvailable();
+bool coreUlpHopsOn();                  // available and not turned off with `set radio2.ulp off`
+// Sleeps until a finished packet, the timer or 1 s, the ULP hopping meanwhile; false when the ULP could not take over.
+bool coreUlpHopSleep(const uint32_t visit_us[2], uint32_t left_us);
+const CoreUlpStats& coreUlpStats();
+bool coreUlpCli(char* command, char* reply);
+// One ULP: its user for the coming sleep takes it and gives it back on waking.
+enum { CORE_ULP_HOPS = 1, CORE_ULP_FEM = 2 };
+bool coreUlpTake(uint8_t owner);
+void coreUlpGive(uint8_t owner);
+
 void coreAgcReset();
 void coreBeforeDeepSleep();

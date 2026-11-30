@@ -13,8 +13,6 @@ Commands added by `media-mesh`, available over serial and authenticated remote C
 | [`get radio2`](#radio2) | The second channel's settings |
 | [`set radio2 <value>`](#radio2) | Set, or turn off, the second channel |
 | [`get radio2.status`](#radio2status) | Counters and switch timing |
-| [`set radio2.ulp <on\|off>`](#radio2ulp) | Hand hops to the ULP while the CPU sleeps |
-| [`get radio2.ulp`](#radio2ulp) | ULP hop counters and timing |
 | [`get radio2.cross`](#fixed-settings) | Always `off` |
 | [`set radio2.cross off`](#fixed-settings) | Accepted; any other value is refused |
 | [`get tx.reply`](#fixed-settings) | Always `auto` |
@@ -73,32 +71,6 @@ get radio2.status
 | `test`, `budget` | Whether the switch time has been measured since `radio2` was last set, and the time allowed per switch in the timing |
 
 **Method:** the first 16 hops, less the first, measure the switch time, and the visits and automatic preamble are worked out from it with a 10% guard. Two visits to the slower channel fit inside its preamble, and the faster channel takes what is left.
-
-## radio2.ulp
-
-```text
-set radio2.ulp <on|off>
-get radio2.ulp
-```
-
-With power saving on, the ULP coprocessor makes the hops while the CPU sleeps; a finished packet wakes the CPU. ESP32-S3 boards whose radio pins are all RTC-capable only. Off at every boot.
-
-**Response:** `OK ulp on` or `OK ulp off`; `off` where the board cannot use the ULP. For `get`:
-
-```text
-> on|off; sleeps=<n> swaps=<n> holds=<n> wakes=<n> late=<n> fail=<n> err=0x<hex> size=<n> rst=<n> up=<s>s tick=<us>us corr=<us>us swap=<us>us guard=<n>
-```
-
-| Field | Meaning |
-| --- | --- |
-| `sleeps`, `swaps` | CPU sleeps with the ULP hopping, and the hops it made |
-| `holds` | Ticks it stayed put while a packet was arriving |
-| `wakes` | Times it stopped for a finished packet |
-| `late` | Times it was still busy when the CPU took the radio back |
-| `fail`, `err`, `size` | Last refusal (1 load, 2 script, 3 packet waiting, 4 start), the loader's result and the program length |
-| `rst`, `up` | Reset reason and seconds since boot |
-| `tick`, `corr`, `swap` | Measured tick, the correction applied to its timer, and the time one hop takes |
-| `guard` | Sleeps that found the AGC lock-up guard cleared and set it again |
 
 ## Fixed settings
 

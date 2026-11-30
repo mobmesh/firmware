@@ -1,4 +1,4 @@
-"""Compile and run core's two-channel host tests.
+"""Compile and run core's two-channel and ULP plan host tests.
 
 CoreRadioChannels.cpp reaches the radio only through the shim's raw primitives, so the
 shipping source compiles on the host against a fake radio.
@@ -24,6 +24,19 @@ class CoreChannelsHostTestCase(unittest.TestCase):
                 ["g++", "-std=c++17", "-Wall", "-I", str(MOD / "files" / "src"), "-I", str(SHIM / "files" / "src"),
                  "-o", str(binary), str(MOD / "tests" / "test_channels.cpp"),
                  str(MOD / "files" / "src" / "helpers" / "CoreRadioChannels.cpp")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_ulp_plan_host_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "test_ulp_plan"
+            built = subprocess.run(
+                ["g++", "-std=c++17", "-Wall", "-I", str(MOD / "files" / "src"), "-I", str(SHIM / "files" / "src"),
+                 "-o", str(binary), str(MOD / "tests" / "test_ulp_plan.cpp"),
+                 str(MOD / "files" / "src" / "helpers" / "CoreUlpPlan.cpp")],
                 capture_output=True, text=True,
             )
             self.assertEqual(built.returncode, 0, built.stderr)

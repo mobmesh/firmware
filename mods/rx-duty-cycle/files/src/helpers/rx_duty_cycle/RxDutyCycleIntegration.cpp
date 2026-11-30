@@ -180,10 +180,12 @@ static void femRelease(bool observe_bypass) {
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_AUTO);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_AUTO);
   fem_active = false;
+  coreUlpGive(CORE_ULP_FEM);
 }
 
 static void femSleep() {
   if (!fem_gate || fem_active || femInactive() != nullptr) return;
+  if (!coreUlpTake(CORE_ULP_FEM)) return;   // core's ULP hops have it for this sleep
   if (!fem_loaded) femLoad();
   rtc_gpio_init((gpio_num_t)RXDC_BUSY_PIN);
   rtc_gpio_set_direction((gpio_num_t)RXDC_BUSY_PIN, RTC_GPIO_MODE_INPUT_ONLY);
