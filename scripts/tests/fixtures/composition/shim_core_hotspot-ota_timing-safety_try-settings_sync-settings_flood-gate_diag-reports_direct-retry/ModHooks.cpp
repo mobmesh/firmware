@@ -148,7 +148,7 @@ void     modRadioRawCounters(uint32_t* recv, uint32_t* errors) {
 #if defined(USE_SX1262) || defined(USE_SX1268)
 extern RADIO_CLASS radio;
 
-#if defined(ESP32)
+#if defined(ESP32) || defined(NRF52_PLATFORM)
 bool     modRadioRawChannelsAvailable()     { return true; }
 void     modRadioRawXoscStandby(bool on)    { radio.standbyXOSC = on; }
 void     modRadioRawStandbyXosc()           { radio.standby(RADIOLIB_SX126X_STANDBY_XOSC, false); }
@@ -218,7 +218,11 @@ bool modRadioRawRxAgain() {
       && radio.setRx(RADIOLIB_SX126X_RX_TIMEOUT_INF) == RADIOLIB_ERR_NONE;
 }
 uint16_t modRadioRawIrqFlags()              { return (uint16_t)radio.getIrqFlags(); }
+#if defined(ESP32)
 bool     modRadioRawPacketWaiting()         { return gpio_get_level((gpio_num_t)board.getIRQGpio()) == HIGH; }
+#else
+bool     modRadioRawPacketWaiting()         { return digitalRead(P_LORA_DIO_1) == HIGH; }
+#endif
 bool     modRadioRawIsReceiving()           { return radio.isReceiving(); }
 bool     modRadioInRecvMode()               { return radio_driver.isInRecvMode(); }
 #else
