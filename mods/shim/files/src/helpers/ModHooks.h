@@ -193,6 +193,7 @@ void     modRadioRawHoldFor(float bw, uint8_t sf, uint8_t cr, uint16_t preamble,
 void     modRadioRawHold(uint32_t preamble_ms, uint32_t payload_ms);
 bool     modRadioRawRxAgain();                 // RX to RX: clear IRQs, packet params, RX; the IRQ map and buffer bases stay
 size_t   modRadioRawRxScript(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uint32_t* out, size_t cap);   // the ULP's retune bytes
+bool     modRadioRawUlpMask();                 // the ULP's IRQ map, set once before a hand-over, then RX again
 void     modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble);   // RadioLib follows a ULP retune
 bool     modRadioRawGuardRestore();            // sets the AGC lock-up guard bit again; true when it had been cleared
 uint16_t modRadioRawIrqFlags();

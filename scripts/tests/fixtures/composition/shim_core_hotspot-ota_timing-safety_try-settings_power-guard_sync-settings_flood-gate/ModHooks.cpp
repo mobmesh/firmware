@@ -181,7 +181,6 @@ size_t modRadioRawRxScript(float freq, float bw, uint8_t sf, uint8_t cr, uint16_
   uint8_t ldro = ((float)(1UL << sf) / bw) >= 16.0f ? 1 : 0;
   const uint8_t s[] = {
     2, 0x80, RADIOLIB_SX126X_STANDBY_XOSC,
-    9, 0x08, 0x02, 0x76, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,   // IRQ mask adds preamble detected so the ULP can hold; DIO1 stays RX done
     5, 0x86, (uint8_t)(frf >> 24), (uint8_t)(frf >> 16), (uint8_t)(frf >> 8), (uint8_t)frf,
     5, 0x8B, sf, modRawBwCode(bw), (uint8_t)(cr - 4), ldro,
     3, 0x02, 0x43, 0xFF,
@@ -218,6 +217,13 @@ bool modRadioRawRxAgain() {
                                radio.invertIQEnabled) == RADIOLIB_ERR_NONE
       && radio.setRx(RADIOLIB_SX126X_RX_TIMEOUT_INF) == RADIOLIB_ERR_NONE;
 }
+// IRQ map adding preamble detected so the ULP can hold; DIO1 stays RX done. Set once per hand-over, not on every hop.
+bool modRadioRawUlpMask() {
+  const uint8_t d[8] = {0x02, 0x76, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00};
+  return radio.standby(RADIOLIB_SX126X_STANDBY_XOSC) == RADIOLIB_ERR_NONE
+      && radio.getMod()->SPIwriteStream(RADIOLIB_SX126X_CMD_SET_DIO_IRQ_PARAMS, d, 8) == RADIOLIB_ERR_NONE
+      && modRadioRawRxAgain();
+}
 uint16_t modRadioRawIrqFlags()              { return (uint16_t)radio.getIrqFlags(); }
 #if defined(ESP32)
 bool     modRadioRawPacketWaiting()         { return gpio_get_level((gpio_num_t)board.getIRQGpio()) == HIGH; }
@@ -235,6 +241,7 @@ void     modRadioRawPreamble(uint16_t)      { }
 void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint32_t* b) { *a = *b = 0; }
 void     modRadioRawHold(uint32_t, uint32_t) { }
 bool     modRadioRawRxAgain()               { return false; }
+bool     modRadioRawUlpMask()               { return false; }
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) { return 0; }
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) { }
 bool     modRadioRawGuardRestore()          { return false; }
@@ -279,6 +286,7 @@ void     modRadioRawPreamble(uint16_t)      { }
 void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint32_t* b) { *a = *b = 0; }
 void     modRadioRawHold(uint32_t, uint32_t) { }
 bool     modRadioRawRxAgain()               { return false; }
+bool     modRadioRawUlpMask()               { return false; }
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) { return 0; }
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) { }
 bool     modRadioRawGuardRestore()          { return false; }

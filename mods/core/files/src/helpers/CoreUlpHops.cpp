@@ -58,7 +58,7 @@ bool coreUlpAvailable() {
 }
 
 enum { L_HALT = 1, L_WAKE, L_DONE, L_CMD, L_BUSY, L_BYTE, L_RUNEND, L_AFTERIRQ, L_AFTERSWAP, L_SWAP, L_TO1, L_LEFT0, L_LEFTSET,
-       L_HOLDHDR, L_HOLDSET, L_CMDGO, L_RE1, L_BYTEEND };
+       L_HOLDHDR, L_HOLDSET, L_CMDGO, L_RE1, L_BYTEEND, L_WBYTE, L_WEND };
 
 // The SDK reserves no RTC memory for the ULP, so its loader refuses any address: labels are resolved and the words copied here.
 static int place(const ulp_insn_t* in, size_t count, uint32_t base, size_t* placed) {
@@ -103,7 +103,7 @@ static int place(const ulp_insn_t* in, size_t count, uint32_t base, size_t* plac
 static bool load() {
   const uint32_t nss = rtc_io_number_get(pins_out[0]), sck = rtc_io_number_get(pins_out[1]), mosi = rtc_io_number_get(pins_out[2]);
   const uint32_t miso = rtc_io_number_get(pins_in[0]), busy = rtc_io_number_get(pins_in[1]), dio1 = rtc_io_number_get(pins_in[2]);
-  static ulp_insn_t p[260];
+  static ulp_insn_t p[320];
   size_t n = 0;
 #define ADD(i) do { const ulp_insn_t t_ = i; p[n++] = t_; } while (0)
 #define SET(x) I_WR_REG(RTC_GPIO_OUT_W1TS_REG, RTC_GPIO_OUT_DATA_W1TS_S + (x), RTC_GPIO_OUT_DATA_W1TS_S + (x), 1)
@@ -210,6 +210,11 @@ static bool load() {
     I_RD_REG(RTC_GPIO_IN_REG, RTC_GPIO_IN_NEXT_S + busy, RTC_GPIO_IN_NEXT_S + busy),
     M_BG(L_BUSY, 0),
     CLR(nss),
+    I_MOVI(R2, D_BASE),
+    I_LD(R0, R2, D_PHASE),
+    M_BL(L_BYTE, 1),   // the IRQ read needs MISO; retune scripts only send
+    I_LD(R3, R2, D_CNT),
+    M_BX(L_WBYTE),
     M_LABEL(L_BYTE),
     I_LD(R2, R1, 0),
     I_ADDI(R1, R1, 1),
@@ -251,8 +256,32 @@ static bool load() {
     M_BX(L_AFTERIRQ),
     M_LABEL(L_RE1),
     M_BX(L_AFTERSWAP),
+    M_LABEL(L_WBYTE),
+    I_LD(R2, R1, 0),
+    I_ADDI(R1, R1, 1),
   };
   for (const ulp_insn_t& i : tail) p[n++] = i;
+  // Send-only: MOSI then an SCK pulse, no MISO sample; the byte count stays in R3.
+  for (int bit = 0; bit < 8; bit++) {
+    ADD(I_ANDI(R0, R2, 0x80));
+    ADD(I_BL(3, 1));
+    ADD(SET(mosi));
+    ADD(I_BG(2, 0));
+    ADD(CLR(mosi));
+    ADD(SET(sck));
+    ADD(CLR(sck));
+    ADD(I_LSHI(R2, R2, 1));
+  }
+  const ulp_insn_t wtail[] = {
+    I_SUBI(R3, R3, 1),
+    I_MOVR(R0, R3),
+    M_BL(L_WEND, 1),
+    M_BX(L_WBYTE),
+    M_LABEL(L_WEND),
+    SET(nss),
+    M_BX(L_CMD),
+  };
+  for (const ulp_insn_t& i : wtail) p[n++] = i;
 #undef SET
 #undef ADD
 #undef CLR
@@ -302,6 +331,7 @@ static bool ulpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks
   if (!writeScript(0, D_S0) || !writeScript(1, D_S1)) { stats.fail = 2; return false; }
   if (gpio_get_level(pins_in[2])) { stats.fail = 3; return false; }
   if (!coreUlpTake(CORE_ULP_HOPS)) { stats.fail = 5; return false; }
+  if (!modRadioRawUlpMask()) { coreUlpGive(CORE_ULP_HOPS); stats.fail = 6; return false; }   // the scripts leave the IRQ map alone, so it is set here once
   if (modRadioRawGuardRestore()) stats.guard++;   // nothing else restores it before the next AGC reset, and without it a loud signal can freeze the gain
   setData(D_BUSY, 0);
   const uint8_t ch = modRadioChannelNow();

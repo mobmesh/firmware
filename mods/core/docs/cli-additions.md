@@ -175,7 +175,7 @@ With a second channel on and power saving on, the ULP coprocessor makes the hops
 | `holds` | Ticks it stayed put while a packet was arriving |
 | `wakes` | Times it stopped for a finished packet |
 | `late` | Times it was still busy when the CPU took the radio back |
-| `fail`, `err`, `size` | Last refusal (1 load, 2 script, 3 packet waiting, 4 start, 5 ULP in use), the loader's result and the program length |
+| `fail`, `err`, `size` | Last refusal (1 load, 2 script, 3 packet waiting, 4 start, 5 ULP in use, 6 IRQ map), the loader's result and the program length |
 | `rst`, `up` | Reset reason and seconds since boot |
 | `tick`, `corr`, `swap` | Measured tick, the correction applied to its timer, and the time one hop takes |
 | `guard` | Sleeps that found the AGC lock-up guard cleared and set it again |
