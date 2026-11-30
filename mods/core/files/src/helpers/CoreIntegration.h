@@ -42,6 +42,7 @@ bool     modRadioCanRetune();                  // false while a packet is arrivi
 bool     modRadioTune(uint8_t channel);
 uint8_t  modRadioChannelNow();
 const ModRadioChannel* modRadioChannelInfo(uint8_t channel);
+uint32_t modRadioChannelHoldMs(uint8_t channel);   // how long a preamble seen on this channel holds it: preamble, sync word and header
 void     modRadioChannelsAdopt(uint8_t channel);   // the ULP left the chip listening on this channel
 uint32_t modRadioChannelRecv(uint8_t channel);
 uint32_t modRadioChannelSent(uint8_t channel);

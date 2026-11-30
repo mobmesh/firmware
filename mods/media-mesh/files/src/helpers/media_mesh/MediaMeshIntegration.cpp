@@ -210,8 +210,9 @@ bool mediaMeshIdleSleep() {
     }
     uint32_t ticks0 = (need0 + tick - 1) / tick, ticks1 = (need1 + tick - 1) / tick, left_us = visit - elapsed;
     uint8_t left = (uint8_t)((left_us + tick - 1) / tick);
-    uint8_t hold = (uint8_t)((70000UL + tick - 1) / tick);   // a main-channel preamble, about 65 ms
-    if (mmUlpSleep(tick, (uint8_t)ticks0, ticks1 > 255 ? 255 : ticks1, left, hold, 1000000UL)) {
+    // A preamble holds each channel as long as the CPU path does, through the sync word and header: 70 ms on main lost packets whose preamble was seen early.
+    uint32_t hold0 = (modRadioChannelHoldMs(0) * 1000 + tick - 1) / tick, hold1 = (modRadioChannelHoldMs(1) * 1000 + tick - 1) / tick;
+    if (mmUlpSleep(tick, (uint8_t)ticks0, ticks1 > 255 ? 255 : ticks1, left, hold0 > 255 ? 255 : hold0, hold1 > 255 ? 255 : hold1, 1000000UL)) {
       sleep_count++;
       slept_since_hop = true;
       visit_channel = modRadioChannelNow();
@@ -346,10 +347,10 @@ bool mediaMeshHandleCli(const ModCliContext& context, char* command, char* reply
   }
   if (strcmp(command, "get radio2.ulp") == 0) {
     const MmUlpStats& u = mmUlpStats();
-    sprintf(reply, "> %s; sleeps=%lu swaps=%lu holds=%lu wakes=%lu late=%lu fail=%lu err=0x%lx size=%lu rst=%d up=%lus tick=%luus corr=%luus swap=%luus", ulp_hops ? "on" : "off",
+    sprintf(reply, "> %s; sleeps=%lu swaps=%lu holds=%lu wakes=%lu late=%lu fail=%lu err=0x%lx size=%lu rst=%d up=%lus tick=%luus corr=%luus swap=%luus guard=%lu", ulp_hops ? "on" : "off",
             (unsigned long)u.sleeps, (unsigned long)u.swaps, (unsigned long)u.holds, (unsigned long)u.wakes, (unsigned long)u.late,
             (unsigned long)u.fail, (unsigned long)u.load_err, (unsigned long)u.prog_size, (int)esp_reset_reason(), (unsigned long)(millis() / 1000),
-            (unsigned long)u.tick_us, (unsigned long)u.overhead_us, (unsigned long)u.swap_us);
+            (unsigned long)u.tick_us, (unsigned long)u.overhead_us, (unsigned long)u.swap_us, (unsigned long)u.guard);
     return true;
   }
   if (strcmp(command, "get radio2") == 0) {

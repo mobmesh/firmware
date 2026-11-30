@@ -84,6 +84,16 @@ uint8_t modRadioChannelNow() { return now_on; }
 
 const ModRadioChannel* modRadioChannelInfo(uint8_t channel) { return channel < 2 ? &channels[channel] : nullptr; }
 
+uint32_t modRadioChannelHoldMs(uint8_t channel) {
+  if (channel > 1) return 0;
+  if (!hold_known[channel]) {
+    const ModRadioChannel& c = channels[channel];
+    modRadioRawHoldFor(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
+    hold_known[channel] = true;
+  }
+  return hold_preamble_ms[channel];
+}
+
 void modRadioChannelsAdopt(uint8_t channel) {
   if (channel == now_on || channel > 1) return;
   const ModRadioChannel& c = channels[channel];

@@ -20,8 +20,9 @@ const MmUlpStats& mmUlpStats() { return stats; }
 enum { D_RUN, D_BUSY, D_CH, D_LEFT, D_HOLD, D_SWAPS, D_WOKE, D_VIS0, D_VIS1, D_HOLDMAX, D_RX0, D_RX1, D_CNT, D_PHASE, D_HOLDS, D_TICKS };
 #define D_IRQS   (D_BASE + 16)
 #define D_S0     (D_BASE + 24)
-#define D_S1     (D_BASE + 64)
-#define SCRIPT_WORDS 40
+#define D_S1     (D_BASE + 72)
+#define SCRIPT_WORDS 48
+#define D_HOLDMAX1 120   // after the second channel's script, below the FEM gate's words
 
 extern int _rtc_force_slow_end;
 static bool loaded;
@@ -151,12 +152,14 @@ static bool load() {
     I_LD(R0, R2, D_CH),
     M_BE(L_LEFT0, 0),
     I_LD(R0, R2, D_VIS1),
+    I_ST(R0, R2, D_LEFT),
+    I_LD(R0, R2, D_HOLDMAX1),
     M_BX(L_LEFTSET),
     M_LABEL(L_LEFT0),
     I_LD(R0, R2, D_VIS0),
-    M_LABEL(L_LEFTSET),
     I_ST(R0, R2, D_LEFT),
     I_LD(R0, R2, D_HOLDMAX),
+    M_LABEL(L_LEFTSET),
     I_ST(R0, R2, D_HOLD),
     I_LD(R0, R2, D_SWAPS),
     I_ADDI(R0, R0, 1),
@@ -276,16 +279,19 @@ static bool waitIdle(uint32_t us) {
   return true;
 }
 
-bool mmUlpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, uint8_t left_ticks, uint8_t hold_ticks, uint32_t max_us) {
+bool mmUlpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, uint8_t left_ticks, uint8_t hold_ticks0, uint8_t hold_ticks1, uint32_t max_us) {
   if (!mmUlpAvailable()) return false;
   if (!loaded && !(loaded = load())) { stats.fail = 1; return false; }
   if (!writeScript(0, D_S0) || !writeScript(1, D_S1)) { stats.fail = 2; return false; }
   if (gpio_get_level(pins_in[2])) { stats.fail = 3; return false; }
+  if (modRadioRawGuardRestore()) stats.guard++;   // nothing else restores it before the next AGC reset, and without it a loud signal can freeze the gain
   setData(D_BUSY, 0);
-  setData(D_CH, modRadioChannelNow());
+  const uint8_t ch = modRadioChannelNow();
+  setData(D_CH, ch);
   setData(D_LEFT, left_ticks ? left_ticks : 1);
-  setData(D_HOLD, hold_ticks);
-  setData(D_HOLDMAX, hold_ticks);
+  setData(D_HOLD, ch ? hold_ticks1 : hold_ticks0);
+  setData(D_HOLDMAX, hold_ticks0);
+  setData(D_HOLDMAX1, hold_ticks1);
   setData(D_SWAPS, 0);
   setData(D_HOLDS, 0);
   setData(D_TICKS, 0);
@@ -352,5 +358,5 @@ bool mmUlpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, ui
 
 #else
 bool mmUlpAvailable() { return false; }
-bool mmUlpSleep(uint32_t, uint8_t, uint8_t, uint8_t, uint8_t, uint32_t) { return false; }
+bool mmUlpSleep(uint32_t, uint8_t, uint8_t, uint8_t, uint8_t, uint8_t, uint32_t) { return false; }
 #endif

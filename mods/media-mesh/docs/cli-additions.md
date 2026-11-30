@@ -86,7 +86,7 @@ With power saving on, the ULP coprocessor makes the hops while the CPU sleeps; a
 **Response:** `OK ulp on` or `OK ulp off`; `off` where the board cannot use the ULP. For `get`:
 
 ```text
-> on|off; sleeps=<n> swaps=<n> holds=<n> wakes=<n> late=<n> fail=<n> err=0x<hex> size=<n> rst=<n> up=<s>s tick=<us>us corr=<us>us swap=<us>us
+> on|off; sleeps=<n> swaps=<n> holds=<n> wakes=<n> late=<n> fail=<n> err=0x<hex> size=<n> rst=<n> up=<s>s tick=<us>us corr=<us>us swap=<us>us guard=<n>
 ```
 
 | Field | Meaning |
@@ -98,6 +98,7 @@ With power saving on, the ULP coprocessor makes the hops while the CPU sleeps; a
 | `fail`, `err`, `size` | Last refusal (1 load, 2 script, 3 packet waiting, 4 start), the loader's result and the program length |
 | `rst`, `up` | Reset reason and seconds since boot |
 | `tick`, `corr`, `swap` | Measured tick, the correction applied to its timer, and the time one hop takes |
+| `guard` | Sleeps that found the AGC lock-up guard cleared and set it again |
 
 ## Fixed settings
 

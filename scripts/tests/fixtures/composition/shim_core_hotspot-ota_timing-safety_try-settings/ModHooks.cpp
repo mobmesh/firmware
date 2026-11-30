@@ -170,6 +170,7 @@ size_t modRadioRawRxScript(float freq, float bw, uint8_t sf, uint8_t cr, uint16_
   uint8_t ldro = ((float)(1UL << sf) / bw) >= 16.0f ? 1 : 0;
   const uint8_t s[] = {
     2, 0x80, RADIOLIB_SX126X_STANDBY_XOSC,
+    9, 0x08, 0x02, 0x76, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,   // IRQ mask adds preamble detected so the ULP can hold; DIO1 stays RX done
     5, 0x86, (uint8_t)(frf >> 24), (uint8_t)(frf >> 16), (uint8_t)(frf >> 8), (uint8_t)frf,
     5, 0x8B, sf, modRawBwCode(bw), (uint8_t)(cr - 4), ldro,
     3, 0x02, 0x43, 0xFF,
@@ -189,6 +190,16 @@ void modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t pre
   radio.codingRate = cr - 4;
   radio.ldrOptimize = ((float)(1UL << sf) / bw) >= 16.0f ? 1 : 0;
   radio.preambleLengthLoRa = preamble;
+}
+bool modRadioRawGuardRestore() {
+#if defined(SX126X_REGISTER_PATCH) && SX126X_REGISTER_PATCH
+  uint8_t g = 0;
+  if (radio.readRegister(0x08B5, &g, 1) != RADIOLIB_ERR_NONE || (g & 0x01)) return false;
+  g |= 0x01;
+  return radio.writeRegister(0x08B5, &g, 1) == RADIOLIB_ERR_NONE;
+#else
+  return false;
+#endif
 }
 bool modRadioRawRxAgain() {
   return radio.clearIrqStatus() == RADIOLIB_ERR_NONE
@@ -211,6 +222,7 @@ void     modRadioRawHold(uint32_t, uint32_t) { }
 bool     modRadioRawRxAgain()               { return false; }
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) { return 0; }
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) { }
+bool     modRadioRawGuardRestore()          { return false; }
 uint16_t modRadioRawIrqFlags()              { return 0; }
 bool     modRadioRawPacketWaiting()         { return false; }
 bool     modRadioRawIsReceiving()           { return false; }
@@ -254,6 +266,7 @@ void     modRadioRawHold(uint32_t, uint32_t) { }
 bool     modRadioRawRxAgain()               { return false; }
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) { return 0; }
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) { }
+bool     modRadioRawGuardRestore()          { return false; }
 uint16_t modRadioRawIrqFlags()              { return 0; }
 bool     modRadioRawPacketWaiting()         { return false; }
 bool     modRadioRawIsReceiving()           { return false; }
