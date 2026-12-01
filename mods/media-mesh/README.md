@@ -23,7 +23,7 @@ set radio2 off
 ## What it costs
 
 - **Time-shared, not a second receiver:** while receiving or sending on one channel, the other is on hold.
-- **Power:** `powersaving on` sleeps the CPU between hops: about 15 mA, against about 4.7 mA with `radio2` off, where the receive duty cycle runs (heltec_v4, LNA off). The duty cycle stands aside while `radio2` is on. USB drops while sleeping.
+- **Power:** `powersaving on` sleeps the CPU while the ULP coprocessor makes the hops: about 9 mA, against about 4.7 mA with `radio2` off, where the receive duty cycle runs (heltec_v4, LNA off). Boards without a usable ULP sleep between hops instead, at about 15 mA. The duty cycle stands aside while `radio2` is on. USB drops while sleeping.
 - **Stock senders on `radio2`:** a short preamble can fall between visits.
 - **One duplicate check for both channels:** a packet sent on both channels is relayed only on the first channel heard.
 
