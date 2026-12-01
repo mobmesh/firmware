@@ -63,6 +63,9 @@ bool modRadioCanRetune() {
   return !modRadioRawIsReceiving();
 }
 
+static bool last_tune_full;
+bool modRadioTuneWasFull() { return last_tune_full; }
+
 bool modRadioTune(uint8_t channel) {
   const ModRadioChannel& c = channels[channel];
   leaveChannel(true);
@@ -76,6 +79,7 @@ bool modRadioTune(uint8_t channel) {
   }
   modRadioRawHold(hold_preamble_ms[channel], hold_payload_ms[channel]);
   enterChannel(channel);
+  last_tune_full = !rx_setup_valid;
   rx_setup_valid = rx_setup_valid ? modRadioRawRxAgain() : modRadioRawStartReceive();
   return rx_setup_valid;
 }
@@ -132,11 +136,6 @@ uint8_t modRecvChannel() { return recv_channel; }
 
 // Any parameter change from outside (tempradio, try-settings, the scan's return) lands the radio on main with its RX setup gone.
 void modRadioRxObserve(ModRxEvent event) {
-  // Upstream's startReceive follows (no duty cycle while hopping) and restores the IRQ map and buffer bases, so the next hop takes the short restart.
-  if (event == MOD_RX_START) {
-    if (second_on && coreRadioChannelsHeld() == 0) rx_setup_valid = true;
-    return;
-  }
   if (event != MOD_RX_PARAMS) return;
   leaveChannel(false);
   now_on = 0;

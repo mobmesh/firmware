@@ -173,8 +173,8 @@ void mediaMeshLoop() {
   if (!ok) switch_errors++;
   if (took > switch_max_us) switch_max_us = took;
   switch_total_us += took;
-  // The first hop after setup takes the full receive path, so it does not set the budget.
-  if (switch_count > 0 && took > switch_budget_max_us) switch_budget_max_us = took;
+  // A switch that ran the full receive setup (the first one, or the one after a send) does not set the budget.
+  if (switch_count > 0 && !modRadioTuneWasFull() && took > switch_budget_max_us) switch_budget_max_us = took;
   visit_channel = modRadioChannelNow();
   visit_at_us = done;
   // The first hops measure this board's switch time, with the same 10% guard the published timing model uses.

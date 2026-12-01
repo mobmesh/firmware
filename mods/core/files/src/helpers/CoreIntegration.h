@@ -40,6 +40,7 @@ bool     modRadioChannelsOn();                 // the second channel is set, hel
 bool     modRadioChannelsActive();             // the second channel is on and not held: the duty-cycled receiver stands aside
 bool     modRadioCanRetune();                  // false while a packet is arriving, waiting or being sent, or a receive owner is armed
 bool     modRadioTune(uint8_t channel);
+bool     modRadioTuneWasFull();   // the last tune ran the full receive setup (after a send or settings change), not the short restart
 uint8_t  modRadioChannelNow();
 const ModRadioChannel* modRadioChannelInfo(uint8_t channel);
 uint32_t modRadioChannelHoldMs(uint8_t channel);   // how long a preamble seen on this channel holds it: preamble, sync word and header
