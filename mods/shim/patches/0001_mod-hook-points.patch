@@ -677,7 +677,7 @@ index e4d2ba1c..63b49daf 100644
 +    _num_floor_samples = 0;
 +    _floor_sample_sum = 0;
 +  }
-+  if ((rx_flags & MOD_RX_RESTART) && state == STATE_RX) state = STATE_IDLE;   // never over a pending packet or a transmit
++  if ((rx_flags & MOD_RX_RESTART) && state == STATE_RX) { state = STATE_IDLE; startRecv(); }   // restart before the dispatcher samples receive mode; never over a pending packet or a transmit
 +  if (state == STATE_RX && _num_floor_samples < NUM_NOISE_FLOOR_SAMPLES && modRxMode(MOD_RX_SAMPLE_OK, _radio)) {
      if (!isReceivingPacket()) {
        int rssi = getCurrentRSSI();
