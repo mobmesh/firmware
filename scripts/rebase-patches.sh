@@ -17,7 +17,7 @@ set -euo pipefail
 UPSTREAM_REPO="${UPSTREAM_REPO:-meshcore-dev/MeshCore}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKDIR="${WORKDIR:-${TMPDIR:-/tmp}/mobmesh-patch-rebase}"
-STATE="$WORKDIR/.rebase-state"
+STATE="$WORKDIR/.git/mobmesh-rebase-state"   # inside .git so a conflict-time `git add -A` cannot commit it
 
 # Same order CI applies them in: mods in build-targets.yaml order (union across
 # targets, first appearance wins), then each mod's patches sorted by filename.
@@ -98,6 +98,7 @@ cmd_finish() {
   echo "==> regenerating patch files from rebased commits"
   local n=0
   while read -r sha subject; do
+    [ "$subject" = "mod source" ] && continue   # start's base commit of mod-owned files, not a patch
     [ -f "$REPO_ROOT/mods/$subject" ] || { echo "!! commit '$subject' has no matching patch file" >&2; exit 1; }
     git -C "$WORKDIR" diff "$sha~1" "$sha" > "$REPO_ROOT/mods/$subject"
     echo "    wrote mods/$subject"

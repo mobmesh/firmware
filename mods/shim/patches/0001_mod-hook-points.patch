@@ -1,11 +1,13 @@
 diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
-index 61b6c149..90b5dabd 100644
+index be7d68e3..01ac8b26 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
-@@ -1,6 +1,16 @@
+@@ -1,8 +1,18 @@
  #include "MyMesh.h"
 +#include <helpers/ModHooks.h>
  #include <algorithm>
+ #include <helpers/sensors/LPPDataHelpers.h>
+ #include <helpers/UTF8Helpers.h>
  
 +// MyMesh's own hook state: the region a received packet resolved to, and a forwarder for its non-virtual sendFloodScoped.
 +static MyMesh* mod_mesh_ref = nullptr;
@@ -19,7 +21,7 @@ index 61b6c149..90b5dabd 100644
  /* ------------------------------ Config -------------------------------- */
  
  #ifndef LORA_FREQ
-@@ -157,7 +167,14 @@ uint8_t MyMesh::handleAnonRegionsReq(const mesh::Identity& sender, uint32_t send
+@@ -177,7 +187,14 @@ uint8_t MyMesh::handleAnonRegionsReq(const mesh::Identity& sender, uint32_t send
      uint32_t now = getRTCClock()->getCurrentTime();
      memcpy(&reply_data[4], &now, 4);     // include our clock (for easy clock sync, and packet hash uniqueness)
  
@@ -35,7 +37,7 @@ index 61b6c149..90b5dabd 100644
    }
    return 0;
  }
-@@ -175,6 +192,16 @@ uint8_t MyMesh::handleAnonOwnerReq(const mesh::Identity& sender, uint32_t sender
+@@ -195,6 +212,16 @@ uint8_t MyMesh::handleAnonOwnerReq(const mesh::Identity& sender, uint32_t sender
      uint32_t now = getRTCClock()->getCurrentTime();
      memcpy(&reply_data[4], &now, 4);     // include our clock (for easy clock sync, and packet hash uniqueness)
      sprintf((char *) &reply_data[8], "%s\n%s", _prefs.node_name, _prefs.owner_info);
@@ -52,7 +54,7 @@ index 61b6c149..90b5dabd 100644
  
      return 8 + strlen((char *) &reply_data[8]);   // reply length
    }
-@@ -415,6 +442,11 @@ void MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, ui
+@@ -543,6 +570,11 @@ void MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, ui
    bool is_wildcard = recv_pkt_region != NULL && recv_pkt_region->isWildcard();
    bool req_scope_known = recv_pkt_region != NULL && !is_wildcard
                        && region_map.getTransportKeysFor(*recv_pkt_region, &req_scope, 1) > 0;
@@ -64,7 +66,7 @@ index 61b6c149..90b5dabd 100644
  
    switch (mesh::chooseReplyScope(req_scope_known, is_wildcard, !default_scope.isNull())) {
      case mesh::REPLY_SCOPE_REQUEST:
-@@ -455,6 +487,7 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
+@@ -583,6 +615,7 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
        return false;
      }
    }
@@ -72,7 +74,7 @@ index 61b6c149..90b5dabd 100644
    return true;
  }
  
-@@ -503,6 +536,9 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+@@ -631,6 +664,9 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
  }
  
  void MyMesh::logTx(mesh::Packet *pkt, int len) {
@@ -82,7 +84,7 @@ index 61b6c149..90b5dabd 100644
  #ifdef WITH_BRIDGE
    if (_prefs.bridge_pkt_src == 0) {
      bridge.sendPacket(pkt);
-@@ -528,6 +564,9 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
+@@ -656,6 +692,9 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
  }
  
  void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
@@ -92,7 +94,7 @@ index 61b6c149..90b5dabd 100644
    if (_logging) {
      File f = openAppend(PACKET_LOG_FILE);
      if (f) {
-@@ -554,8 +593,16 @@ uint32_t MyMesh::getDirectRetransmitDelay(const mesh::Packet *packet) {
+@@ -682,8 +721,16 @@ uint32_t MyMesh::getDirectRetransmitDelay(const mesh::Packet *packet) {
  }
  
  mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
@@ -110,7 +112,7 @@ index 61b6c149..90b5dabd 100644
    } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
      if (region_map.getWildcard().flags & REGION_DENY_FLOOD) {
        recv_pkt_region = NULL;
-@@ -565,6 +612,24 @@ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
+@@ -693,6 +740,24 @@ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
    } else {
      recv_pkt_region = NULL;
    }
@@ -135,7 +137,7 @@ index 61b6c149..90b5dabd 100644
    return Mesh::onRecvPacket(pkt);
  }
  
-@@ -757,6 +822,12 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx,
+@@ -892,6 +957,12 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx,
            }
          }
        }
@@ -148,9 +150,9 @@ index 61b6c149..90b5dabd 100644
      } else {
        MESH_DEBUG_PRINTLN("onPeerDataRecv: possible replay attack detected");
      }
-@@ -879,6 +950,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
-   next_local_advert = next_flood_advert = 0;
+@@ -1015,6 +1086,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
    dirty_contacts_expiry = 0;
+   last_read_time = 0;
    set_radio_at = revert_radio_at = 0;
 +  mod_mesh_ref = this;
 +  const ModBindings mod_bindings = { &_cli, &_prefs, this, &region_map, _mgr, &radio, modFloodScoped, &acl };
@@ -158,7 +160,7 @@ index 61b6c149..90b5dabd 100644
    _logging = false;
    region_load_active = false;
    recv_pkt_region = NULL;
-@@ -1202,6 +1276,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1338,6 +1412,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        region_load_active = false;
  
        sprintf(reply, "OK - loaded %d regions", region_map.getCount());
@@ -167,7 +169,7 @@ index 61b6c149..90b5dabd 100644
      } else {
        char *np = command;
        while (*np == ' ') np++;   // skip indent
-@@ -1282,7 +1358,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1418,7 +1494,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        strcpy(reply, "OK - Discover sent");
      }
    } else{
@@ -183,7 +185,7 @@ index 61b6c149..90b5dabd 100644
    }
  }
  
-@@ -1319,6 +1402,10 @@ void MyMesh::loop() {
+@@ -1455,6 +1538,10 @@ void MyMesh::loop() {
      MESH_DEBUG_PRINTLN("Radio params restored");
    }
  
@@ -191,11 +193,11 @@ index 61b6c149..90b5dabd 100644
 +                  set_radio_at == 0 && revert_radio_at != 0
 +                    && !millisHasNowPassed(revert_radio_at));
 +
-   // is pending dirty contacts write needed?
-   if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
-     acl.save(_fs);
+   uint32_t curr = getRTCClock()->getCurrentTime();
+   if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {
+     telemetry.reset();
 diff --git a/examples/simple_repeater/main.cpp b/examples/simple_repeater/main.cpp
-index d475b13d..00a9f574 100644
+index cb1a7d69..471a3b72 100644
 --- a/examples/simple_repeater/main.cpp
 +++ b/examples/simple_repeater/main.cpp
 @@ -2,6 +2,8 @@
@@ -205,9 +207,9 @@ index d475b13d..00a9f574 100644
 +#include <helpers/ModHooks.h>
 +#include <helpers/ModIdle.h>
  
- #ifdef DISPLAY_CLASS
-   #include "UITask.h"
-@@ -18,6 +20,10 @@ SimpleMeshTables tables;
+ #ifdef ETHERNET_ENABLED
+   #define ETHERNET_CLI_BANNER "MeshCore Repeater CLI"
+@@ -13,6 +15,10 @@ SimpleMeshTables tables;
  
  MyMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);
  
@@ -218,7 +220,7 @@ index d475b13d..00a9f574 100644
  void halt() {
    while (1) ;
  }
-@@ -60,7 +66,7 @@ void setup() {
+@@ -55,7 +61,7 @@ void setup() {
    }
  #endif
  
@@ -227,7 +229,7 @@ index d475b13d..00a9f574 100644
      MESH_DEBUG_PRINTLN("Radio init failed!");
      halt();
    }
-@@ -122,7 +128,37 @@ void setup() {
+@@ -117,7 +123,37 @@ void setup() {
    board.onBootComplete();
  }
  
@@ -265,7 +267,7 @@ index d475b13d..00a9f574 100644
    // Handle Serial CLI
    int len = strlen(command);
    // `command` must stay NUL-terminated within its bounds. If it ever isn't,
-@@ -205,13 +241,17 @@ void loop() {
+@@ -200,13 +236,17 @@ void loop() {
  #ifdef HAS_EXTERNAL_WATCHDOG
    external_watchdog.loop();
  #endif
@@ -285,10 +287,10 @@ index d475b13d..00a9f574 100644
 +  modIdleRest([] { return the_mesh.hasPendingWork(); });
  }
 diff --git a/examples/simple_room_server/MyMesh.cpp b/examples/simple_room_server/MyMesh.cpp
-index da4c776c..32c46502 100644
+index fbfbf52e..76ac6291 100644
 --- a/examples/simple_room_server/MyMesh.cpp
 +++ b/examples/simple_room_server/MyMesh.cpp
-@@ -4,6 +4,17 @@
+@@ -6,6 +6,17 @@
  #define PUSH_NOTIFY_DELAY_MILLIS    2000
  #define SYNC_PUSH_INTERVAL          1200
  
@@ -306,7 +308,7 @@ index da4c776c..32c46502 100644
  #define PUSH_ACK_TIMEOUT_FLOOD      12000
  #define PUSH_TIMEOUT_BASE           4000
  #define PUSH_ACK_TIMEOUT_FACTOR     2000
-@@ -245,6 +256,9 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+@@ -247,6 +258,9 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
    }
  }
  void MyMesh::logTx(mesh::Packet *pkt, int len) {
@@ -316,7 +318,7 @@ index da4c776c..32c46502 100644
    if (_logging) {
      File f = openAppend(PACKET_LOG_FILE);
      if (f) {
-@@ -263,6 +277,9 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
+@@ -265,6 +279,9 @@ void MyMesh::logTx(mesh::Packet *pkt, int len) {
    }
  }
  void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
@@ -326,7 +328,7 @@ index da4c776c..32c46502 100644
    if (_logging) {
      File f = openAppend(PACKET_LOG_FILE);
      if (f) {
-@@ -303,12 +320,21 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
+@@ -305,12 +322,21 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
        && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {
      return false;
    }
@@ -349,7 +351,7 @@ index da4c776c..32c46502 100644
    } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
      if (region_map.getWildcard().flags & REGION_DENY_FLOOD) {
        recv_pkt_region = NULL;
-@@ -318,6 +344,24 @@ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
+@@ -320,6 +346,24 @@ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
    } else {
      recv_pkt_region = NULL;
    }
@@ -374,7 +376,7 @@ index da4c776c..32c46502 100644
    return Mesh::onRecvPacket(pkt);
  }
  
-@@ -641,6 +685,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
+@@ -652,6 +696,9 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
    _logging = false;
    region_load_active = false;
    set_radio_at = revert_radio_at = 0;
@@ -384,7 +386,7 @@ index da4c776c..32c46502 100644
    recv_pkt_region = NULL;
  
    // defaults
-@@ -754,6 +801,11 @@ void MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, ui
+@@ -765,6 +812,11 @@ void MyMesh::sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, ui
    bool is_wildcard = recv_pkt_region != NULL && recv_pkt_region->isWildcard();
    bool req_scope_known = recv_pkt_region != NULL && !is_wildcard
                        && region_map.getTransportKeysFor(*recv_pkt_region, &req_scope, 1) > 0;
@@ -396,7 +398,7 @@ index da4c776c..32c46502 100644
  
    switch (mesh::chooseReplyScope(req_scope_known, is_wildcard, !default_scope.isNull())) {
      case mesh::REPLY_SCOPE_REQUEST:
-@@ -903,6 +955,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -914,6 +966,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        region_load_active = false;
  
        sprintf(reply, "OK - loaded %d regions", region_map.getCount());
@@ -405,7 +407,7 @@ index da4c776c..32c46502 100644
      } else {
        char *np = command;
        while (*np == ' ') np++;   // skip indent
-@@ -986,7 +1040,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -997,7 +1051,14 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
    } else if (memcmp(command, "set repeat on", 13) == 0) {
      strcpy(reply, "ERR - repeat now deprecated");
    } else{
@@ -421,7 +423,7 @@ index da4c776c..32c46502 100644
    }
  }
  
-@@ -1066,6 +1127,10 @@ void MyMesh::loop() {
+@@ -1077,6 +1138,10 @@ void MyMesh::loop() {
      MESH_DEBUG_PRINTLN("Radio params restored");
    }
  
@@ -433,7 +435,7 @@ index da4c776c..32c46502 100644
    if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
      acl.save(_fs, MyMesh::saveFilter);
 diff --git a/examples/simple_room_server/main.cpp b/examples/simple_room_server/main.cpp
-index 65fc55ef..5307e8e6 100644
+index dad05bba..323a251a 100644
 --- a/examples/simple_room_server/main.cpp
 +++ b/examples/simple_room_server/main.cpp
 @@ -2,6 +2,7 @@
@@ -444,7 +446,7 @@ index 65fc55ef..5307e8e6 100644
  
  #ifdef ETHERNET_ENABLED
    #define ETHERNET_CLI_BANNER "MeshCore Room Server CLI"
-@@ -17,6 +18,10 @@ StdRNG fast_rng;
+@@ -12,6 +13,10 @@ StdRNG fast_rng;
  SimpleMeshTables tables;
  MyMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);
  
@@ -455,7 +457,7 @@ index 65fc55ef..5307e8e6 100644
  void halt() {
    while (1) ;
  }
-@@ -45,7 +50,7 @@ void setup() {
+@@ -40,7 +45,7 @@ void setup() {
    }
  #endif
  
@@ -464,7 +466,7 @@ index 65fc55ef..5307e8e6 100644
  
    fast_rng.begin(radio_driver.getRngSeed());
  
-@@ -103,7 +108,37 @@ void setup() {
+@@ -98,7 +103,37 @@ void setup() {
    board.onBootComplete();
  }
  
@@ -571,7 +573,7 @@ index 9dc42f0b..0a242b10 100644
  }
  
 diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
-index 04199e24..4cfc57bb 100644
+index 436dc5c9..b6fc0221 100644
 --- a/src/helpers/CommonCLI.cpp
 +++ b/src/helpers/CommonCLI.cpp
 @@ -2,6 +2,7 @@
@@ -603,7 +605,7 @@ index 04199e24..4cfc57bb 100644
    }
  }
 diff --git a/src/helpers/radiolib/CustomSX1262Wrapper.h b/src/helpers/radiolib/CustomSX1262Wrapper.h
-index be314471..bb88c48b 100644
+index cf393200..3bcad22e 100644
 --- a/src/helpers/radiolib/CustomSX1262Wrapper.h
 +++ b/src/helpers/radiolib/CustomSX1262Wrapper.h
 @@ -3,6 +3,7 @@
@@ -622,9 +624,9 @@ index be314471..bb88c48b 100644
      ((CustomSX1262 *)_radio)->setFrequency(freq);
      ((CustomSX1262 *)_radio)->setSpreadingFactor(sf);
      ((CustomSX1262 *)_radio)->setBandwidth(bw);
-@@ -24,13 +26,14 @@ public:
+@@ -29,13 +31,14 @@ public:
+     return crc;
    }
- 
    bool isReceivingPacket() override { 
 +    if (modRxMode(MOD_RX_ASLEEP, _radio)) return false;
      return ((CustomSX1262 *)_radio)->isReceiving();
@@ -640,7 +642,7 @@ index be314471..bb88c48b 100644
    float packetScore(float snr, int packet_len) override {
      int sf = ((CustomSX1262 *)_radio)->spreadingFactor;
 diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
-index e4d2ba1c..63b49daf 100644
+index 0faeebac..ee2e00e4 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.cpp
 +++ b/src/helpers/radiolib/RadioLibWrappers.cpp
 @@ -1,6 +1,7 @@
@@ -700,7 +702,7 @@ index e4d2ba1c..63b49daf 100644
    if (err == RADIOLIB_ERR_NONE) {
      state = STATE_RX;
    } else {
-@@ -139,6 +150,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -142,6 +153,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
        } else {
        //  Serial.print("  readData() -> "); Serial.println(len);
          n_recv++;
@@ -708,7 +710,7 @@ index e4d2ba1c..63b49daf 100644
        }
      }
      #if defined(USE_LR2021)
-@@ -149,7 +161,8 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -152,7 +164,8 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
    }
  
    if (state != STATE_RX) {
@@ -718,7 +720,7 @@ index e4d2ba1c..63b49daf 100644
      if (err == RADIOLIB_ERR_NONE) {
        state = STATE_RX;
      } else {
-@@ -165,6 +178,7 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
+@@ -168,6 +181,7 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
  
  bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
    _board->onBeforeTransmit();
@@ -726,7 +728,7 @@ index e4d2ba1c..63b49daf 100644
    int err = _radio->startTransmit((uint8_t *) bytes, len);
    if (err == RADIOLIB_ERR_NONE) {
      state = STATE_TX_WAIT;
-@@ -192,12 +206,13 @@ void RadioLibWrapper::onSendFinished() {
+@@ -195,12 +209,13 @@ void RadioLibWrapper::onSendFinished() {
  }
  
  int16_t RadioLibWrapper::performChannelScan() {
@@ -741,7 +743,7 @@ index e4d2ba1c..63b49daf 100644
  
    // cad: hardware channel activity detection
    if (_cad_enabled) {
-@@ -214,10 +229,10 @@ bool RadioLibWrapper::isChannelActive() {
+@@ -217,10 +232,10 @@ bool RadioLibWrapper::isChannelActive() {
  }
  
  float RadioLibWrapper::getLastRSSI() const {
@@ -755,17 +757,20 @@ index e4d2ba1c..63b49daf 100644
  
  // Approximate SNR threshold per SF for successful reception (based on Semtech datasheets)
 diff --git a/src/helpers/radiolib/RadioLibWrappers.h b/src/helpers/radiolib/RadioLibWrappers.h
+index 02ce8343..c623b622 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.h
 +++ b/src/helpers/radiolib/RadioLibWrappers.h
-@@ -22,7 +22,6 @@
+@@ -22,7 +22,6 @@ protected:
    int32_t _floor_sample_sum;
    uint8_t _preamble_sf;
-
+ 
 -  void idle();
    void startRecv();
    float packetScoreInt(float snr, int sf, int packet_len);
    virtual bool isReceivingPacket() =0;
-@@ -34,4 +33,5 @@
+@@ -36,6 +35,7 @@ public:
+   }
+ 
    void begin() override;
 +  void idle();
    virtual void powerOff() { _radio->sleep(); }
