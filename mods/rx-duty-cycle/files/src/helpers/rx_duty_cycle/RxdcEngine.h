@@ -68,6 +68,7 @@ public:
   bool busyHold() const { return _calib || _paused || _pause_req || _restart || _rearm; }
 
   RxdcState state() const;
+  bool armed() const { return _armed; }   // the radio is duty-cycling now; false from STOP (transmit, standby) to the next arm
   const RxdcGeometry& geometry() const { return _geo; }
   uint32_t arms() const { return _arms; }
   uint32_t armFailures() const { return _fail_total; }

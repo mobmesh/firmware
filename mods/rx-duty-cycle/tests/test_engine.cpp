@@ -168,5 +168,15 @@ int main() {
   CHECK(e.start(r, t + 75) == RXDC_PASS);
   e.requestRearm();
   CHECK(e.loop(r, t + 76) == 0 && !e.busyHold());
+  {
+    // A transmit stops the duty cycle: the reported state stays armed, the radio is not, so the FEM gate must not take CTX.
+    FakeRadio tr;
+    RxdcEngine te;
+    te.setPowerSaving(true);
+    te.loop(tr, 1000);
+    CHECK(te.start(tr, 1000) == 0 && te.armed());
+    te.stop(tr);
+    CHECK(te.state() == RXDC_S_ARMED && !te.armed());
+  }
   DONE();
 }

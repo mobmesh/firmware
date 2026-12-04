@@ -148,7 +148,8 @@ static const char* femInactive() {
   if (!femRtcFree()) return "RTC memory in use";
   if (!modFemLnaAvailable()) return "no switchable LNA";
   if (!modFemLnaGet()) return "LNA off";
-  if (engine.state() != RXDC_S_ARMED) return "rxdc not armed";
+  // The radio itself, not the reported state: between STOP and the next arm it may be transmitting, and CTX must select the PA.
+  if (engine.state() != RXDC_S_ARMED || !engine.armed()) return "rxdc not armed";
   return nullptr;
 }
 
