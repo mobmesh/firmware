@@ -46,6 +46,7 @@ class CurrentProjectModelTestCase(unittest.TestCase):
             ("xiao_nrf52", "repeater"),
             ("heltec_mesh_solar", "repeater"),
             ("heltec_tower_v2", "repeater"),
+            ("heltec_t096", "repeater"),
         })
         self.assertEqual(rows[("heltec_v4", "repeater")].asset_basename, "heltec_v4_rep_mobmesh")
         self.assertEqual(rows[("xiao_c3", "room_server")].asset_basename, "xiao_c3_room_mobmesh_beta")
@@ -83,13 +84,16 @@ class CurrentProjectModelTestCase(unittest.TestCase):
             self.assertEqual(rows[(board, "repeater")].asset_basename, f"{board}_rep_mobmesh_beta")
             self.assertEqual(rows[(board, "repeater")].ota_board_id, board_id)
             self.assertEqual(rows[(board, "repeater")].mods, rows[("heltec_t1", "repeater")].mods)
+        self.assertEqual(rows[("heltec_t096", "repeater")].asset_basename, "heltec_t096_rep_mobmesh_beta")
+        self.assertEqual(rows[("heltec_t096", "repeater")].ota_board_id, 18)
+        self.assertEqual(rows[("heltec_t096", "repeater")].mods, rows[("heltec_t1", "repeater")].mods + ("rx-duty-cycle",))
 
     def test_platform_defaults_to_esp32_and_marks_nrf52(self):
         platforms = {(t.board_id, t.role): t.platform for t in self.model.build_plan.targets}
         self.assertEqual(platforms.pop(("heltec_t1", "repeater")), "nrf52")
         self.assertEqual(platforms.pop(("rak4631", "repeater")), "nrf52")
         self.assertEqual(platforms.pop(("rak3401", "repeater")), "nrf52")
-        for board in ("heltec_t114", "sensecap_solar", "xiao_nrf52", "heltec_mesh_solar", "heltec_tower_v2"):
+        for board in ("heltec_t114", "sensecap_solar", "xiao_nrf52", "heltec_mesh_solar", "heltec_tower_v2", "heltec_t096"):
             self.assertEqual(platforms.pop((board, "repeater")), "nrf52")
         self.assertEqual(set(platforms.values()), {"esp32"})
 

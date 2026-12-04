@@ -35,3 +35,5 @@ board_ids:
     board: heltec_mesh_solar
   - id: 17
     board: heltec_tower_v2
+  - id: 18
+    board: heltec_t096

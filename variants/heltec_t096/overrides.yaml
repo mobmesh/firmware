@@ -1,0 +1,30 @@
+ota_board_id: 18
+platform: nrf52
+
+# Override-only board config for heltec_t096 (Heltec Mesh Node T096, nRF52840 + SX1262 + KCT8103L FEM); the board itself comes from upstream.
+
+# No Wi-Fi and no ESP32 OTA slots, so hotspot-ota cannot be selected; updates go through the OTAFIX bootloader.
+capabilities:
+  wifi_station: false
+  dual_ota: false
+  battery_measurement: unverified
+  external_power_control: false
+  fem_lna_control: true
+  deep_sleep_rail_shutdown: false
+  sx1262_radio: true
+
+# Pin numbers are the nRF52840's own; the radio is emulated, so these must match upstream's wiring.
+qemu:
+  enabled: true
+  machine: "nrf52840-mobmesh,radio-cs=5,radio-dio1=21,radio-busy=19"
+  binary: qemu-system-arm
+  mcu: nrf52840
+  mem: ""
+
+# Facts needed by the web flasher that aren't derivable from upstream.
+flasher:
+  label: "Heltec Mesh Node T096"
+  connect_note: "Connect over USB; the flasher puts the board into its bootloader."
+  post_flash_note: "The board restarts on its own once flashing finishes."
+  # The stock catalogue entry whose erase package and OTAFIX bootloader this board shares.
+  stock_device: "Heltec Mesh Node T096"

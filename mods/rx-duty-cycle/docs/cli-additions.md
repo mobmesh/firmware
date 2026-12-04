@@ -90,11 +90,11 @@ get radio.fem.rxdc
 
 | Response | Meaning |
 | --- | --- |
-| `> on, <n> observed bypasses` | Enabled; `<n>` light sleep windows since boot in which the ULP switched the LNA to bypass |
+| `> on, <n> observed bypasses` | Enabled; `<n>` sleep windows since boot in which the LNA was switched to bypass (by the ULP on ESP32-S3, by GPIOTE and PPI on nRF52) |
 | `> on, waiting for first bypass` | Enabled and eligible; no bypass has been observed since boot |
 | `> on, inactive (<reason>), <n> observed bypasses` | Enabled but not acting now: `LNA off`, `rxdc not armed`, `no switchable LNA`, `RTC memory in use` or `MCU power saving off` |
 | `> off` | Disabled |
-| `ERR: radio.fem.rxdc not supported on this board` | The board has no KCT8103L FEM on an ESP32-S3 |
+| `ERR: radio.fem.rxdc not supported on this board` | The board has no KCT8103L FEM on an ESP32-S3 or nRF52 |
 
 The counter records one bypass per sleep window. The wake hook does not distinguish a completed light sleep from a rejected sleep attempt.
 

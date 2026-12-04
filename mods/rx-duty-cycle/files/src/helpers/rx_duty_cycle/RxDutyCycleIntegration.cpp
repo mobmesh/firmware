@@ -95,11 +95,18 @@ static Sx1262Radio radio_io;
 
 #if defined(MOBMESH_HAS_SX1262) && defined(P_LORA_KCT8103L_PA_CTX) && defined(CONFIG_IDF_TARGET_ESP32S3)
 #define RXDC_FEM_GATE 1
+#define RXDC_FEM_ULP 1
 #include <soc/rtc_io_reg.h>
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
 #include <ulp_common.h>
 #include <esp32s3/ulp.h>
+#elif defined(MOBMESH_HAS_SX1262) && defined(P_LORA_KCT8103L_PA_CTX) && defined(NRF52_PLATFORM)
+#define RXDC_FEM_GATE 1
+#define RXDC_FEM_PPI 1
+#include <nrf.h>
+#include <nrf_soc.h>
+#include <nrf_sdm.h>
 #endif
 
 static RxdcEngine engine;
@@ -107,12 +114,17 @@ static bool booted;
 static bool fem_gate = true;   // `set radio.fem.rxdc`; on by default, acts only where the LNA can be switched
 
 #if defined(RXDC_FEM_GATE)
+static bool fem_active = false;
+static uint32_t fem_bypasses = 0, fem_late = 0;
+static const char* femInactive();
+#endif
+
+#if defined(RXDC_FEM_ULP)
 // The ULP owns CTX only during CPU light sleep, so never while the CPU can transmit.
 #define FEM_ULP_PROG_W 0x780
 #define FEM_ULP_FLAG_W 0x7FC   // armed, running, bypass observed
 extern int _rtc_force_slow_end;
-static bool fem_loaded = false, fem_active = false;
-static uint32_t fem_bypasses = 0, fem_late = 0;
+static bool fem_loaded = false;
 static inline volatile uint32_t* femWord(uint32_t w) { return RTC_SLOW_MEM + w; }
 
 static bool femRtcFree() {
@@ -141,16 +153,6 @@ static void femLoad() {
   static_assert(sizeof(prog) <= (FEM_ULP_FLAG_W - FEM_ULP_PROG_W) * sizeof(uint32_t), "ULP program overlaps flags");
   memcpy((void*)femWord(FEM_ULP_PROG_W), prog, sizeof(prog));
   fem_loaded = true;
-}
-
-// Why the gate is not acting, or nullptr when it would act on the next sleep.
-static const char* femInactive() {
-  if (!femRtcFree()) return "RTC memory in use";
-  if (!modFemLnaAvailable()) return "no switchable LNA";
-  if (!modFemLnaGet()) return "LNA off";
-  // The radio itself, not the reported state: between STOP and the next arm it may be transmitting, and CTX must select the PA.
-  if (engine.state() != RXDC_S_ARMED || !engine.armed()) return "rxdc not armed";
-  return nullptr;
 }
 
 // Pins back to digital GPIO with the LNA on, the ULP halted: the state every awake moment needs.
@@ -205,6 +207,95 @@ static void femBoot() {
   }
   rtc_gpio_deinit((gpio_num_t)P_LORA_KCT8103L_PA_CTX);
   rtc_gpio_deinit((gpio_num_t)P_LORA_BUSY);
+}
+#endif
+
+#if defined(RXDC_FEM_PPI)
+// GPIOTE and PPI copy BUSY onto CTX in hardware, owned only while the CPU sleeps; channels sit above attachInterrupt's.
+#define FEM_TE_BUSY 7
+#define FEM_TE_CTX 6
+#define FEM_PPI_CH 15
+
+static uint32_t femPsel(uint32_t pin) {
+  const uint32_t p = g_ADigitalPinMap[pin];
+  return ((p & 31) << GPIOTE_CONFIG_PSEL_Pos) | ((p >> 5) << GPIOTE_CONFIG_PORT_Pos);
+}
+
+static bool femSoftDevice() {
+  uint8_t on = 0;
+  sd_softdevice_is_enabled(&on);
+  return on != 0;
+}
+
+// PPI is restricted while the SoftDevice runs, so it goes through the SoftDevice's calls then.
+static bool femPpi(bool on) {
+  if (femSoftDevice()) {
+    if (!on) return sd_ppi_channel_enable_clr(1UL << FEM_PPI_CH) == NRF_SUCCESS;
+    if (sd_ppi_channel_assign(FEM_PPI_CH, &NRF_GPIOTE->EVENTS_IN[FEM_TE_BUSY], &NRF_GPIOTE->TASKS_OUT[FEM_TE_CTX]) != NRF_SUCCESS) return false;
+    return sd_ppi_channel_enable_set(1UL << FEM_PPI_CH) == NRF_SUCCESS;
+  }
+  if (!on) {
+    NRF_PPI->CHENCLR = 1UL << FEM_PPI_CH;
+    return true;
+  }
+  NRF_PPI->CH[FEM_PPI_CH].EEP = (uint32_t)&NRF_GPIOTE->EVENTS_IN[FEM_TE_BUSY];
+  NRF_PPI->CH[FEM_PPI_CH].TEP = (uint32_t)&NRF_GPIOTE->TASKS_OUT[FEM_TE_CTX];
+  NRF_PPI->CHENSET = 1UL << FEM_PPI_CH;
+  return true;
+}
+
+static bool femChannelsFree() {
+  return (NRF_GPIOTE->CONFIG[FEM_TE_BUSY] & GPIOTE_CONFIG_MODE_Msk) == 0
+      && (NRF_GPIOTE->CONFIG[FEM_TE_CTX] & GPIOTE_CONFIG_MODE_Msk) == 0
+      && (NRF_PPI->CHEN & (1UL << FEM_PPI_CH)) == 0;
+}
+
+// CTX back to GPIO with the LNA on, the latch set first so the pad never passes through bypass.
+static void femRelease(bool observe_bypass) {
+  femPpi(false);
+  if (observe_bypass && NRF_GPIOTE->EVENTS_IN[FEM_TE_BUSY]) fem_bypasses++;
+  digitalWrite(P_LORA_KCT8103L_PA_CTX, LOW);
+  NRF_GPIOTE->CONFIG[FEM_TE_CTX] = 0;
+  NRF_GPIOTE->CONFIG[FEM_TE_BUSY] = 0;
+  NRF_GPIOTE->EVENTS_IN[FEM_TE_BUSY] = 0;
+  fem_active = false;
+}
+
+static void femSleep() {
+  if (!fem_gate || fem_active || femInactive() != nullptr) return;
+  if (!femChannelsFree()) {
+    fem_late++;
+    return;
+  }
+  NRF_GPIOTE->EVENTS_IN[FEM_TE_BUSY] = 0;
+  NRF_GPIOTE->CONFIG[FEM_TE_BUSY] = (GPIOTE_CONFIG_MODE_Event << GPIOTE_CONFIG_MODE_Pos) | femPsel(P_LORA_BUSY)
+                                  | (GPIOTE_CONFIG_POLARITY_Toggle << GPIOTE_CONFIG_POLARITY_Pos);
+  // CTX starts at BUSY's level; an edge in the microsecond before PPI is live inverts it until the next wake.
+  const uint32_t level = digitalRead(P_LORA_BUSY) ? GPIOTE_CONFIG_OUTINIT_High : GPIOTE_CONFIG_OUTINIT_Low;
+  NRF_GPIOTE->CONFIG[FEM_TE_CTX] = (GPIOTE_CONFIG_MODE_Task << GPIOTE_CONFIG_MODE_Pos) | femPsel(P_LORA_KCT8103L_PA_CTX)
+                                 | (GPIOTE_CONFIG_POLARITY_Toggle << GPIOTE_CONFIG_POLARITY_Pos) | (level << GPIOTE_CONFIG_OUTINIT_Pos);
+  fem_active = true;
+  if (!femPpi(true)) femRelease(false);
+}
+
+static void femWake() {
+  if (fem_active) femRelease(true);
+}
+
+static void femBoot() {}
+#endif
+
+#if defined(RXDC_FEM_GATE)
+// Why the gate is not acting, or nullptr when it would act on the next sleep.
+static const char* femInactive() {
+#if defined(RXDC_FEM_ULP)
+  if (!femRtcFree()) return "RTC memory in use";
+#endif
+  if (!modFemLnaAvailable()) return "no switchable LNA";
+  if (!modFemLnaGet()) return "LNA off";
+  // The radio itself, not the reported state: between STOP and the next arm it may be transmitting, and CTX must select the PA.
+  if (engine.state() != RXDC_S_ARMED || !engine.armed()) return "rxdc not armed";
+  return nullptr;
 }
 #endif
 

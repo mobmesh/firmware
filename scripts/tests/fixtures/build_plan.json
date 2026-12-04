@@ -945,6 +945,43 @@
         "sx1262_radio": "available"
       },
       "platform": "nrf52"
+    },
+    {
+      "id": "repeater",
+      "board_id": "heltec_t096",
+      "upstream_variant": "heltec_t096",
+      "role": "repeater",
+      "ota_board_id": 18,
+      "ota_role_id": 1,
+      "build_env": "Heltec_t096_repeater",
+      "upstream_tag_prefix": "repeater",
+      "release_title": "Repeater",
+      "asset_basename": "heltec_t096_rep_mobmesh_beta",
+      "vendor_flasher_assets": true,
+      "make_latest": true,
+      "mods": [
+        "shim",
+        "core",
+        "timing-safety",
+        "try-settings",
+        "sync-settings",
+        "flood-gate",
+        "diag-reports",
+        "direct-retry",
+        "rx-duty-cycle"
+      ],
+      "build_flags_append": [],
+      "qemu_boot_check": true,
+      "capabilities": {
+        "wifi_station": "absent",
+        "dual_ota": "absent",
+        "battery_measurement": "unverified",
+        "external_power_control": "absent",
+        "fem_lna_control": "available",
+        "deep_sleep_rail_shutdown": "absent",
+        "sx1262_radio": "available"
+      },
+      "platform": "nrf52"
     }
   ]
 }

@@ -197,7 +197,7 @@ index be7d68e3..01ac8b26 100644
    if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {
      telemetry.reset();
 diff --git a/examples/simple_repeater/main.cpp b/examples/simple_repeater/main.cpp
-index cb1a7d69..471a3b72 100644
+index cb1a7d69..b8aafdbc 100644
 --- a/examples/simple_repeater/main.cpp
 +++ b/examples/simple_repeater/main.cpp
 @@ -2,6 +2,8 @@
@@ -267,14 +267,16 @@ index cb1a7d69..471a3b72 100644
    // Handle Serial CLI
    int len = strlen(command);
    // `command` must stay NUL-terminated within its bounds. If it ever isn't,
-@@ -200,13 +236,17 @@ void loop() {
+@@ -200,13 +236,19 @@ void loop() {
  #ifdef HAS_EXTERNAL_WATCHDOG
    external_watchdog.loop();
  #endif
 -  if (the_mesh.getNodePrefs()->powersaving_enabled && !the_mesh.hasPendingWork()) {
 +  if ((the_mesh.getNodePrefs()->powersaving_enabled || modWantsPowerSaving()) && !the_mesh.hasPendingWork() && !modDirectEvent(MOD_DIRECT_BUSY, nullptr, 0) && !modRxMode(MOD_RX_BUSY, nullptr) && !modSleepBusy()) {
  #if defined(NRF52_PLATFORM)
++    modRxMode(MOD_RX_SLEEP, nullptr);   // the receive-mode owner may hand pins to hardware for the sleep
      board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
++    modRxMode(MOD_RX_WAKE, nullptr);
  #else
      if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000)) { // To check if it is time to sleep
 +      modRxMode(MOD_RX_SLEEP, nullptr);   // the receive-mode owner may hand pins to the ULP for the sleep
@@ -642,7 +644,7 @@ index cf393200..3bcad22e 100644
    float packetScore(float snr, int packet_len) override {
      int sf = ((CustomSX1262 *)_radio)->spreadingFactor;
 diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
-index 0faeebac..ee2e00e4 100644
+index 0faeebac..46b6f01d 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.cpp
 +++ b/src/helpers/radiolib/RadioLibWrappers.cpp
 @@ -1,6 +1,7 @@

@@ -213,3 +213,11 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry]
+
+  # rx-duty-cycle on trial; the FEM bypass is ESP32-S3 only, so the KCT8103L LNA stays as set.
+  - board: heltec_t096
+    role: repeater
+    build_env: Heltec_t096_repeater
+    vendor_flasher_assets: true
+    beta: true
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
