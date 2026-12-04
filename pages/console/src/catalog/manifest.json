@@ -3,9 +3,9 @@
   "releaseCoveragePassed": false,
   "requirementsRevision": "console-requirements-2026-10-08-08",
   "upstreamCommit": "81dbae592ffad40b4212bc0b37e82b38da08f4bc",
-  "mobmeshCommit": "88c9acd6fbd704b690db273f76bc4ce7f0ab3f41",
-  "sourceRows": 304,
-  "effectiveSignatures": 305,
+  "mobmeshCommit": "6bd46430e01bc22eef70f727d9c4516d80267a65",
+  "sourceRows": 307,
+  "effectiveSignatures": 311,
   "cliAdditionFiles": [
     {
       "path": "mods/core/docs/cli-additions.md",
@@ -21,7 +21,7 @@
     },
     {
       "path": "mods/flood-gate/docs/cli-additions.md",
-      "sha256": "77482526cf6577357673857ac6d169a4d41b521b5f1db51db4ba8d9c0d4dd933"
+      "sha256": "c1d060a156fc215ee607f61866745083e263bb4fdb3a027d81839b5766f7d897"
     },
     {
       "path": "mods/hotspot-ota/docs/cli-additions.md",
@@ -881,6 +881,42 @@
     [
       "88c9acd",
       "2026-11-26"
+    ],
+    [
+      "e75feb3",
+      "2026-11-26"
+    ],
+    [
+      "e4a8a77",
+      "2026-11-26"
+    ],
+    [
+      "8829e20",
+      "2026-11-26"
+    ],
+    [
+      "8678c1f",
+      "2026-11-26"
+    ],
+    [
+      "47d5fd4",
+      "2026-11-26"
+    ],
+    [
+      "1e494ca",
+      "2026-11-26"
+    ],
+    [
+      "13bac7b",
+      "2026-11-29"
+    ],
+    [
+      "7d81913",
+      "2026-12-01"
+    ],
+    [
+      "6bd4643",
+      "2026-12-04"
     ]
   ]
 }
