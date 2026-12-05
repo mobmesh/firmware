@@ -40,8 +40,8 @@ set radio.rxdc off
 
 | Parameter | Effect |
 | --- | --- |
-| `auto` | Duty-cycle the radio whenever power saving runs (default) |
-| `off` | Keep continuous receive, with power saving on or off |
+| `auto` | Duty-cycle the radio whenever power saving runs (default on Heltec V4 and T096) |
+| `off` | Keep continuous receive, with power saving on or off (default on other boards until tested on them) |
 
 | Response | Meaning |
 | --- | --- |

@@ -4,7 +4,7 @@
 
 While the node runs power saving, the SX1262 sleeps between short listen windows instead of receiving continuously, waking inside each packet's preamble. On a Heltec V4 repeater (LNA off, power saving on) idle draw fell from 8.4 mA to 4.8 mA.
 
-- `set radio.rxdc auto` (default) runs it whenever power saving is enabled by the operator or requested by a mod such as power-guard. `set radio.rxdc off` keeps continuous receive.
+- `set radio.rxdc auto` (default on Heltec V4 and T096; other boards ship `off` until tested on them) runs it whenever power saving is enabled by the operator or requested by a mod such as power-guard. `set radio.rxdc off` keeps continuous receive.
 - `set radio.rxdc.timeout on` enables the 96-symbol false-preamble timeout during RX duty cycling when the listen window and header fit. It defaults to `off`.
 - With `radio.fem.rxdc` on (the default), boards with a KCT8103L FEM (Heltec V4.3, Heltec T096) also bypass the LNA while the radio sleeps: during CPU sleep the radio's BUSY pin is copied onto the FEM's CTX pin (by the ULP coprocessor on ESP32-S3, by GPIOTE and PPI on nRF52), and the pin is handed back on every wake and never taken while the radio is transmitting. Power saving and LNA on: Heltec V4.3 repeater 15.0 mA to 9.5 mA, Heltec T096 16.3 mA to 12.4 mA. `set radio.fem.rxdc off` leaves the LNA as set.
 - Sleep is the preamble less 10.2 symbols still to catch. The listen window starts from the SX126x datasheet's timer rule and is lengthened to the SX1262's measured post-preamble timer, so preamble, sync and header always fit.

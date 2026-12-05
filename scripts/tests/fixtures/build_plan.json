@@ -102,9 +102,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -174,9 +177,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -246,10 +252,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
       "build_flags_append": [
-        "-UDISPLAY_CLASS"
+        "-UDISPLAY_CLASS",
+        "-DRXDC_DEFAULT_AUTO=0"
       ],
       "qemu_boot_check": true,
       "capabilities": {
@@ -320,9 +328,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -392,9 +403,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -464,9 +478,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -536,9 +553,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -679,9 +699,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -715,9 +738,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -751,9 +777,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -787,9 +816,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -823,9 +855,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -859,9 +894,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -895,9 +933,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -931,9 +972,12 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "rx-duty-cycle"
       ],
-      "build_flags_append": [],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",

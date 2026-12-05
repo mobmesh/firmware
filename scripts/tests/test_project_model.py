@@ -64,7 +64,7 @@ class CurrentProjectModelTestCase(unittest.TestCase):
                           "flood-gate", "diag-reports", "direct-retry", "rx-duty-cycle"))
         self.assertEqual(rows[("xiao_c3", "repeater")].mods,
                          ("shim", "core", "hotspot-ota", "timing-safety", "try-settings", "sync-settings", "flood-gate",
-                          "diag-reports", "direct-retry"))
+                          "diag-reports", "direct-retry", "rx-duty-cycle"))
         for board in ("heltec_v4", "xiao_c3"):
             self.assertEqual(rows[(board, "room_server")].mods,
                              ("shim", "core", "hotspot-ota", "timing-safety", "try-settings", "sync-settings", "direct-retry"))
@@ -72,7 +72,7 @@ class CurrentProjectModelTestCase(unittest.TestCase):
         self.assertEqual(rows[("heltec_t1", "repeater")].ota_board_id, 10)
         self.assertEqual(rows[("heltec_t1", "repeater")].mods,
                          ("shim", "core", "timing-safety", "try-settings", "sync-settings", "flood-gate", "diag-reports",
-                          "direct-retry"))
+                          "direct-retry", "rx-duty-cycle"))
         self.assertTrue(rows[("heltec_t1", "repeater")].qemu_boot_check)
         self.assertEqual(rows[("rak4631", "repeater")].asset_basename, "rak4631_rep_mobmesh")
         self.assertEqual(rows[("rak4631", "repeater")].ota_board_id, 11)
@@ -86,7 +86,7 @@ class CurrentProjectModelTestCase(unittest.TestCase):
             self.assertEqual(rows[(board, "repeater")].mods, rows[("heltec_t1", "repeater")].mods)
         self.assertEqual(rows[("heltec_t096", "repeater")].asset_basename, "heltec_t096_rep_mobmesh_beta")
         self.assertEqual(rows[("heltec_t096", "repeater")].ota_board_id, 18)
-        self.assertEqual(rows[("heltec_t096", "repeater")].mods, rows[("heltec_t1", "repeater")].mods + ("rx-duty-cycle",))
+        self.assertEqual(rows[("heltec_t096", "repeater")].mods, rows[("heltec_t1", "repeater")].mods)
 
     def test_platform_defaults_to_esp32_and_marks_nrf52(self):
         platforms = {(t.board_id, t.role): t.platform for t in self.model.build_plan.targets}

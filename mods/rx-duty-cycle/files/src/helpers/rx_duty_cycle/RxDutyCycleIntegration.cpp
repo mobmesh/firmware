@@ -25,6 +25,15 @@ static TaskHandle_t radio_task;
 static bool onRadioTask() { return radio_task != nullptr && xTaskGetCurrentTaskHandle() == radio_task; }
 
 // The SX1262 as the engine sees it; the wrapper hands its radio in with every event.
+// Upstream boards name the radio's BUSY pin either way.
+#if defined(P_LORA_BUSY)
+#define RXDC_BUSY_PIN P_LORA_BUSY
+#elif defined(SX126X_BUSY)
+#define RXDC_BUSY_PIN SX126X_BUSY
+#else
+#error "rx-duty-cycle needs the radio's BUSY pin (RXDC_BUSY_PIN or SX126X_BUSY)"
+#endif
+
 class Sx1262Radio : public RxdcRadio {
 public:
   SX126x* r = nullptr;
@@ -72,7 +81,7 @@ public:
     ev |= 0x02;
     r->writeRegister(RADIOLIB_SX126X_REG_EVENT_MASK, &ev, 1);
   }
-  bool busy() override { return digitalRead(P_LORA_BUSY) == HIGH; }
+  bool busy() override { return digitalRead(RXDC_BUSY_PIN) == HIGH; }
   uint8_t sf() override { return r->spreadingFactor; }
   float bw() override { return r->bandwidthKhz; }
   uint32_t transitionUs() override { return r->tcxoDelay + 1000; }
@@ -132,7 +141,7 @@ static bool femRtcFree() {
 }
 
 static void femLoad() {
-  const uint32_t busy = rtc_io_number_get((gpio_num_t)P_LORA_BUSY);
+  const uint32_t busy = rtc_io_number_get((gpio_num_t)RXDC_BUSY_PIN);
   const uint32_t ctx = rtc_io_number_get((gpio_num_t)P_LORA_KCT8103L_PA_CTX);
   const ulp_insn_t prog[] = {
     I_MOVI(R2, FEM_ULP_FLAG_W),
@@ -166,7 +175,7 @@ static void femRelease(bool observe_bypass) {
   // Back to digital either way: an RTC_GPIO write after this cannot reach the pad.
   rtc_gpio_deinit((gpio_num_t)P_LORA_KCT8103L_PA_CTX);
   digitalWrite(P_LORA_KCT8103L_PA_CTX, LOW);
-  rtc_gpio_deinit((gpio_num_t)P_LORA_BUSY);
+  rtc_gpio_deinit((gpio_num_t)RXDC_BUSY_PIN);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_AUTO);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_AUTO);
   fem_active = false;
@@ -175,8 +184,8 @@ static void femRelease(bool observe_bypass) {
 static void femSleep() {
   if (!fem_gate || fem_active || femInactive() != nullptr) return;
   if (!fem_loaded) femLoad();
-  rtc_gpio_init((gpio_num_t)P_LORA_BUSY);
-  rtc_gpio_set_direction((gpio_num_t)P_LORA_BUSY, RTC_GPIO_MODE_INPUT_ONLY);
+  rtc_gpio_init((gpio_num_t)RXDC_BUSY_PIN);
+  rtc_gpio_set_direction((gpio_num_t)RXDC_BUSY_PIN, RTC_GPIO_MODE_INPUT_ONLY);
   rtc_gpio_set_level((gpio_num_t)P_LORA_KCT8103L_PA_CTX, 0);
   rtc_gpio_init((gpio_num_t)P_LORA_KCT8103L_PA_CTX);
   rtc_gpio_set_direction((gpio_num_t)P_LORA_KCT8103L_PA_CTX, RTC_GPIO_MODE_OUTPUT_ONLY);
@@ -206,7 +215,7 @@ static void femBoot() {
     MESH_DEBUG_PRINTLN("FEM RXDC disabled: RTC memory in use");
   }
   rtc_gpio_deinit((gpio_num_t)P_LORA_KCT8103L_PA_CTX);
-  rtc_gpio_deinit((gpio_num_t)P_LORA_BUSY);
+  rtc_gpio_deinit((gpio_num_t)RXDC_BUSY_PIN);
 }
 #endif
 
@@ -268,10 +277,10 @@ static void femSleep() {
     return;
   }
   NRF_GPIOTE->EVENTS_IN[FEM_TE_BUSY] = 0;
-  NRF_GPIOTE->CONFIG[FEM_TE_BUSY] = (GPIOTE_CONFIG_MODE_Event << GPIOTE_CONFIG_MODE_Pos) | femPsel(P_LORA_BUSY)
+  NRF_GPIOTE->CONFIG[FEM_TE_BUSY] = (GPIOTE_CONFIG_MODE_Event << GPIOTE_CONFIG_MODE_Pos) | femPsel(RXDC_BUSY_PIN)
                                   | (GPIOTE_CONFIG_POLARITY_Toggle << GPIOTE_CONFIG_POLARITY_Pos);
   // CTX starts at BUSY's level; an edge in the microsecond before PPI is live inverts it until the next wake.
-  const uint32_t level = digitalRead(P_LORA_BUSY) ? GPIOTE_CONFIG_OUTINIT_High : GPIOTE_CONFIG_OUTINIT_Low;
+  const uint32_t level = digitalRead(RXDC_BUSY_PIN) ? GPIOTE_CONFIG_OUTINIT_High : GPIOTE_CONFIG_OUTINIT_Low;
   NRF_GPIOTE->CONFIG[FEM_TE_CTX] = (GPIOTE_CONFIG_MODE_Task << GPIOTE_CONFIG_MODE_Pos) | femPsel(P_LORA_KCT8103L_PA_CTX)
                                  | (GPIOTE_CONFIG_POLARITY_Toggle << GPIOTE_CONFIG_POLARITY_Pos) | (level << GPIOTE_CONFIG_OUTINIT_Pos);
   fem_active = true;
@@ -321,12 +330,16 @@ static const char* modeText(RxdcMode m) {
   return m == RXDC_MODE_OFF ? "off" : "auto";
 }
 
+#ifndef RXDC_DEFAULT_AUTO
+#define RXDC_DEFAULT_AUTO 1   // mode with no saved settings; a build target sets 0 to ship off until tested
+#endif
+
 static void boot() {
   booted = true;
 #if defined(RXDC_FEM_GATE)
   femBoot();
 #endif
-  uint8_t mode = 0xFF, legacy = 1, fem = 1, timeout = 0;
+  uint8_t mode = 0xFF, legacy = RXDC_DEFAULT_AUTO, fem = 1, timeout = 0;
   if (ModFS.begin(true) && ModFS.exists(SETTINGS_PATH)) {
     File f = ModFS.open(SETTINGS_PATH, "r");
     if (f) {
