@@ -12,6 +12,9 @@ import {
   ROM_APPEAR_TIMEOUT_MS,
   ROM_BOOTLOADER_PRODUCT_ID,
   ROM_PORT_SETTLE_MS,
+  TOUCH_ENTRY_BAUD,
+  TOUCH_ENTRY_HOLD_MS,
+  TOUCH_IGNORED_AFTER_MS,
   WATCHDOG_CHIP_RESET_VALUE,
   WATCHDOG_RESET_REGISTERS,
   WATCHDOG_TIMEOUT,
@@ -36,7 +39,11 @@ import {
   partitionTablesMatch,
 } from './partitions.js';
 import { buildSpiffsImage, readSpiffsFiles, spiffsUsedBytes } from './spiffs.js';
-import { closeSerialPortQuietly, listGrantedSerialPorts } from './serial-port.js';
+import {
+  PortSelectionRequiredError,
+  closeSerialPortQuietly,
+  listGrantedSerialPorts,
+} from './serial-port.js';
 
 
 function sleep(milliseconds) {
@@ -67,6 +74,41 @@ async function fireLegacyEntryGesture(port) {
     // finished either way and the poll below needs it closed.
     await closeSerialPortQuietly(port);
   }
+}
+
+// Arduino TinyUSB apps ignore the DTR/RTS gesture but restart into download mode on a 1200-baud open.
+async function fireTouchEntry(port) {
+  await closeSerialPortQuietly(port);
+  try {
+    await port.open({ baudRate: TOUCH_ENTRY_BAUD });
+    // The device may drop off the bus as soon as the rate changes; that is success.
+    await port.setSignals({ dataTerminalReady: false }).catch(() => {});
+    await sleep(TOUCH_ENTRY_HOLD_MS);
+  } catch (error) {
+    console.warn('[esp32] Touch entry could not open the port:', error);
+  } finally {
+    await closeSerialPortQuietly(port);
+  }
+}
+
+// New ROM port, null if the touch was ignored, or a port selection if the board left the bus ungranted.
+async function waitAfterTouch(port, romBefore, grantedBefore) {
+  const started = Date.now();
+  const deadline = started + ROM_APPEAR_TIMEOUT_MS;
+  do {
+    const rom = await waitForRomPort(PORT_RESCAN_INTERVAL_MS, romBefore);
+    if (rom) return rom;
+    const granted = await listGrantedSerialPorts();
+    const elapsed = Date.now() - started;
+    if (elapsed >= TOUCH_IGNORED_AFTER_MS && granted.includes(port)) return null;
+    const cameBack = granted.find((p) => !grantedBefore.includes(p) && !isRomIdentity(p));
+    if (cameBack) return null;
+  } while (Date.now() < deadline);
+  // Web Serial authorises per device, and the ROM interface is a new one to this browser.
+  throw new PortSelectionRequiredError(
+    'The device restarted into flash mode under a new USB name. Select it ' +
+      '("USB JTAG/serial debug unit") to continue.',
+  );
 }
 
 // Entry from legacy app mode changes the USB identity (`0x0002` -> `0x1001`), and Web Serial
@@ -104,7 +146,7 @@ async function waitForRomPort(timeoutMs, alreadyPresent = []) {
   return null;
 }
 
-// Mechanism chosen by observed product id, the other tried on failure, then the
+// Mechanisms ordered by observed product id, the rest tried on failure, then the
 // manual instruction. Returns the port now in download mode, often not the one passed in.
 export async function enterDownloadMode(port, { manualInstruction, onStatus } = {}) {
   const observedProductId = port.getInfo().usbProductId;
@@ -125,11 +167,19 @@ export async function enterDownloadMode(port, { manualInstruction, onStatus } = 
     return waitForRomPort(ROM_APPEAR_TIMEOUT_MS, before);
   }
 
+  async function attemptTouch() {
+    onStatus?.('Asking the device to restart into flash mode…');
+    const romBefore = await romPortsPresent();
+    const grantedBefore = await listGrantedSerialPorts();
+    await fireTouchEntry(port);
+    return waitAfterTouch(port, romBefore, grantedBefore);
+  }
+
   // The PID selects only *how* to talk to what is there. Each mechanism is tried first
-  // where it is known to work, since neither works on the other's hardware.
+  // where it is known to work, since none works on the others' hardware.
   const mechanisms =
     observedProductId === LEGACY_CDC_PRODUCT_ID
-      ? [attemptLegacyGesture, attemptUsbJtagReset]
+      ? [attemptTouch, attemptLegacyGesture, attemptUsbJtagReset]
       : [attemptUsbJtagReset, attemptLegacyGesture];
 
   for (const attempt of mechanisms) {

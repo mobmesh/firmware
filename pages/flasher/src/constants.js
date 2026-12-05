@@ -146,6 +146,15 @@ export const SERIAL_PORT_FILTERS = [
 // transitions are required.
 export const LEGACY_ENTRY_STEP_GAP_MS = 100;
 
+// `measured`. Opening at this rate with DTR dropped restarts Arduino TinyUSB apps into download mode.
+export const TOUCH_ENTRY_BAUD = 1200;
+
+// `measured`. Held at the touch rate before closing; 300-500 ms worked on the Tracker V2.
+export const TOUCH_ENTRY_HOLD_MS = 500;
+
+// `measured`. A board that ignores the touch keeps its port; past this the attempt gives up.
+export const TOUCH_IGNORED_AFTER_MS = 4000;
+
 // `measured`. Re-enumeration after the reboot gesture has been observed taking
 // several seconds; 40 polls at the 500 ms rescan interval.
 export const ROM_APPEAR_TIMEOUT_MS = 20000;
