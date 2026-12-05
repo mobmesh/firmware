@@ -1,0 +1,48 @@
+ota_board_id: 19
+
+# Override-only board config for heltec_tracker_v2 (Heltec Wireless Tracker V2, ESP32-S3 + SX1262 + KCT8103L FEM); the board itself comes from upstream.
+
+capabilities:
+  wifi_station: true
+  dual_ota: true
+  battery_measurement: unverified
+  external_power_control: unverified
+  fem_lna_control: true
+  deep_sleep_rail_shutdown: false
+  sx1262_radio: true
+
+build_values:
+  PIN_HOTSPOT_PWR: 47   # header J1 pin 18; confirmed from Heltec's V2.3 schematic: header only, no pull or load
+  OTA_WIFI_JOIN_ATTEMPT_TIMEOUT_MS: 15000
+  OTA_WIFI_JOIN_RETRY_DELAY_MS: 5000
+  OTA_WIFI_JOIN_MAX_ATTEMPTS: 6
+  OTA_HTTP_TIMEOUT_MS: 20000
+  OTA_WPA2_SESSION_LIMIT: 600   # WPA2 sessions per boot before a reboot
+  OTA_DIAG_WIFI_JOIN_ATTEMPTS: 1
+  OTA_WAN_CHECK_ATTEMPTS: 3
+  OTA_WAN_CHECK_RETRY_DELAY_MS: 10000
+  OTA_RADIO_FAIL_SLEEP_START_SECS: 60
+  OTA_RADIO_FAIL_SLEEP_MAX_SECS: 900
+
+partitions_override: null
+
+qemu:
+  enabled: true
+  machine: esp32s3
+  binary: qemu-system-xtensa
+  mcu: esp32s3
+  mem: ""
+  console: otg   # TinyUSB CDC (ARDUINO_USB_MODE=0), not the hardware USB serial
+  globals:
+    bramble.gpio.strap-mode: 4   # SPI boot
+    bramble.gpspi2.cs-gpio: 8    # radio chip-select GPIO
+    bramble.gpspi2.spi-base: "0x60025000"
+
+flasher:
+  label: "Heltec Wireless Tracker V2"
+  connect_note: "Connect over USB; the flasher puts the board into flash mode. If it cannot, hold BOOT, tap RST, then release BOOT and try again."
+  post_flash_note: "Press RST once to put the board back into normal operation."
+  post_flash_commands:
+    repeater:
+      - "set ota.fw.url https://tools.mobmesh.org/flasher/bin/repeater/heltec_tracker_v2.bin"
+      - "set tx 20"

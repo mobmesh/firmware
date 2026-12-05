@@ -1026,6 +1026,46 @@
         "sx1262_radio": "available"
       },
       "platform": "nrf52"
+    },
+    {
+      "id": "repeater",
+      "board_id": "heltec_tracker_v2",
+      "upstream_variant": "heltec_tracker_v2",
+      "role": "repeater",
+      "ota_board_id": 19,
+      "ota_role_id": 1,
+      "build_env": "heltec_tracker_v2_repeater",
+      "upstream_tag_prefix": "repeater",
+      "release_title": "Repeater",
+      "asset_basename": "heltec_tracker_v2_rep_mobmesh_beta",
+      "vendor_flasher_assets": true,
+      "make_latest": true,
+      "mods": [
+        "shim",
+        "core",
+        "hotspot-ota",
+        "timing-safety",
+        "try-settings",
+        "sync-settings",
+        "flood-gate",
+        "diag-reports",
+        "direct-retry",
+        "rx-duty-cycle"
+      ],
+      "build_flags_append": [
+        "-DRXDC_DEFAULT_AUTO=0"
+      ],
+      "qemu_boot_check": true,
+      "capabilities": {
+        "wifi_station": "available",
+        "dual_ota": "available",
+        "battery_measurement": "unverified",
+        "external_power_control": "unverified",
+        "fem_lna_control": "available",
+        "deep_sleep_rail_shutdown": "absent",
+        "sx1262_radio": "available"
+      },
+      "platform": "esp32"
     }
   ]
 }

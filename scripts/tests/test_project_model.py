@@ -47,6 +47,7 @@ class CurrentProjectModelTestCase(unittest.TestCase):
             ("heltec_mesh_solar", "repeater"),
             ("heltec_tower_v2", "repeater"),
             ("heltec_t096", "repeater"),
+            ("heltec_tracker_v2", "repeater"),
         })
         self.assertEqual(rows[("heltec_v4", "repeater")].asset_basename, "heltec_v4_rep_mobmesh")
         self.assertEqual(rows[("xiao_c3", "room_server")].asset_basename, "xiao_c3_room_mobmesh_beta")
@@ -87,6 +88,9 @@ class CurrentProjectModelTestCase(unittest.TestCase):
         self.assertEqual(rows[("heltec_t096", "repeater")].asset_basename, "heltec_t096_rep_mobmesh_beta")
         self.assertEqual(rows[("heltec_t096", "repeater")].ota_board_id, 18)
         self.assertEqual(rows[("heltec_t096", "repeater")].mods, rows[("heltec_t1", "repeater")].mods)
+        self.assertEqual(rows[("heltec_tracker_v2", "repeater")].asset_basename, "heltec_tracker_v2_rep_mobmesh_beta")
+        self.assertEqual(rows[("heltec_tracker_v2", "repeater")].ota_board_id, 19)
+        self.assertEqual(rows[("heltec_tracker_v2", "repeater")].mods, rows[("xiao_c3", "repeater")].mods)
 
     def test_platform_defaults_to_esp32_and_marks_nrf52(self):
         platforms = {(t.board_id, t.role): t.platform for t in self.model.build_plan.targets}

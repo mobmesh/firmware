@@ -37,3 +37,5 @@ board_ids:
     board: heltec_tower_v2
   - id: 18
     board: heltec_t096
+  - id: 19
+    board: heltec_tracker_v2
