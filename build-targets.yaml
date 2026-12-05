@@ -45,7 +45,7 @@ targets:
     build_env: Xiao_C3_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -64,7 +64,7 @@ targets:
     build_env: Grumpy_Node_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -80,7 +80,7 @@ targets:
     build_env: Heltec_v3_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # Headless, as heltec_v4.
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-UDISPLAY_CLASS", "-DRXDC_DEFAULT_AUTO=0"]
@@ -97,7 +97,7 @@ targets:
     build_env: Xiao_S3_WIO_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -113,7 +113,7 @@ targets:
     build_env: RAK_3112_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -129,7 +129,7 @@ targets:
     build_env: Ebyte_EoRa-S3_Repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -145,7 +145,7 @@ targets:
     build_env: Station_G3_ESP32_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -176,7 +176,7 @@ targets:
     build_env: Heltec_t1_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -184,7 +184,7 @@ targets:
     role: repeater
     build_env: RAK_4631_repeater
     vendor_flasher_assets: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -193,7 +193,7 @@ targets:
     build_env: RAK_3401_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -203,7 +203,7 @@ targets:
     build_env: Heltec_t114_without_display_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -212,7 +212,7 @@ targets:
     build_env: SenseCap_Solar_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -221,7 +221,7 @@ targets:
     build_env: Xiao_nrf52_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -230,7 +230,7 @@ targets:
     build_env: Heltec_mesh_solar_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -239,7 +239,7 @@ targets:
     build_env: Heltec_tower_v2_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
@@ -248,7 +248,7 @@ targets:
     build_env: Heltec_t096_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
 
   # KCT8103L FEM like heltec_v4; rx-duty-cycle ships off until tested on the board, `set radio.rxdc auto` opts in.
   - board: heltec_tracker_v2
@@ -256,5 +256,5 @@ targets:
     build_env: heltec_tracker_v2_repeater
     vendor_flasher_assets: true
     beta: true
-    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle]
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]

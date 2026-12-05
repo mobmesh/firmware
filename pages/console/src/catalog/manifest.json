@@ -3,17 +3,17 @@
   "releaseCoveragePassed": false,
   "requirementsRevision": "console-requirements-2026-10-08-08",
   "upstreamCommit": "81dbae592ffad40b4212bc0b37e82b38da08f4bc",
-  "mobmeshCommit": "6bd46430e01bc22eef70f727d9c4516d80267a65",
-  "sourceRows": 307,
-  "effectiveSignatures": 311,
+  "mobmeshCommit": "226c98923218d69d0552edcc830cce45dccad0ce",
+  "sourceRows": 321,
+  "effectiveSignatures": 325,
   "cliAdditionFiles": [
     {
       "path": "mods/core/docs/cli-additions.md",
-      "sha256": "b799210b6e82e1a607b18cdcf1bc8c6393b5966c64bec5e7eb82999fa769871c"
+      "sha256": "03a54597c0cbe2fe0b8f23a83b2c220d9e7da54367221e645411ce6c6e28184e"
     },
     {
       "path": "mods/diag-reports/docs/cli-additions.md",
-      "sha256": "ff889345a7c101e83e3b3ce0bb6329abc11f40fa8c1c9b1a68fd50d19466af5b"
+      "sha256": "a2290d25256b0e8eee88399e805a1c1c23d7bd7dfa9d49e689c2c4b206bae725"
     },
     {
       "path": "mods/direct-retry/docs/cli-additions.md",
@@ -28,12 +28,16 @@
       "sha256": "48e26e234b13141dcdc5ded0a4069a94f9c580203144e05d6e50365786cdd636"
     },
     {
+      "path": "mods/media-mesh/docs/cli-additions.md",
+      "sha256": "aa89fec7b7a1bc4805b7ff7536fb7b3e1dccad6dde72fce854fcd039b04cc7df"
+    },
+    {
       "path": "mods/power-guard/docs/cli-additions.md",
       "sha256": "5cc5d602e13d18d9d3169d77724578b9f8395a29a1967744c1b17b06c8920a5d"
     },
     {
       "path": "mods/rx-duty-cycle/docs/cli-additions.md",
-      "sha256": "e7f4235657dad330d319877a4153c8f38cf8c3bf3c020ac666ba34d8eb3baa6f"
+      "sha256": "2d3183b55fa09105837d16ea7c19f05e8099ac4ae02bf536d500aaba964d8828"
     },
     {
       "path": "mods/sync-settings/docs/cli-additions.md",
@@ -917,6 +921,86 @@
     [
       "6bd4643",
       "2026-12-04"
+    ],
+    [
+      "b7e0a68",
+      "2026-12-04"
+    ],
+    [
+      "023d248",
+      "2026-12-04"
+    ],
+    [
+      "d59b7e5",
+      "2026-12-04"
+    ],
+    [
+      "eeaa588",
+      "2026-12-04"
+    ],
+    [
+      "4b278cc",
+      "2026-12-04"
+    ],
+    [
+      "9361516",
+      "2026-12-04"
+    ],
+    [
+      "1c3a5fc",
+      "2026-12-04"
+    ],
+    [
+      "88622ab",
+      "2026-12-05"
+    ],
+    [
+      "8766b93",
+      "2026-12-05"
+    ],
+    [
+      "6cdec87",
+      "2026-12-05"
+    ],
+    [
+      "f91b4c8",
+      "2026-12-05"
+    ],
+    [
+      "5236a09",
+      "2026-12-05"
+    ],
+    [
+      "c8793d4",
+      "2026-12-05"
+    ],
+    [
+      "524a638",
+      "2026-12-05"
+    ],
+    [
+      "e2121ff",
+      "2026-12-05"
+    ],
+    [
+      "203acb1",
+      "2026-12-05"
+    ],
+    [
+      "73b493c",
+      "2026-12-05"
+    ],
+    [
+      "855f7e5",
+      "2026-12-05"
+    ],
+    [
+      "9a85c04",
+      "2026-12-05"
+    ],
+    [
+      "226c989",
+      "2026-12-05"
     ]
   ]
 }

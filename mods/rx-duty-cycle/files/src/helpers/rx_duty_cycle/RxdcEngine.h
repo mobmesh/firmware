@@ -67,7 +67,6 @@ public:
   void resumeNow(RxdcRadio& r, uint32_t now_ms);// the radio's own task: re-arm at once
   void floorDone(uint32_t now_ms);
   void agcReset(RxdcRadio& r);
-  bool armed() const { return _armed; }
   bool busyHold() const { return _calib || _paused || _pause_req || _restart || _rearm; }
 
   RxdcState state() const;
