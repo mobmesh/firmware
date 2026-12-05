@@ -32,7 +32,7 @@ static bool onRadioTask() { return radio_task != nullptr && xTaskGetCurrentTaskH
 #elif defined(SX126X_BUSY)
 #define RXDC_BUSY_PIN SX126X_BUSY
 #else
-#error "rx-duty-cycle needs the radio's BUSY pin (RXDC_BUSY_PIN or SX126X_BUSY)"
+#error "rx-duty-cycle needs the radio's BUSY pin (P_LORA_BUSY or SX126X_BUSY)"
 #endif
 
 class Sx1262Radio : public RxdcRadio {
