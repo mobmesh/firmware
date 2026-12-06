@@ -1,0 +1,40 @@
+#pragma once
+// MobMesh tether settings kept in flash (/tether.cfg). No user identity or keys are stored.
+#include <stdint.h>
+
+namespace tether {
+
+enum PowerMode : uint8_t { POWER_BATTERY = 0, POWER_MAINS = 1 };
+
+struct Prefs {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t power_mode;       // PowerMode
+  uint8_t claimed;          // 1 = owner key set
+  uint8_t radio_valid;      // 1 = radio fields below were set by a host
+  uint8_t owner_key[32];    // HMAC-SHA256(user token, "mobmesh-tether" + device id), set by the app
+  uint32_t freq_hz;
+  uint32_t bw_hz;
+  uint8_t sf;
+  uint8_t cr;
+  uint8_t tx_power;
+  uint8_t reserved[61];     // second network and Wi-Fi settings go here
+};
+
+static const uint32_t PREFS_MAGIC = 0x54485452;   // "THTR"
+static const uint8_t PREFS_VERSION = 1;
+
+// Wi-Fi network, kept in its own file (/tether-wifi.cfg). ssid empty = Wi-Fi off.
+struct WifiPrefs {
+  uint32_t magic;
+  char ssid[33];
+  char pass[65];
+};
+
+void prefsDefaults(Prefs& p);
+bool wifiLoad(WifiPrefs& w);
+bool wifiSave(const WifiPrefs& w);
+bool prefsLoad(Prefs& p);    // false: defaults were applied
+bool prefsSave(const Prefs& p);
+
+}  // namespace tether

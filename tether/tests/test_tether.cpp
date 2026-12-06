@@ -1,0 +1,214 @@
+// Host tests for the tether's portable core: reply routing, command policy, owner key unlock.
+// Run: python3 tether/build.py test
+#include <cstdio>
+#include <cstring>
+#include <cstdint>
+#include <initializer_list>
+#include "ReplyRouter.h"
+#include "TetherProtocol.h"
+#include "KissCore.h"
+#include "sha256_ref.h"
+#include "RollingBuffer.h"
+
+static int failures = 0, checks = 0;
+#define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+using namespace tether;
+
+static void hmac(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out[32]) {
+  hmacSha256Ref(key, key_len, msg, msg_len, out);
+}
+
+static void testRouterCommands() {
+  ReplyRouter r;
+  const uint8_t ping[] = {0x06, 0x17};
+  const uint8_t radio[] = {0x06, 0x0B};
+  r.onInput(0, ping, sizeof(ping));    // USB asks first
+  r.onInput(1, radio, sizeof(radio));  // then BLE
+  const uint8_t pong[] = {0x06, 0x97};
+  const uint8_t radio_ans[] = {0x06, 0x8B, 1, 2};
+  CHECK(r.route(pong, sizeof(pong)) == 0);
+  CHECK(r.route(radio_ans, sizeof(radio_ans)) == 1);
+  CHECK(r.route(pong, sizeof(pong)) == ROUTE_BROADCAST);   // nothing pending
+  const uint8_t txdelay[] = {0x01, 50};
+  r.onInput(0, txdelay, sizeof(txdelay));   // KISS parameter frames get no reply
+  CHECK(r.pendingCommands() == 0);
+}
+
+static void testRouterTransmit() {
+  ReplyRouter r;
+  const uint8_t data[] = {0x00, 0xAA, 0xBB};
+  const uint8_t ping[] = {0x06, 0x17};
+  r.onInput(1, data, sizeof(data));
+  r.onInput(0, ping, sizeof(ping));
+  const uint8_t pong[] = {0x06, 0x97};
+  const uint8_t done[] = {0x06, 0xF8, 0x01};
+  CHECK(r.route(pong, sizeof(pong)) == 0);    // reply order is per FIFO, not global
+  CHECK(r.route(done, sizeof(done)) == 1);
+  r.onInput(1, data, sizeof(data));
+  const uint8_t busy[] = {0x06, 0xF1, 0x07};
+  CHECK(r.route(busy, sizeof(busy)) == 1);
+  const uint8_t empty_data[] = {0x00};
+  r.onInput(0, empty_data, sizeof(empty_data));   // ignored by KissModem: no reply expected
+  CHECK(r.pendingTransmits() == 0);
+  const uint8_t port1[] = {0x10, 0xAA};
+  r.onInput(0, port1, sizeof(port1));   // port 1 disabled until the second network
+  CHECK(r.pendingTransmits() == 0);
+  r.setDataPorts(0x3);
+  r.onInput(0, port1, sizeof(port1));
+  CHECK(r.pendingTransmits() == 1);
+}
+
+static void testRouterBroadcast() {
+  ReplyRouter r;
+  const uint8_t ping[] = {0x06, 0x17};
+  r.onInput(0, ping, sizeof(ping));
+  const uint8_t rx[] = {0x00, 1, 2, 3};
+  const uint8_t meta[] = {0x06, 0xF9, 0x10, 0xB0};
+  CHECK(r.route(rx, sizeof(rx)) == ROUTE_BROADCAST);
+  CHECK(r.route(meta, sizeof(meta)) == ROUTE_BROADCAST);
+  CHECK(r.pendingCommands() == 1);   // radio traffic does not consume replies
+  const uint8_t err[] = {0x06, 0xF1, 0x05};
+  CHECK(r.route(err, sizeof(err)) == 0);
+}
+
+static void testPolicy() {
+  for (uint8_t sub : {0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}) {
+    CHECK(commandPolicy(sub, false, false) == POLICY_UNSUPPORTED);
+    CHECK(commandPolicy(sub, true, true) == POLICY_UNSUPPORTED);
+  }
+  CHECK(commandPolicy(0x02, true, false) == POLICY_UPSTREAM);   // random stays
+  CHECK(commandPolicy(0x09, false, false) == POLICY_UPSTREAM);  // unclaimed: open
+  CHECK(commandPolicy(0x09, true, false) == POLICY_LOCKED);
+  CHECK(commandPolicy(0x09, true, true) == POLICY_UPSTREAM);
+  CHECK(commandPolicy(0x0B, true, false) == POLICY_UPSTREAM);   // gets stay open
+  CHECK(commandPolicy(CMD_SET_POWER_MODE, true, false) == POLICY_LOCKED);
+  CHECK(commandPolicy(CMD_SET_POWER_MODE, true, true) == POLICY_TETHER);
+  CHECK(commandPolicy(CMD_GET_POWER_MODE, true, false) == POLICY_TETHER);
+  CHECK(commandPolicy(CMD_UNLOCK, true, false) == POLICY_TETHER);
+  CHECK(commandPolicy(CMD_SET_OWNER, true, false) == POLICY_TETHER);   // USB-only check is in main.cpp
+  CHECK(commandPolicy(0x1B, true, false) == POLICY_UPSTREAM);
+}
+
+static void testOwnerAuth() {
+  OwnerAuth a(hmac);
+  uint8_t key[32], nonce[16], mac[32];
+  for (int i = 0; i < 32; i++) key[i] = (uint8_t)i;
+  for (int i = 0; i < 16; i++) nonce[i] = (uint8_t)(0xA0 + i);
+  hmac(key, 32, nonce, 16, mac);
+
+  CHECK(a.unlock(1, key, mac, 16, 0) == ERR_INVALID_PARAM);   // no challenge yet
+  a.setNonce(1, nonce);
+  CHECK(a.unlock(1, key, mac, 16, 0) == 0);
+  CHECK(a.unlocked(1));
+  CHECK(!a.unlocked(0));   // per link
+  a.reset(1);
+  CHECK(!a.unlocked(1));
+
+  a.setNonce(1, nonce);
+  uint8_t bad[16];
+  memcpy(bad, mac, 16);
+  bad[0] ^= 1;
+  CHECK(a.unlock(1, key, bad, 16, 1000) == ERR_LOCKED);
+  a.setNonce(1, nonce);
+  CHECK(a.unlock(1, key, mac, 16, 1100) == ERR_RETRY_LATER);   // 0.5 s back-off
+  CHECK(a.unlock(1, key, mac, 16, 1600) == 0);                  // nonce kept across a retry-later
+  a.setNonce(1, nonce);
+  CHECK(a.unlock(1, key, mac, 15, 1700) == ERR_INVALID_LENGTH);
+
+  // Back-off doubles and caps at 30 s.
+  OwnerAuth b(hmac);
+  uint32_t t = 0;
+  for (int i = 0; i < 12; i++) {
+    b.setNonce(0, nonce);
+    CHECK(b.unlock(0, key, bad, 16, t) == ERR_LOCKED);
+    t += UNLOCK_DELAY_MAX_MS;
+  }
+  b.setNonce(0, nonce);
+  CHECK(b.unlock(0, key, mac, 16, t - 1) == ERR_RETRY_LATER);
+  CHECK(b.unlock(0, key, mac, 16, t) == 0);
+}
+
+static void testHmacVector() {
+  // RFC 4231 test case 2.
+  const char* key = "Jefe";
+  const char* msg = "what do ya want for nothing?";
+  uint8_t out[32];
+  hmac((const uint8_t*)key, 4, (const uint8_t*)msg, strlen(msg), out);
+  const uint8_t want[4] = {0x5b, 0xdc, 0xc1, 0x46};
+  CHECK(memcmp(out, want, 4) == 0);
+}
+
+static void testNames() {
+  const uint8_t id[6] = {0xCC, 0x68, 0xC7, 0x84, 0xAD, 0x1C};
+  char name[24];
+  CHECK(rbm::bleName(id, 6, name, sizeof(name)) == 18);
+  CHECK(strcmp(name, "MobMesh-Modem-AD1C") == 0);
+  CHECK(rbm::bleName(id, 6, name, 18) == 0);   // no room for the terminator
+  uint8_t mark[5];
+  CHECK(rbm::classMark(2, 22, mark, sizeof(mark)) == 5);
+  CHECK(mark[0] == 0xFF && mark[1] == 0xFF && mark[2] == 'T' && mark[3] == 0x12 && mark[4] == 22);
+}
+
+static void testRollingBuffer() {
+  static uint8_t mem[200];
+  RollingBuffer b(mem, sizeof(mem));
+  uint8_t pkt[60];
+  for (int i = 0; i < 60; i++) pkt[i] = (uint8_t)i;
+  CHECK(b.push(0, 10, -50, pkt, 0, 0, 0) == 0);     // empty packet refused
+  CHECK(b.push(0, 10, -50, pkt, 60, 1000, 0) == 1);
+  CHECK(b.push(1, 11, -51, pkt, 60, 2000, 0) == 2);
+  CHECK(b.push(0, 12, -52, pkt, 60, 3000, 0) == 3);  // 3 x 76 > 200: the first drops
+  BufferInfo in = b.info();
+  CHECK(in.count == 2 && in.oldest_seq == 2 && in.next_seq == 4 && in.dropped == 1);
+
+  uint8_t out[256];
+  uint16_t len;
+  uint32_t next;
+  CHECK(b.read(0, out, sizeof(out), &len, &next, 5000, 0) == 2);   // since before the oldest: from the oldest
+  CHECK(next == 4);
+  CHECK(out[0] == 60 && out[1] == 2 && out[13] == 1);               // len, seq 2, port 1
+  uint32_t age = out[9] | (out[10] << 8);
+  CHECK(age == 3);                                                   // (5000 - 2000) / 1000
+  CHECK(b.read(4, out, sizeof(out), &len, &next, 5000, 0) == 0 && next == 4);   // nothing new
+  CHECK(b.read(3, out, 80, &len, &next, 5000, 0) == 1 && next == 4);
+  CHECK(b.read(2, out, 80, &len, &next, 5000, 0) == 1 && next == 3);           // one record per small read
+
+  // Wall clock: age from the epoch.
+  RollingBuffer c(mem, sizeof(mem));
+  c.push(0, 0, 0, pkt, 10, 0, 1000000);
+  c.read(0, out, sizeof(out), &len, &next, 999999, 1000050);
+  CHECK((out[9] | (out[10] << 8)) == 50);
+
+  // Unsaved batches, then restore after a "reboot".
+  static uint8_t mem2[400];
+  RollingBuffer d(mem2, sizeof(mem2));
+  d.push(0, 1, -1, pkt, 20, 100, 0);
+  d.push(0, 2, -2, pkt, 30, 200, 0);
+  uint8_t raw[400];
+  uint32_t last;
+  uint32_t n = d.unsaved(raw, sizeof(raw), &last);
+  CHECK(n == 16 + 20 + 16 + 30 && last == 2);
+  d.markSaved(last + 1);
+  CHECK(d.unsaved(raw + n, sizeof(raw) - n, &last) == 0);
+  static uint8_t mem3[400];
+  RollingBuffer e(mem3, sizeof(mem3));
+  CHECK(e.restore(raw, 36) && e.restore(raw + 36, 46));
+  CHECK(e.info().next_seq == 3 && e.info().count == 2);
+  CHECK(e.push(0, 0, 0, pkt, 5, 50, 0) == 3);                        // sequence continues
+  e.read(0, out, sizeof(out), &len, &next, 60, 0);
+  CHECK(out[9] == 0xFF && out[12] == 0xFF);                          // age unknown for an earlier boot
+}
+
+int main() {
+  testRollingBuffer();
+  testRouterCommands();
+  testRouterTransmit();
+  testRouterBroadcast();
+  testPolicy();
+  testOwnerAuth();
+  testHmacVector();
+  testNames();
+  std::printf("%d checks, %d failures\n", checks, failures);
+  return failures ? 1 : 0;
+}

@@ -1,0 +1,126 @@
+# Tether host protocol
+
+[↩ Back to tether readme](../README.md)
+
+A tether speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, protocol version 2) over every host link at once, with the changes below. Multi-byte values are little-endian.
+
+## Host links
+
+| Link | Index in GetTetherInfo | Notes |
+| --- | --- | --- |
+| USB serial | 0 | Always present |
+| BLE Nordic UART Service | 1 | No pairing. Advertised as `MobMesh-Modem-XXXX` (last two bytes of the BLE address) with manufacturer data `FF FF 'T' <0x10 \| board kind> <max dBm>` |
+| Wi-Fi TCP (ESP32) | 2, 3 | Port 5055; see Wi-Fi below |
+
+- USB hosts open the port with DTR on and RTS off: an ESP32-S3 resets on some RTS changes.
+- Replies go to the link that sent the request.
+- Received radio packets (DATA, then RX_META) go to every connected link.
+
+## Removed upstream commands
+
+Answer `ERROR 0x08` (unsupported). The user's identity and keys live only in the app; the tether stores none.
+
+| Code | Command |
+| --- | --- |
+| 0x01 | GetIdentity |
+| 0x03–0x08 | VerifySignature, SignData, EncryptData, DecryptData, KeyExchange, Hash |
+
+0x02 GetRandom stays.
+
+## Locked commands
+
+Once the tether is claimed (an owner key is set), these answer `ERROR 0x09` (locked) until the link has unlocked:
+
+- 0x09 SetRadio, 0x0A SetTxPower, 0x18 Reboot, 0x1C SetAgcResetInterval, 0x1E SetFemState, 0x20 SetRxBoostedGain
+- 0x60 SetNetworks, 0x63 SetWifi, 0x6B SetPowerMode
+
+DATA, every Get command and the KISS parameter frames stay open.
+
+## Capabilities
+
+GetCapabilities (0x1B) adds:
+
+| Bit | Meaning |
+| --- | --- |
+| 16 | Tether |
+| 17 | BLE link |
+| 18 | Wi-Fi link |
+| 19 | MediaMesh second network |
+| 20 | ULP channel switching |
+
+## MobMesh commands (0x60–0x6F)
+
+Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <code>`.
+
+| Code | Name | Request | Answer |
+| --- | --- | --- | --- |
+| 0x68 | GetChallenge | – | 0xE8: nonce (16 bytes) |
+| 0x69 | Unlock | proof (16 bytes) | OK, or ERROR 0x09 (wrong), 0x0B (wait), 0x02 (no challenge) |
+| 0x6A | SetOwner | owner key (32 bytes), or empty to clear | OK, or ERROR 0x0A (USB only) |
+| 0x6B | SetPowerMode | u8: 0 battery, 1 mains | OK |
+| 0x6C | GetPowerMode | – | 0xEC: u8 mode |
+| 0x6D | GetTetherInfo | – | 0xED: protocol version u8, device id (6 bytes), power mode u8, claimed u8, this link unlocked u8, this link's index u8, connected links u8 (bit per link index) |
+
+| 0x60 | SetNetworks | MediaMesh setting as text: `off`, `mediamesh`, `mediamesh-range`, or `<freq>,<bw>,<sf>,<cr>,<rx\|rxtx>[,<preamble>]` | 0xE0: media-mesh's reply text (`OK…` or `Error…`) |
+| 0x61 | GetNetworks | – | 0xE1: text, as `get radio2` |
+| 0x62 | GetNetworkStats | – | 0xE2: text, as `get radio2.status` |
+| 0x65 | GetBufferInfo | – | 0xE5: oldest seq, next seq, count, bytes used, capacity, dropped (6 × u32) |
+| 0x66 | ReadBuffer | since seq u32, optional max bytes u16 (≤ 400) | 0xE6: count u8, next seq u32, then records: len u8, seq u32, rx epoch u32 (0 = clock unknown), age s u32 (0xFFFFFFFF = unknown), port u8, SNR×4 i8, RSSI i8, packet |
+| 0x67 | SetTime | epoch seconds u32 | OK |
+| 0x6E | GetDebug | – | 0xEE: loop health text since the last read (passes, longest pass, received per channel) |
+
+The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/docs/cli-additions.md). MediaMesh is off until set; the setting is saved.
+
+| 0x63 | SetWifi | SSID, 0x00, password; empty turns Wi-Fi off (ESP32 only) | OK |
+| 0x64 | GetWifi | – | 0xE4: state u8 (0 off, 1 joining, 2 joined), IPv4 (4 bytes), RSSI i8, SSID length u8, SSID. Never the password. |
+
+## Networks and ports
+
+| KISS port | Network |
+| --- | --- |
+| 0 | Main (MeshCore), set with 0x09 |
+| 1 | MediaMesh second channel, set with 0x60 |
+
+- A received packet comes up on the port of the channel it was heard on.
+- DATA on port 1 is sent on the MediaMesh channel; TX_DONE is 0x00 when MediaMesh is off or `rx` only.
+
+## Owner key
+
+- The app keeps one random user token T for all of its user's tethers.
+- Device key: `K = HMAC-SHA256(T, "mobmesh-tether" || device id)`, where the device id is the 6 bytes from GetTetherInfo. The app sends K with SetOwner over USB; the tether never sees T.
+- Unlock: GetChallenge, then Unlock with the first 16 bytes of `HMAC-SHA256(K, nonce)`. Each nonce allows one try. The unlock lasts until the link disconnects.
+- A wrong proof doubles a per-link wait, from 0.5 s up to 30 s.
+- Recovery: an empty SetOwner over USB, or a 10 s hold of the board's button.
+
+## Rolling buffer
+
+- Every packet heard is kept, on any port, oldest dropped first. Nothing is removed when read.
+- A client reads with ReadBuffer from the last seq it saw, repeating with `next` until count is 0. The tether keeps no per-client state.
+- RAM ring: 1 MB in PSRAM where present, else up to 96 KB (ESP32) or 32 KB (nRF52).
+- Unsaved records go to flash in batches: every minute on mains, every 10 minutes on battery, or once 64 records wait. After a reboot they come back with their seq and rx epoch; ages need SetTime.
+
+## Wi-Fi (ESP32)
+
+- KISS over TCP port 5055, up to 2 clients, each its own link (index 2 and 3).
+- mDNS: `<tether-xxxx>.local`, service `_mobmesh-tether._tcp`.
+- Modem sleep stays on (ESP32 Wi-Fi with BLE requires it): light on mains, deep on battery.
+
+## Error codes
+
+| Code | Meaning |
+| --- | --- |
+| 0x01–0x08 | Upstream |
+| 0x09 | Locked |
+| 0x0A | USB only |
+| 0x0B | Retry later |
+
+## Power mode
+
+| Setting | Battery (default) | Mains |
+| --- | --- | --- |
+| BLE advertising | 50 ms for 30 s after boot or disconnect, then 1 s | 50 ms |
+| BLE connection interval requested | 90–150 ms, latency 2 | 15–30 ms, latency 0 |
+| Status light | Short blink every 4 s (two while connected) | On while connected |
+| CPU | nRF52: WFE sleep between passes. ESP32: 80 MHz with 1 ms rests (light sleep would drop BLE) | Full speed |
+| Wi-Fi power save | Maximum modem sleep | Minimum modem sleep |
+| Buffer flush | Every 10 minutes | Every minute |
