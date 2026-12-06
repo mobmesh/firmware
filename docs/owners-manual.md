@@ -217,7 +217,7 @@ proves the original Wi-Fi and hotspot-power states were restored.
 - The complete image's appended SHA-256 must match; this check has no override.
 - Destructive commands are refused while flash is being written.
 - A new image remains on probation for 90 seconds, then, if the node heard the mesh before the
-  update, until it hears the mesh again (up to an hour, prompting neighbours with an advert).
+  update, until it hears the mesh again (up to an hour, prompting neighbors with an advert).
 - A probation failure returns to the previous slot automatically.
 - The hotspot rail is forced off during startup so a reset cannot leave the modem powered.
 
@@ -866,7 +866,7 @@ Wireless Tracker V2, and off on other boards until it has been tested on them.
 |---|---|---|
 | See what the radio is doing | `get radio.rxdc` | The mode, and whether the radio is sleeping between listens now |
 | Save power while power saving is on | `set radio.rxdc auto` | The radio sleeps between listens whenever power saving runs |
-| Always listen continuously | `set radio.rxdc off` | Stock behaviour, even with power saving on |
+| Always listen continuously | `set radio.rxdc off` | Stock behavior, even with power saving on |
 | Also save the LNA's power | `set radio.fem.rxdc on` | Heltec V4.3, T096 and Wireless Tracker V2 only; on by default |
 
 See the [full rx-duty-cycle syntax](#15-complete-command-and-syntax-reference) at the end.
@@ -904,7 +904,7 @@ the main mesh. It ships on every SX1262 repeater and is off until you turn it on
 | Scenario | Commands | Result |
 |---|---|---|
 | Join the MediaMesh channel | `set radio2 mediamesh` | 911.150 MHz, 250 kHz, SF7, CR 4/5, listening and sending |
-| Favour range over speed | `set radio2 mediamesh-range` | The same channel at 125 kHz |
+| Favor range over speed | `set radio2 mediamesh-range` | The same channel at 125 kHz |
 | Use your own channel | `set radio2 <freq>,<bw>,<sf>,<cr>,<rx\|rxtx>` | `rx` only listens there; `rxtx` also sends |
 | Check traffic and switching | `get radio2.status` | Packets on each channel, number of switches, and anything holding it on main |
 | Turn it off | `set radio2 off` | The node stays on its main channel |
@@ -950,7 +950,7 @@ is going wrong and suggests one fix. It ships on every repeater.
 |---|---|---|
 | See everything at once | `diag` | Every area on one screen, the leading cause, and one fix |
 | Confirm the cause | `diag probe` | Runs the one live check that fits the leading cause |
-| Check each neighbour | `diag radio.links` | How solid each neighbour link is |
+| Check each neighbor | `diag radio.links` | How solid each neighbor link is |
 | Check channel noise | `diag radio.noise` | Noise over the last 24 hours in 4-hour blocks |
 | Look for nearby interference | `diag radio.rfscan` | A scan 4 MHz either side of the mesh frequency |
 | Decide whether the LNA helps | `diag radio.lna start` | Switches the LNA on and off for up to 48 hours, then advises |
@@ -997,7 +997,7 @@ fix, the command that shows the evidence, and how sure the report is.
 
 - Automatic captures are limited in number and never transmit. `diag auto off` turns them off;
   `diag auto pause` stops them for a while.
-- Of the live checks, only a ping to a neighbour transmits.
+- Of the live checks, only a ping to a neighbor transmits.
 - The LNA study runs only on boards that can switch the LNA, and puts it back when finished.
 - Temperatures are the CPU's own, not the air or the battery.
 
@@ -1314,7 +1314,7 @@ These commands are available on repeaters, over serial and authenticated remote 
 | `diag` / `diag radio` | Every area on one screen, one cause, one fix. |
 | `diag probe` | Run the one live check that matches the leading cause; only a ping transmits. |
 | `diag auto [on\|off\|pause [min]]` | Switch the automatic captures, which never transmit. |
-| `diag radio.links` | How solid each neighbour link is. |
+| `diag radio.links` | How solid each neighbor link is. |
 | `diag radio.noise` | Channel noise over 24 hours, in 4-hour blocks. |
 | `diag radio.rfscan` | Scan the mesh frequency ±4 MHz for nearby interference. |
 | `diag radio.lna` | LNA study progress, or the last result. |
