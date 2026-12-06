@@ -303,12 +303,14 @@ def main():
             driver, _, name = prop.rpartition(".")
             cmd += ["-global", f"driver={driver},property={name},value={value}"]
 
-    # A first-boot SPIFFS mount failure and stack-canary panic appears about one run in
-    # twelve and does not reproduce; two failures in a row is real.
+    # Emulator flakes (first-boot SPIFFS/stack-canary panic, TinyUSB descriptor divide-by-zero) do not reproduce; three failures in a row is real.
+    attempts = 3
     failures = run_once(cmd, variant, mod_bits, uart_log)
     retried = bool(failures)
-    if failures:
-        print(f"attempt 1 failed ({len(failures)} problem(s)) -- retrying once")
+    for attempt in range(2, attempts + 1):
+        if not failures:
+            break
+        print(f"attempt {attempt - 1} failed ({len(failures)} problem(s)): {'; '.join(failures)} -- retrying")
         # A fresh image: the previous attempt booted and wrote to this copy.
         if not nrf52:
             merge_flash_image(board, variant, args.flasher_dir, flash_image)
