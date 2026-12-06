@@ -53,7 +53,7 @@ diag radio
 | Guard line | Meaning |
 | --- | --- |
 | `🟢 No Freezes` | All clear |
-| `🟡 Off 2x, restored` | The lock-up protection bit was found cleared; the AGC reset restored it. The `Off` lines appear only on boards whose build sets the bit (heltec_v4, rak3401); elsewhere it is off by design and only freezes are judged |
+| `🟡 Off 2x, restored` | The lock-up protection bit was found cleared; the AGC reset restored it. The `Off` lines appear on every SX1262 board, whose build sets the bit; on other radios it is off by design and only freezes are judged |
 | `🔴 Off, not restored` | The bit is still cleared with the AGC reset running; summary `guard off, not restored`, fix: reboot |
 | `🟡 3 Freezes, Cleared` | The receiver froze; each freeze lasted up to one AGC reset interval |
 | `🔴 3 Freezes, blocker` | Freezes, with a strong signal found beside the channel |

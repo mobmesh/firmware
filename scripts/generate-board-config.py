@@ -1118,6 +1118,8 @@ def cmd_inject_env(args):
         build_values["MOBMESH_HAS_BATTERY_MEASUREMENT"] = 1
     if board_profile.capability(Capability.SX1262_RADIO).satisfies_requirement:
         build_values["MOBMESH_HAS_SX1262"] = 1
+        # Upstream's SX1262 AGC lock-up guard (register 0x08B5 bit 0), on for every SX1262 board as upstream dev now does.
+        build_values["SX126X_REGISTER_PATCH"] = 1
     for key, value in build_values.items():
         if isinstance(value, str):
             override_flag_lines.append(f'-D {key}=\'"{value}"\'')
