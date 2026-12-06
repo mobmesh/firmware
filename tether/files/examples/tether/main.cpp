@@ -51,9 +51,10 @@
 #define NOISE_FLOOR_CALIB_INTERVAL_MS 2000
 #define USB_TX_TIMEOUT_MS 50
 #define USB_TX_BUFFER_SIZE 1024
+#define USB_RX_BUFFER_SIZE 2048
 #define BATT_INTERVAL_MS 60000UL
 
-enum : int { LINK_USB = 0, LINK_BLE = 1, LINK_TCP = 2 };   // TCP clients take 2 and 3
+enum : int { LINK_USB = 0, LINK_BLE = 1, LINK_TCP = 1 + TETHER_BLE_LINKS };   // BLE slots 1-3, TCP clients 4 and 5
 
 StdRNG rng;
 static mesh::LocalIdentity no_identity;   // never created or stored; identity commands are refused
@@ -80,7 +81,7 @@ static void usbTxKick() {
 static uint32_t usb_unplug_blips = 0;
 static void usbTxKick() {}
 #endif
-static BleNusPort ble_port;
+static BleNusPort ble_ports[TETHER_BLE_LINKS];   // one per phone connected at once
 static MuxStream host(mux);
 static KissModem* modem;
 static tether::Prefs prefs;
@@ -189,7 +190,7 @@ static void fail(uint8_t code) { modem->sendHardwareError(code); }
 static void answer(uint8_t cmd, const uint8_t* data, uint16_t len) { modem->sendHardwareFrame((uint8_t)(cmd | 0x80), data, len); }
 
 static void applyPowerMode() {
-  ble_port.setTiming(tether::bleTimingFor(prefs.power_mode));
+  BleNusPort::setTiming(tether::bleTimingFor(prefs.power_mode));
   node_prefs.powersaving_enabled = prefs.power_mode == tether::POWER_BATTERY ? 1 : 0;
 #if defined(ESP32)
   setCpuFrequencyMhz(prefs.power_mode == tether::POWER_BATTERY ? 80 : 240);
@@ -267,7 +268,7 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       buf[7] = prefs.power_mode;
       buf[8] = prefs.claimed;
       buf[9] = auth.unlocked(link) ? 1 : 0;
-      buf[10] = (uint8_t)link;   // 0 USB, 1 BLE, 2-3 TCP
+      buf[10] = (uint8_t)link;   // 0 USB, 1-3 BLE, 4-5 TCP
       buf[11] = 0;               // bit per connected link
       for (int li = 0; li < mux.count() && li < 8; li++) if (mux.isReady(li)) buf[11] |= (uint8_t)(1 << li);
       answer(sub, buf, sizeof(buf));
@@ -314,17 +315,20 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case 0x6E: {   // GetDebug: loop health since the last read, as text
-      char text[288];
+      char text[320];
       const rbm::LinkStats& us = mux.stats(LINK_USB);
       snprintf(text, sizeof(text), "passes=%lu max_pass_us=%lu dio_high=%lu dio_high_max_us=%lu rx=%lu rx_ch1=%lu ch=%u "
                "usb_out=%lu usb_skip=%lu usb_stalls=%lu usb_blips=%lu",
                (unsigned long)dbg.passes, (unsigned long)dbg.max_pass_us, (unsigned long)dbg.dio_high_passes,
                (unsigned long)dbg.dio_high_max_us, (unsigned long)dbg.rx_read, (unsigned long)dbg.rx_ch1, modRadioChannelNow(),
                (unsigned long)us.frames_out, (unsigned long)us.rx_skipped, (unsigned long)us.stalls, (unsigned long)usb_unplug_blips);
+      size_t used;
 #if defined(ESP32)
-      size_t used = strlen(text);
-      snprintf(text + used, sizeof(text) - used, " ble_cycles=%lu heap=%lu", (unsigned long)ble_port.powerCycles(), (unsigned long)ESP.getFreeHeap());
+      used = strlen(text);
+      snprintf(text + used, sizeof(text) - used, " ble_cycles=%lu heap=%lu", (unsigned long)BleNusPort::powerCycles(), (unsigned long)ESP.getFreeHeap());
 #endif
+      used = strlen(text);
+      snprintf(text + used, sizeof(text) - used, " ble_slots=%d ble_conns=%d", BleNusPort::slots(), BleNusPort::connectedCount());
       memset(&dbg, 0, sizeof(dbg));
       answer(sub, (const uint8_t*)text, (uint16_t)strlen(text));
       return true;
@@ -387,15 +391,16 @@ static void bleQuietLoop() {
   static bool seen = false;
   uint32_t frames = mux.stats(LINK_USB).frames_in;
   if (frames != last_frames) { last_frames = frames; last_seen_ms = millis(); seen = true; }
-  ble_port.setQuiet(seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS);
+  BleNusPort::setQuiet(seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS);
 }
 
-// A link that connects or drops starts locked.
+// A link that connects or drops starts locked; a dropped link's transmits are discarded.
 static void trackLinks() {
   for (int li = 0; li < mux.count() && li < tether::OwnerAuth::MAX_LINKS; li++) {
     bool ready = mux.isReady(li);
     if (ready != link_ready[li]) {
       auth.reset(li);
+      if (!ready) host.linkGone(li);   // its queued transmits and pending replies go nowhere
       link_ready[li] = ready;
     }
   }
@@ -407,7 +412,7 @@ static void battLoop() {
   uint16_t mv = board.getBattMilliVolts();
   if (mv == 0) return;
   int pct = ((int)mv - 3000) / 12;   // 3.0 V = 0 %, 4.2 V = 100 %
-  ble_port.setBattery((uint8_t)(pct < 0 ? 0 : pct > 100 ? 100 : pct));
+  BleNusPort::setBattery((uint8_t)(pct < 0 ? 0 : pct > 100 ? 100 : pct));
 }
 
 // Battery mode rests between passes. nRF52: WFE sleep, which the SoftDevice keeps BLE alive through.
@@ -448,6 +453,9 @@ void setup() {
   bindings.radio = &radio_driver;
   modBind(&bindings);
 
+#if defined(ESP32) && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+  Serial.setRxBufferSize(USB_RX_BUFFER_SIZE);   // default 256 B: a burst of host frames overflows during a long loop pass
+#endif
   Serial.begin(115200);
   uint32_t start = millis();
   while (!Serial && millis() - start < 3000) delay(10);
@@ -460,7 +468,7 @@ void setup() {
 #endif
 
   mux.addLink(&usb_port);   // LINK_USB
-  mux.addLink(&ble_port);   // LINK_BLE
+  for (int i = 0; i < TETHER_BLE_LINKS; i++) mux.addLink(&ble_ports[i]);   // LINK_BLE + slot
 #if defined(ESP32)
   for (int i = 0; i < WifiLink::CLIENTS; i++) mux.addLink(&wifi.ports[i]);   // LINK_TCP, LINK_TCP + 1
 #endif
@@ -472,7 +480,7 @@ void setup() {
   for (char* c = host_name; *c; c++) *c = (char)tolower(*c);
   uint8_t mark[5];
   int mark_len = rbm::classMark(TETHER_BOARD_KIND, (int8_t)MAX_LORA_TX_POWER, mark, sizeof(mark));
-  ble_port.begin(ble_name, mark, (uint8_t)mark_len, tether::bleTimingFor(prefs.power_mode));
+  BleNusPort::beginAll(ble_ports, TETHER_BLE_LINKS, ble_name, mark, (uint8_t)mark_len, tether::bleTimingFor(prefs.power_mode));
 
   modem = new KissModem(host, no_identity, rng, radio_driver, board, sensors);
   modem->setRadioConfig(rc);
@@ -519,7 +527,7 @@ void loop() {
     dbg.dio_since = 0;
   }
   modLoop();   // core and media-mesh: channel switching, timers
-  ble_port.loop();
+  BleNusPort::loopAll();
   bleQuietLoop();
 #if defined(ESP32)
   wifi.loop();

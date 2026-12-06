@@ -19,12 +19,25 @@ int LinkFifo::pop() {
   return link;
 }
 
+void LinkFifo::forget(int link) {
+  for (uint8_t i = 0; i < _count; i++) {
+    uint8_t at = (uint8_t)((_head + i) % ROUTE_FIFO_DEPTH);
+    if (_q[at] == link) _q[at] = (int8_t)ROUTE_DROP;
+  }
+}
+
+bool ReplyRouter::isTransmit(const uint8_t* frame, uint16_t len) const {
+  if (len < 2 || len - 1 > 255 || frame[0] == KISS_TYPE_RETURN) return false;
+  uint8_t port = (uint8_t)(frame[0] >> 4), cmd = (uint8_t)(frame[0] & 0x0F);
+  // KissModem ignores empty, oversized and disabled-port DATA without a reply.
+  return cmd == KISS_TYPE_DATA && (_data_ports & (1u << port));
+}
+
 void ReplyRouter::onInput(int link, const uint8_t* frame, uint16_t len) {
   if (len < 1 || frame[0] == KISS_TYPE_RETURN) return;
   uint8_t port = (uint8_t)(frame[0] >> 4), cmd = (uint8_t)(frame[0] & 0x0F);
   if (cmd == KISS_TYPE_DATA) {
-    // KissModem ignores empty, oversized and disabled-port DATA without a reply.
-    if (len >= 2 && len - 1 <= 255 && (_data_ports & (1u << port))) _tx.push(link);
+    if (isTransmit(frame, len)) _tx.push(link);
   } else if (cmd == KISS_TYPE_SETHW && port == 0 && len >= 2) {
     _cmd.push(link);
   }

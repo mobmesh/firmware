@@ -9,6 +9,7 @@
 #include "KissCore.h"
 #include "sha256_ref.h"
 #include "RollingBuffer.h"
+#include "TxQueue.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -200,11 +201,63 @@ static void testRollingBuffer() {
   CHECK(out[9] == 0xFF && out[12] == 0xFF);                          // age unknown for an earlier boot
 }
 
+static void testTxQueue() {
+  TxQueue q;
+  const uint8_t a[] = {0x00, 0xA1}, b[] = {0x00, 0xB1}, c[] = {0x00, 0xC1};
+  TxQueue::Entry e;
+  CHECK(q.empty() && !q.pop(e));
+  // Oldest first within one link.
+  CHECK(q.push(1, a, 2) && q.push(1, b, 2));
+  CHECK(q.pop(e) && e.link == 1 && e.frame[1] == 0xA1);
+  CHECK(q.pop(e) && e.frame[1] == 0xB1);
+  // Links take turns: 1,1,1 then 2,2 and 3 come out 1,2,3,1,2,1.
+  q.clear();
+  CHECK(q.push(1, a, 2) && q.push(1, a, 2) && q.push(1, a, 2) && q.push(2, b, 2) && q.push(2, b, 2) && q.push(3, c, 2));
+  int order[6];
+  for (int i = 0; i < 6; i++) { CHECK(q.pop(e)); order[i] = e.link; }
+  CHECK(order[0] == 1 && order[1] == 2 && order[2] == 3 && order[3] == 1 && order[4] == 2 && order[5] == 1);
+  // Per-link share of 4, whole queue of 8.
+  q.clear();
+  for (int i = 0; i < 4; i++) CHECK(q.push(1, a, 2));
+  CHECK(!q.push(1, a, 2));
+  for (int i = 0; i < 4; i++) CHECK(q.push(2, b, 2));
+  CHECK(q.size() == 8 && !q.push(3, c, 2));
+  // A gone link's packets are dropped; the others stay in order.
+  CHECK(q.dropLink(1) == 4 && q.size() == 4 && q.countFor(1) == 0);
+  CHECK(q.pop(e) && e.link == 2);
+  // Bad lengths are refused.
+  CHECK(!q.push(1, a, 1) && !q.push(1, nullptr, 2) && !q.push(-1, a, 2));
+  uint8_t big[257] = {0};
+  CHECK(!q.push(1, big, sizeof(big)) && q.push(1, big, 256));
+}
+
+static void testRouterGoneLink() {
+  ReplyRouter r;
+  const uint8_t data[] = {0x00, 0xAA};
+  const uint8_t ping[] = {0x06, 0x17};
+  CHECK(r.isTransmit(data, sizeof(data)));
+  CHECK(!r.isTransmit(ping, sizeof(ping)));
+  const uint8_t empty_data[] = {0x00};
+  CHECK(!r.isTransmit(empty_data, sizeof(empty_data)));
+  r.onInput(2, data, sizeof(data));
+  r.onInput(2, ping, sizeof(ping));
+  r.onInput(3, ping, sizeof(ping));
+  r.forgetLink(2);   // phone on link 2 disconnects with a transmit and a command outstanding
+  const uint8_t done[] = {0x06, 0xF8, 0x01};
+  const uint8_t pong[] = {0x06, 0x97};
+  CHECK(r.route(done, sizeof(done)) == ROUTE_DROP);   // not to a phone that reconnects on link 2
+  CHECK(r.route(pong, sizeof(pong)) == ROUTE_DROP);
+  CHECK(r.route(pong, sizeof(pong)) == 3);            // other links keep their order
+  CHECK(r.pendingTransmits() == 0 && r.pendingCommands() == 0);
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
   testRouterTransmit();
   testRouterBroadcast();
+  testRouterGoneLink();
+  testTxQueue();
   testPolicy();
   testOwnerAuth();
   testHmacVector();

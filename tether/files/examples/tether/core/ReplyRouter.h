@@ -14,6 +14,7 @@
 namespace tether {
 
 static const int ROUTE_BROADCAST = -1;
+static const int ROUTE_DROP = -2;   // the asking link has gone: the reply goes nowhere
 static const int ROUTE_FIFO_DEPTH = 16;
 
 static const uint8_t KISS_TYPE_DATA = 0x00;
@@ -34,6 +35,8 @@ public:
   int pop();
   uint8_t count() const { return _count; }
   void clear() { _head = 0; _count = 0; }
+  // Entries of link answer ROUTE_DROP from now on; order is kept.
+  void forget(int link);
 };
 
 class ReplyRouter {
@@ -45,10 +48,14 @@ public:
   void setDataPorts(uint16_t mask) { _data_ports = mask; }
   // A whole decoded frame arrived from a link (type byte first). Records who expects a reply.
   void onInput(int link, const uint8_t* frame, uint16_t len);
-  // A whole decoded frame KissModem wrote. Returns the link, or ROUTE_BROADCAST.
+  // True for a DATA frame KissModem will send and answer with TX_DONE (the TX queue holds these).
+  bool isTransmit(const uint8_t* frame, uint16_t len) const;
+  // A whole decoded frame KissModem wrote. Returns the link, ROUTE_BROADCAST or ROUTE_DROP.
   int route(const uint8_t* frame, uint16_t len);
   // A link went away: its pending replies have nowhere to go.
   void clear() { _cmd.clear(); _tx.clear(); }
+  // One link went away: its pending replies are dropped, so a host that connects later on it gets none.
+  void forgetLink(int link) { _cmd.forget(link); _tx.forget(link); }
   uint8_t pendingCommands() const { return _cmd.count(); }
   uint8_t pendingTransmits() const { return _tx.count(); }
 };

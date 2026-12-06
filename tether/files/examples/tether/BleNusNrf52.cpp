@@ -3,6 +3,8 @@
  * Nordic UART Service for the MobMesh tether on nRF52 (Adafruit Bluefruit).
  * Based on Ratatosk Modem's BleNusNrf52.cpp.
  *
+ * Up to TETHER_BLE_LINKS phones at once (slot model from Ratatosk Modem 0.7.0).
+ *
  * No pairing: the link carries only what any radio nearby hears, or packets the
  * app has already encrypted. Configuration is guarded by the owner token instead.
  *
@@ -26,10 +28,28 @@ static BLEBas            bas_svc;   // Battery Service 0x180F (not advertised: t
 static BLECharacteristic nus_rx(BLEUART_UUID_CHR_RXD);   // phone writes here
 static BLECharacteristic nus_tx(BLEUART_UUID_CHR_TXD);   // we notify here
 
-static BleNusPort* g_port = nullptr;
-static volatile uint16_t g_conn = BLE_CONN_HANDLE_INVALID;
+// Slot i is mux link 1 + i; g_conn[i] is its connection handle.
+static BleNusPort* g_ports = nullptr;
+static int g_nslots = 0;
+static volatile uint16_t g_conn[TETHER_BLE_LINKS];
+static volatile bool g_adv_kick = false;   // a phone came or went: check advertising in loop
 static uint32_t g_next_watchdog = 0;
 static BleTiming g_timing;
+static bool g_quiet = false;
+
+static int slotOf(uint16_t conn) {
+  if (conn == BLE_CONN_HANDLE_INVALID) return -1;
+  for (int i = 0; i < g_nslots; i++) if (g_conn[i] == conn) return i;
+  return -1;
+}
+
+int BleNusPort::connectedCount() {
+  int n = 0;
+  for (int i = 0; i < g_nslots; i++) if (g_conn[i] != BLE_CONN_HANDLE_INVALID) n++;
+  return n;
+}
+
+int BleNusPort::slots() { return g_nslots; }
 
 static void fillConnParams(ble_gap_conn_params_t* p) {
   p->min_conn_interval = (uint16_t)(g_timing.conn_min_ms * 4 / 5);   // 1.25 ms units
@@ -45,29 +65,59 @@ static void applyAdvTiming() {
 }
 
 static void onConnect(uint16_t conn) {
-  g_conn = conn;
-  ble_gap_conn_params_t p;
-  fillConnParams(&p);
-  sd_ble_gap_conn_param_update(conn, &p);
+  for (int i = 0; i < g_nslots; i++) {
+    if (g_conn[i] != BLE_CONN_HANDLE_INVALID) continue;
+    g_conn[i] = conn;
+    ble_gap_conn_params_t p;
+    fillConnParams(&p);
+    sd_ble_gap_conn_param_update(conn, &p);
+    g_adv_kick = true;   // advertising stops on connect; loop starts it again while a slot is free
+    return;
+  }
+  // No free slot (the SoftDevice allows only g_nslots): refuse it.
+  BLEConnection* c = Bluefruit.Connection(conn);
+  if (c) c->disconnect();
 }
 
 static void onDisconnect(uint16_t conn, uint8_t reason) {
   (void)reason;
-  if (conn == g_conn) g_conn = BLE_CONN_HANDLE_INVALID;
+  int i = slotOf(conn);
+  if (i < 0) return;
+  g_conn[i] = BLE_CONN_HANDLE_INVALID;
+  g_adv_kick = true;
 }
 
 static void onRxWrite(uint16_t conn, BLECharacteristic* chr, uint8_t* data, uint16_t len) {
   (void)chr;
-  if (g_port && conn == g_conn) g_port->onRx(data, len);
+  int i = slotOf(conn);
+  if (g_ports && i >= 0) g_ports[i].onRx(data, len);
 }
 
-void BleNusPort::begin(const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing) {
-  g_port = this;
+int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing) {
+  if (ports == nullptr || n < 1) return 0;
+  if (n > TETHER_BLE_LINKS) n = TETHER_BLE_LINKS;
+  for (int i = 0; i < TETHER_BLE_LINKS; i++) g_conn[i] = BLE_CONN_HANDLE_INVALID;
+  for (int i = 0; i < n; i++) ports[i]._slot = (uint8_t)i;
+  g_ports = ports;
   g_timing = timing;
 
   Bluefruit.autoConnLed(false);
-  Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);   // MTU 247, larger event length
-  Bluefruit.begin();
+  bool ok = false;
+  if (n > 1) {
+    // MTU 247, short connection event (6 x 1.25 ms) so the phones share the radio's time and
+    // the SoftDevice RAM for n links stays small; 3 notifications queued per link, 1 write command.
+    Bluefruit.configPrphConn(247, 6, 3, 1);
+    ok = Bluefruit.begin(n, 0);
+    if (!ok) {
+      sd_softdevice_disable();   // SoftDevice RAM short for n links: one phone, as before
+      n = 1;
+    }
+  }
+  if (!ok) {
+    Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);   // MTU 247, larger event length
+    Bluefruit.begin(1, 0);
+  }
+  g_nslots = n;
   Bluefruit.setTxPower(BLE_TX_POWER);
   Bluefruit.setName(name);
 
@@ -100,51 +150,58 @@ void BleNusPort::begin(const char* name, const uint8_t* mark, uint8_t mark_len, 
   // flags 3 + TX power 3 + NUS 18 + mark 2+5 = 31, the whole packet
   if (mark && mark_len) Bluefruit.Advertising.addManufacturerData(mark, mark_len);
   Bluefruit.ScanResponse.addName();
-  Bluefruit.Advertising.restartOnDisconnect(true);
+  Bluefruit.Advertising.restartOnDisconnect(false);   // loopAll restarts it while a slot is free
   applyAdvTiming();
   Bluefruit.Advertising.start(0);   // 0 = advertise until connected
 
   g_next_watchdog = millis() + ADV_WATCHDOG_MS;
+  return n;
 }
-
-static bool g_quiet = false;
 
 void BleNusPort::setQuiet(bool quiet) {
   if (quiet == g_quiet) return;
   g_quiet = quiet;
-  Bluefruit.Advertising.restartOnDisconnect(!quiet);
   if (quiet) Bluefruit.Advertising.stop();
-  else if (g_conn == BLE_CONN_HANDLE_INVALID) Bluefruit.Advertising.start(0);
+  else g_adv_kick = true;
 }
 
-uint32_t BleNusPort::powerCycles() const { return 0; }
+uint32_t BleNusPort::powerCycles() { return 0; }
 
 void BleNusPort::setTiming(const BleTiming& timing) {
   g_timing = timing;
   applyAdvTiming();
-  if (g_conn == BLE_CONN_HANDLE_INVALID) {
+  if (Bluefruit.Advertising.isRunning()) {
     Bluefruit.Advertising.stop();
-    if (!g_quiet) Bluefruit.Advertising.start(0);
-  } else {
+    g_adv_kick = true;
+  }
+  for (int i = 0; i < g_nslots; i++) {
+    uint16_t conn = g_conn[i];
+    if (conn == BLE_CONN_HANDLE_INVALID) continue;
     ble_gap_conn_params_t p;
     fillConnParams(&p);
-    sd_ble_gap_conn_param_update(g_conn, &p);
+    sd_ble_gap_conn_param_update(conn, &p);
   }
 }
 
-void BleNusPort::loop() {
-  // Watchdog: if nobody is connected and advertising stopped, start it again.
-  if ((int32_t)(millis() - g_next_watchdog) >= 0) {
+void BleNusPort::loopAll() {
+  // Advertising stops when a phone connects: keep it going while a slot is free (right after a
+  // connect or disconnect, and by the watchdog in case it stopped).
+  bool kick = g_adv_kick;
+  if (kick || (int32_t)(millis() - g_next_watchdog) >= 0) {
+    g_adv_kick = false;
     g_next_watchdog = millis() + ADV_WATCHDOG_MS;
-    if (!g_quiet && g_conn == BLE_CONN_HANDLE_INVALID && !Bluefruit.Advertising.isRunning()) {
-      Bluefruit.Advertising.start(0);
-    }
+    if (!g_quiet && connectedCount() < g_nslots && !Bluefruit.Advertising.isRunning()) Bluefruit.Advertising.start(0);
   }
 }
 
 void BleNusPort::setBattery(uint8_t pct) {
   if (pct > 100) pct = 100;
-  bas_svc.notify(pct);   // also stores the value for reads; notifies only a subscribed phone
+  bas_svc.write(pct);   // stored for reads
+  // notify(level) reaches only the last connection: notify each phone.
+  for (int i = 0; i < g_nslots; i++) {
+    uint16_t conn = g_conn[i];
+    if (conn != BLE_CONN_HANDLE_INVALID) bas_svc.notify(conn, pct);
+  }
 }
 
 void BleNusPort::onRx(const uint8_t* data, uint16_t len) {
@@ -162,24 +219,27 @@ int BleNusPort::readSome(uint8_t* buf, int max) {
   return n;
 }
 
-bool BleNusPort::isConnected() const { return g_conn != BLE_CONN_HANDLE_INVALID; }
+bool BleNusPort::isConnected() const { return _slot < g_nslots && g_conn[_slot] != BLE_CONN_HANDLE_INVALID; }
 
 uint16_t BleNusPort::mtu() const {
-  uint16_t conn = g_conn;
+  if (_slot >= g_nslots) return 0;
+  uint16_t conn = g_conn[_slot];
   if (conn == BLE_CONN_HANDLE_INVALID) return 0;
   BLEConnection* c = Bluefruit.Connection(conn);
   return c ? c->getMtu() : 0;
 }
 
 bool BleNusPort::isReady() {
-  uint16_t conn = g_conn;
+  if (_slot >= g_nslots) return false;
+  uint16_t conn = g_conn[_slot];
   if (conn == BLE_CONN_HANDLE_INVALID) return false;
   return nus_tx.notifyEnabled(conn);
 }
 
 int BleNusPort::writeSome(const uint8_t* buf, int len) {
-  uint16_t conn = g_conn;
-  if (conn == BLE_CONN_HANDLE_INVALID || len <= 0) return 0;
+  if (_slot >= g_nslots || len <= 0) return 0;
+  uint16_t conn = g_conn[_slot];
+  if (conn == BLE_CONN_HANDLE_INVALID) return 0;
   uint16_t n = rbm::notifyChunk(mtu(), (uint16_t)(len > 0xFFFF ? 0xFFFF : len));
   ble_gatts_hvx_params_t hvx;
   memset(&hvx, 0, sizeof(hvx));

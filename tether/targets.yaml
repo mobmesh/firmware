@@ -14,7 +14,8 @@ shared:
 # Added to every tether env.
 build_flags:
   - -D MOBMESH_TETHER
-  - -D RBM_MAX_LINKS=4
+  - -D RBM_MAX_LINKS=6
+  - -D TETHER_BLE_LINKS=3
 
 targets:
   - board: heltec_v4

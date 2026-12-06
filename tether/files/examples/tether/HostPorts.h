@@ -44,10 +44,18 @@ public:
 };
 
 
-// BLE Nordic UART Service. RX (phone -> radio) arrives in the BLE stack task
-// and goes into a single-producer ring; TX (radio -> phone) is sent as
-// notifications of at most MTU-3 bytes, only while the stack has a free
-// buffer, so loop() never blocks.
+// Phones connected over BLE at once, each its own mux link (USB is link 0, BLE slots follow).
+#ifndef TETHER_BLE_LINKS
+#define TETHER_BLE_LINKS 3
+#endif
+#if (1 + TETHER_BLE_LINKS) > RBM_MAX_LINKS
+#error "RBM_MAX_LINKS must be at least 1 + TETHER_BLE_LINKS"
+#endif
+
+// BLE Nordic UART Service, one port per connection slot. RX (phone -> radio) arrives in the
+// BLE stack task and goes into the slot's single-producer ring; TX (radio -> phone) is sent to
+// that slot's connection only, as notifications of at most MTU-3 bytes, only while the stack
+// has a free buffer, so loop() never blocks.
 // Advertising and connection timing, chosen by the power mode (TetherPower.h).
 struct BleTiming {
   uint16_t adv_fast_ms;       // advertising interval right after boot or disconnect
@@ -60,16 +68,19 @@ struct BleTiming {
 
 class BleNusPort : public rbm::HostPort {
 public:
-  // name: advertised name ("MobMesh-Modem-1A2B"); mark: manufacturer data (classMark). No pairing.
-  void begin(const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing);
-  void setTiming(const BleTiming& timing);
-  // Quiet while a USB host is in use: ESP32 powers BLE down, nRF52 stops advertising. A connected phone stays.
-  void setQuiet(bool quiet);
-  uint32_t powerCycles() const;
-  void loop();   // advertising watchdog / restart / fast-to-slow switch
-  // Standard BLE Battery Service (0x180F): the app reads and subscribes to it.
-  // No KISS command: the modem stays a plain radio. pct 0-100.
-  void setBattery(uint8_t pct);
+  // Starts the stack for n slots (ports[i] = slot i). name: advertised name ("MobMesh-Modem-1A2B");
+  // mark: manufacturer data (classMark). No pairing. Returns the slots granted: n, or 1 when the
+  // nRF52 SoftDevice RAM is short.
+  static int beginAll(BleNusPort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing);
+  static void setTiming(const BleTiming& timing);
+  // Quiet while a USB host is in use: ESP32 powers BLE down, nRF52 stops advertising. Connected phones stay.
+  static void setQuiet(bool quiet);
+  static uint32_t powerCycles();
+  static void loopAll();   // advertising while a slot is free, watchdog, fast-to-slow switch
+  // Standard BLE Battery Service (0x180F): every subscribed phone gets it. No KISS command. pct 0-100.
+  static void setBattery(uint8_t pct);
+  static int slots();            // slots granted at begin
+  static int connectedCount();
 
   int readSome(uint8_t* buf, int max) override;
   int writeSome(const uint8_t* buf, int len) override;
@@ -77,6 +88,7 @@ public:
 
   bool isConnected() const;
   uint16_t mtu() const;
+  uint8_t slot() const { return _slot; }
 
   // called from BLE callbacks
   void onRx(const uint8_t* data, uint16_t len);
@@ -84,4 +96,5 @@ public:
 
   rbm::ByteRing<RBM_BLE_RX_SIZE> _rx;
   volatile uint32_t _rx_dropped = 0;
+  uint8_t _slot = 0;
 };

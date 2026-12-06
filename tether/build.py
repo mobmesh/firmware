@@ -135,7 +135,7 @@ def host_tests():
     out = os.path.join(os.environ.get("TMPDIR", "/tmp"), "tether-host-tests")
     srcs = sorted(glob.glob(os.path.join(tests, "*.cpp"))) + [
         os.path.join(core, "ReplyRouter.cpp"), os.path.join(core, "TetherProtocol.cpp"),
-        os.path.join(core, "KissCore.cpp"), os.path.join(core, "RollingBuffer.cpp")]
+        os.path.join(core, "KissCore.cpp"), os.path.join(core, "RollingBuffer.cpp"), os.path.join(core, "TxQueue.cpp")]
     run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", core, "-I", tests, "-o", out] + srcs)
     run([out])
 
