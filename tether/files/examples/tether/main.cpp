@@ -189,12 +189,20 @@ static void ok() { modem->sendHardwareFrame(0xF0, nullptr, 0); }
 static void fail(uint8_t code) { modem->sendHardwareError(code); }
 static void answer(uint8_t cmd, const uint8_t* data, uint16_t len) { modem->sendHardwareFrame((uint8_t)(cmd | 0x80), data, len); }
 
+#if defined(ESP32)
+// Joins the saved network when the power mode allows it; otherwise Wi-Fi is off and the network stays saved.
+static void startWifi() {
+  bool on = tether::wifiWanted(wifi_prefs.ssid[0] != 0, prefs.power_mode == tether::POWER_MAINS, prefs.wifi_on_battery != 0);
+  wifi.begin(host_name, on ? wifi_prefs.ssid : "", on ? wifi_prefs.pass : "", prefs.power_mode == tether::POWER_BATTERY);
+}
+#endif
+
 static void applyPowerMode() {
   BleNusPort::setTiming(tether::bleTimingFor(prefs.power_mode));
   node_prefs.powersaving_enabled = prefs.power_mode == tether::POWER_BATTERY ? 1 : 0;
 #if defined(ESP32)
   setCpuFrequencyMhz(prefs.power_mode == tether::POWER_BATTERY ? 80 : 240);
-  wifi.setPowerSave(prefs.power_mode == tether::POWER_BATTERY);
+  startWifi();
 #endif
 }
 
@@ -233,7 +241,7 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case tether::CMD_SET_OWNER: {
-      if (link != LINK_USB) { fail(tether::ERR_USB_ONLY); return true; }
+      if (!tether::setOwnerAllowed(claimed, auth.unlocked(link), link == LINK_USB)) { fail(tether::ERR_LOCKED); return true; }
       if (len == 0) {
         prefs.claimed = 0;
         memset(prefs.owner_key, 0, sizeof(prefs.owner_key));
@@ -250,17 +258,21 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case tether::CMD_SET_POWER_MODE: {
-      if (len != 1) { fail(tether::ERR_INVALID_LENGTH); return true; }
-      if (data[0] > tether::POWER_MAINS) { fail(tether::ERR_INVALID_PARAM); return true; }
+      // [mode] or [mode, flags]; flags bit 0 = Wi-Fi on battery.
+      if (len < 1 || len > 2) { fail(tether::ERR_INVALID_LENGTH); return true; }
+      if (data[0] > tether::POWER_MAINS || (len == 2 && data[1] > 1)) { fail(tether::ERR_INVALID_PARAM); return true; }
       prefs.power_mode = data[0];
+      if (len == 2) prefs.wifi_on_battery = data[1];
       tether::prefsSave(prefs);
       applyPowerMode();
       ok();
       return true;
     }
-    case tether::CMD_GET_POWER_MODE:
-      answer(sub, &prefs.power_mode, 1);
+    case tether::CMD_GET_POWER_MODE: {
+      uint8_t pm[2] = { prefs.power_mode, prefs.wifi_on_battery };
+      answer(sub, pm, 2);
       return true;
+    }
     case tether::CMD_GET_TETHER_INFO: {
       uint8_t buf[12];
       buf[0] = tether::TETHER_PROTOCOL_VERSION;
@@ -349,13 +361,15 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       wifi_prefs = w;
       if (!tether::wifiSave(wifi_prefs)) { fail(tether::ERR_INVALID_PARAM); return true; }
       ok();
-      wifi.begin(host_name, wifi_prefs.ssid, wifi_prefs.pass, prefs.power_mode == tether::POWER_BATTERY);
+      startWifi();
       return true;
     }
     case tether::CMD_GET_WIFI: {
       // state (0 off, 1 joining, 2 joined), IPv4 (4 bytes), RSSI i8, then the SSID; never the password.
       uint8_t buf[7 + 32];
-      buf[0] = wifi_prefs.ssid[0] == 0 ? 0 : wifi.joined() ? 2 : 1;
+      // 3 = network saved but off in battery mode.
+      bool wanted = tether::wifiWanted(wifi_prefs.ssid[0] != 0, prefs.power_mode == tether::POWER_MAINS, prefs.wifi_on_battery != 0);
+      buf[0] = wifi_prefs.ssid[0] == 0 ? 0 : !wanted ? 3 : wifi.joined() ? 2 : 1;
       uint32_t ip = wifi.ip();
       memcpy(buf + 1, &ip, 4);
       buf[5] = (uint8_t)wifi.rssi();
@@ -415,18 +429,15 @@ static void battLoop() {
   BleNusPort::setBattery((uint8_t)(pct < 0 ? 0 : pct > 100 ? 100 : pct));
 }
 
-// Battery mode rests between passes. nRF52: WFE sleep, which the SoftDevice keeps BLE alive through.
-// ESP32: a 1 ms rest at 80 MHz; light sleep would drop the BLE link, so the ULP sleep is not used here.
+// Battery mode on nRF52: WFE sleep between passes, which the SoftDevice keeps BLE alive through. ESP32 does not rest.
 static void idle() {
+#if defined(NRF52_PLATFORM)
   if (prefs.power_mode != tether::POWER_BATTERY) return;
   if (modem->isTxBusy() || modem->isHostOutputBackedUp() || mux.anyOutputPending()) return;
   if (modSleepBusy() || modRxMode(MOD_RX_BUSY, nullptr)) return;
-#if defined(NRF52_PLATFORM)
   modRxMode(MOD_RX_SLEEP, nullptr);
   board.sleep(0);
   modRxMode(MOD_RX_WAKE, nullptr);
-#else
-  if (modIdleRestAllowed()) delay(1);
 #endif
 }
 
@@ -500,7 +511,7 @@ void setup() {
 #if defined(ESP32)
   caps |= tether::CAP_WIFI;
   tether::wifiLoad(wifi_prefs);
-  wifi.begin(host_name, wifi_prefs.ssid, wifi_prefs.pass, prefs.power_mode == tether::POWER_BATTERY);
+  startWifi();
 #endif
   if (modRadioChannelsAvailable()) caps |= tether::CAP_MEDIAMESH;
   if (coreUlpAvailable()) caps |= tether::CAP_ULP;

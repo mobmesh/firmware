@@ -55,6 +55,12 @@ enum Policy : uint8_t {
 // Which way a SetHardware sub-command goes. claimed: owner key set; unlocked: this link proved it.
 Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked);
 
+// Wi-Fi runs only with a saved network, and in battery mode only when the owner allowed it.
+bool wifiWanted(bool has_network, bool mains, bool on_battery);
+
+// SetOwner: any link while unclaimed or unlocked; USB also while claimed (holding the tether proves ownership).
+bool setOwnerAllowed(bool claimed, bool unlocked, bool usb);
+
 // HMAC-SHA256 provider: out receives 32 bytes.
 typedef void (*HmacFn)(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out[32]);
 

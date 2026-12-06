@@ -23,6 +23,14 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked) {
   }
 }
 
+bool wifiWanted(bool has_network, bool mains, bool on_battery) {
+  return has_network && (mains || on_battery);
+}
+
+bool setOwnerAllowed(bool claimed, bool unlocked, bool usb) {
+  return !claimed || unlocked || usb;
+}
+
 bool sameBytes(const uint8_t* a, const uint8_t* b, size_t n) {
   uint8_t d = 0;
   for (size_t i = 0; i < n; i++) d |= (uint8_t)(a[i] ^ b[i]);

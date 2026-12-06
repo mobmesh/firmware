@@ -103,6 +103,9 @@ def write_envs(cfg, up, extra_flags):
             "build_flags =",
         ] + [f"  {fl}" for fl in flags] + ["  ${" + base + ".build_flags}",
             "build_src_filter = ${" + base + ".build_src_filter}"] + src + shared_src
+        # Local trials only: TETHER_PLATFORM_PACKAGES swaps a framework package (e.g. one with BLE modem sleep).
+        if os.environ.get("TETHER_PLATFORM_PACKAGES"):
+            lines.append("platform_packages = " + os.environ["TETHER_PLATFORM_PACKAGES"])
     with open(os.path.join(up, "platformio.local.ini"), "w") as f:
         f.write("\n".join(lines) + "\n")
 

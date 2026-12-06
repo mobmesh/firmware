@@ -87,7 +87,15 @@ static void testPolicy() {
   CHECK(commandPolicy(CMD_SET_POWER_MODE, true, true) == POLICY_TETHER);
   CHECK(commandPolicy(CMD_GET_POWER_MODE, true, false) == POLICY_TETHER);
   CHECK(commandPolicy(CMD_UNLOCK, true, false) == POLICY_TETHER);
-  CHECK(commandPolicy(CMD_SET_OWNER, true, false) == POLICY_TETHER);   // USB-only check is in main.cpp
+  CHECK(commandPolicy(CMD_SET_OWNER, true, false) == POLICY_TETHER);   // the owner check is setOwnerAllowed
+  CHECK(setOwnerAllowed(false, false, false));    // unclaimed: any link
+  CHECK(!setOwnerAllowed(true, false, false));    // claimed, BLE/TCP, not unlocked: refused
+  CHECK(setOwnerAllowed(true, true, false));      // claimed, owner unlocked on this link
+  CHECK(setOwnerAllowed(true, false, true));      // claimed, USB: physical access
+  CHECK(!wifiWanted(false, true, true));          // no saved network: off in any mode
+  CHECK(wifiWanted(true, true, false));            // mains: on
+  CHECK(!wifiWanted(true, false, false));          // battery: off by default
+  CHECK(wifiWanted(true, false, true));            // battery with Wi-Fi on battery: on
   CHECK(commandPolicy(0x1B, true, false) == POLICY_UPSTREAM);
 }
 

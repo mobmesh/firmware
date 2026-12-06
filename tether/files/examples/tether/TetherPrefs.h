@@ -18,7 +18,8 @@ struct Prefs {
   uint8_t sf;
   uint8_t cr;
   uint8_t tx_power;
-  uint8_t reserved[61];     // second network and Wi-Fi settings go here
+  uint8_t wifi_on_battery;  // 1 = keep the saved Wi-Fi network joined in battery mode
+  uint8_t reserved[60];     // second network settings go here
 };
 
 static const uint32_t PREFS_MAGIC = 0x54485452;   // "THTR"
