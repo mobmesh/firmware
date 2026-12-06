@@ -250,11 +250,10 @@ targets:
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
 
-  # KCT8103L FEM like heltec_v4; rx-duty-cycle ships off until tested on the board, `set radio.rxdc auto` opts in.
+  # KCT8103L FEM like heltec_v4; rx-duty-cycle defaults to auto (bench-tested 2026-12-06).
   - board: heltec_tracker_v2
     role: repeater
     build_env: heltec_tracker_v2_repeater
     vendor_flasher_assets: true
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]

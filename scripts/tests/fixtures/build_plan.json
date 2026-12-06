@@ -1070,9 +1070,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
