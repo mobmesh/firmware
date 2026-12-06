@@ -3,7 +3,7 @@
 [↩ Back to firmware readme](../README.md)
 
 **For:** MeshCore operators who are new to MeshCore Enhanced+  
-**Document date:** 4 October 2026
+**Document date:** 6 December 2026
 
 MeshCore Enhanced+ is MeshCore with added safety protections and features for remote and regionally
 coordinated mesh nodes. It is built against new upstream MeshCore releases as they occur.
@@ -29,9 +29,14 @@ routing, identity, CLI, repeater, and room-server behavior remain the foundation
    - [Time campaigns](#time-campaigns)
    - [Status, reports, and aborts](#status-reports-and-aborts)
 7. [`flood-gate`: what a repeater repeats](#7-flood-gate-what-a-repeater-repeats)
-8. [`shim`: the integration layer](#8-shim-the-integration-layer)
-9. [Browser tools and initial flashing](#9-browser-tools-and-initial-flashing)
-10. [Complete command and syntax reference](#10-complete-command-and-syntax-reference)
+8. [`direct-retry`: resending missed direct packets](#8-direct-retry-resending-missed-direct-packets)
+9. [`rx-duty-cycle`: lower power while listening](#9-rx-duty-cycle-lower-power-while-listening)
+10. [`media-mesh`: a second channel for photos and audio](#10-media-mesh-a-second-channel-for-photos-and-audio)
+11. [`diag-reports`: finding what is wrong](#11-diag-reports-finding-what-is-wrong)
+12. [`core`: version, probes and time zone](#12-core-version-probes-and-time-zone)
+13. [`shim`: the integration layer](#13-shim-the-integration-layer)
+14. [Browser tools and initial flashing](#14-browser-tools-and-initial-flashing)
+15. [Complete command and syntax reference](#15-complete-command-and-syntax-reference)
 
 ---
 
@@ -45,11 +50,11 @@ and applies two small maintained patches where upstream code itself must change.
 |---|---|
 | **Upstream MeshCore** | Radio, packet routing, identity, native settings, CLI, repeater and room-server applications |
 | **Shim** | Shared hook points and generated dispatch between MeshCore and installed mods |
-| **Feature mods** | OTA, power management, reversible settings, synchronization, forwarding control, and timing fixes |
+| **Feature mods** | OTA, power management, reversible settings, synchronization, forwarding control, timing fixes, direct-path resends, receive power saving, a second radio channel, and diagnostics |
 | **Board configuration** | Hardware facts such as GPIOs, battery thresholds, partitions, and supported capabilities |
 | **Build and release checks** | Composition tests, strict patch application, compatibility builds, identity stamping, and emulated boot |
 
-The repository checks run 191 automated tests at this revision. Separately, each release
+The repository runs its automated tests on every change. Separately, each release
 target must pass patch application, compilation, partition-size and metadata checks. Where
 emulation is configured, the exact app image slated for release must boot and answer its CLI.
 
@@ -57,15 +62,20 @@ emulation is configured, the exact app image slated for release must boot and an
 
 | Mod | What it adds | Where it ships |
 |---|---|---|
-| [hotspot‑ota](#2-hotspot-ota-remote-updates-and-rollback) | Remote Wi-Fi/cellular firmware updates, OTA slot tools, WAN/NTP verification, and rollback protection | All targets |
+| [hotspot‑ota](#2-hotspot-ota-remote-updates-and-rollback) | Remote Wi-Fi/cellular firmware updates, OTA slot tools, WAN/NTP verification, and rollback protection | ESP32 targets |
 | [power‑guard](#3-power-guard-battery-survival) | Battery-aware power saving, brownout avoidance, deep-sleep rail control, and bounded power-off | Heltec V4 repeater |
 | [try‑settings](#4-try-settings-reversible-configuration) | Timed trials for settings that may strand a remote node | All targets |
 | [timing‑safety](#5-timing-safety-clock-and-timer-fixes) | Long-uptime timer correction and safe elapsed-time reporting after reboot | All targets |
 | [sync‑settings](#6-sync-settings-fleet-settings-over-the-mesh) | Signed region, policy, radio, and time campaigns | All targets |
 | [flood‑gate](#7-flood-gate-what-a-repeater-repeats) | Allows an operator to temporarily opt out of repeating channel floods; useful to protect the mesh from attack | Repeaters |
-| [`shim`](#8-shim-the-integration-layer) | Generated integration and shared safety interlocks | All targets |
+| [direct‑retry](#8-direct-retry-resending-missed-direct-packets) | Resends a direct packet when the next hop misses it | All targets |
+| [rx‑duty‑cycle](#9-rx-duty-cycle-lower-power-while-listening) | Lets the radio sleep between short listens while power saving is on | SX1262 repeaters |
+| [media‑mesh](#10-media-mesh-a-second-channel-for-photos-and-audio) | A second channel for photos and audio from MediaMesh apps | SX1262 repeaters |
+| [diag‑reports](#11-diag-reports-finding-what-is-wrong) | Finds the cause behind link, noise, battery and radio problems and suggests one fix | Repeaters |
+| [core](#12-core-version-probes-and-time-zone) | Shared code, plus version, reachability probes and the report time zone | All targets |
+| [`shim`](#13-shim-the-integration-layer) | Generated integration and shared safety interlocks | All targets |
 
-The [complete command reference](#10-complete-command-and-syntax-reference) is at the end of
+The [complete command reference](#15-complete-command-and-syntax-reference) is at the end of
 this manual. The command tables inside each feature section focus on common tasks and
 examples.
 
@@ -95,7 +105,7 @@ period that rolls back an image that crashes or cannot hear the mesh.
 | Check probation | `get ota.slot`, `ota slot confirm` | Shows whether new firmware is still proving itself; `ota slot confirm` accepts it early |
 | Use local upload mode | `start ota`, `get ota.ap`, `stop ota` | Starts, inspects, or ends the local Wi-Fi upload page |
 
-The [full OTA and WAN syntax](#10-complete-command-and-syntax-reference) is included in the
+The [full OTA and WAN syntax](#15-complete-command-and-syntax-reference) is included in the
 final command table.
 
 ### Example: configure Wi-Fi
@@ -246,7 +256,7 @@ leaves service to protect the battery.
 | Sleep temporarily | `poweroff <seconds>` | Sleeps for 60–86400 seconds and then wakes |
 | Read remote diagnostics | `stats-core`, `stats-radio`, `stats-packets` | Makes native statistics available through authenticated remote CLI |
 
-See the [full power command syntax](#10-complete-command-and-syntax-reference) at the end.
+See the [full power command syntax](#15-complete-command-and-syntax-reference) at the end.
 
 ### What happens during a low-battery event
 
@@ -289,7 +299,7 @@ reachable on the new setting.
 | Revert now | `tryset revert` | Restores the saved value immediately |
 | Try radio parameters | `tryset 300 radio 910.525,62.5,7,6` | Uses MeshCore's native temporary-radio mechanism |
 
-The [complete `tryset` syntax and key list](#10-complete-command-and-syntax-reference) appear
+The [complete `tryset` syntax and key list](#15-complete-command-and-syntax-reference) appear
 in the final reference.
 
 ### Example workflow
@@ -386,7 +396,7 @@ the native `get public.key` command or copied through the browser configurator.
 
 Trust is shared across region, policy, radio, and time. Removing a publisher revokes future
 authority but retains replay history. `forget` is a separate action that erases that history.
-The [full trust and channel command reference](#10-complete-command-and-syntax-reference) is
+The [full trust and channel command reference](#15-complete-command-and-syntax-reference) is
 at the end.
 
 ### How a campaign works
@@ -524,7 +534,7 @@ sync.region save
 Changes are live in RAM immediately and persistent only after `save`. `reload` discards
 unsaved edits. A future accepted campaign replaces local overlay edits while sync remains on.
 
-See the [complete region command reference](#10-complete-command-and-syntax-reference) for
+See the [complete region command reference](#15-complete-command-and-syntax-reference) for
 listing, hierarchy definition, flood flags, removal, clear, reload, publication, schedules,
 status, reports, and generation recovery.
 
@@ -581,7 +591,7 @@ set sync.policy.publish.duration 3d
 ```
 
 An interrupted multi-setting apply is recovered at boot so a receiver is not left with an
-unexplained mixture. See the [full policy syntax](#10-complete-command-and-syntax-reference)
+unexplained mixture. See the [full policy syntax](#15-complete-command-and-syntax-reference)
 for schedules, raw transmission, reports, abort, and exceptional generation reset.
 
 ### [<u>Radio campaigns</u>↗](../mods/sync-settings/docs/radio.md)
@@ -661,7 +671,7 @@ would strand it.
 
 Cancellation is signed and repeated. Before cutover it is sent on R1; during confirmation it
 is sent on R2. Once durable saving begins, cancellation is too late. The [full radio command
-reference](#10-complete-command-and-syntax-reference) includes schedule, status, reports, and
+reference](#15-complete-command-and-syntax-reference) includes schedule, status, reports, and
 abort.
 
 ### [<u>Time campaigns</u>↗](../mods/sync-settings/docs/time.md)
@@ -721,7 +731,7 @@ The publisher refreshes its own clock before the next qualifying sample, then si
 it trusts. Without a proven hotspot it uses the local clock, and after a reset it waits until
 that clock is believable.
 
-See the [full time command reference](#10-complete-command-and-syntax-reference) for tolerance,
+See the [full time command reference](#15-complete-command-and-syntax-reference) for tolerance,
 sample duration, NTP cadence, status, and local schedule abort.
 
 ### Status, reports, and aborts
@@ -791,7 +801,7 @@ It ships on every repeater target.
 | Lift an entry | `sinkhole remove a1b2` | Forwarding resumes at once |
 | Check totals | `sinkhole stats` | Drops, watch matches and entries in use since boot |
 
-See the [full sinkhole syntax](#10-complete-command-and-syntax-reference) at the end.
+See the [full sinkhole syntax](#15-complete-command-and-syntax-reference) at the end.
 
 ### What an entry matches
 
@@ -811,7 +821,234 @@ See the [full sinkhole syntax](#10-complete-command-and-syntax-reference) at the
 
 ---
 
-## 8. [<u>shim</u>↗](../mods/shim/README.md): the integration layer
+## 8. [<u>direct-retry</u>↗](../mods/direct-retry/README.md): resending missed direct packets
+
+Stock MeshCore sends a direct message along one fixed path, once. If any repeater on that path
+misses it, the message is lost. `direct-retry` lets a repeater notice the miss and send the
+packet again. It ships on every target and is off until you turn it on.
+
+### Common tasks
+
+| Scenario | Commands | Result |
+|---|---|---|
+| Turn resends on | `set direct.retry on` | Saved and working at once |
+| Check whether it is on | `get direct.retry` | Shows `on` or `off` |
+| See whether it helps | `get direct.retry.stats` | Packets resent, and how many were then delivered, since boot |
+| Find a weak next hop | `get direct.retry.hops` | Resends and successes for each next repeater, up to 8 |
+
+See the [full direct-retry syntax](#15-complete-command-and-syntax-reference) at the end.
+
+### How it works
+
+- After passing a direct packet on, the repeater listens for the next repeater to pass it on in turn.
+- If it hears nothing, it sends the packet again, up to twice.
+- The last hop to a phone or companion gets one resend, because a stock device cannot answer.
+- A repeater that is itself the destination sends one short reply, so the sender stops resending.
+
+### Safety boundaries
+
+- Turning it off drops any resends still waiting.
+- With `repeat` off the node relays nothing, so only its own direct messages are protected.
+- A packet that waits 10 seconds without going out is given up rather than sent late.
+
+---
+
+## 9. [<u>rx-duty-cycle</u>↗](../mods/rx-duty-cycle/README.md): lower power while listening
+
+Normally the radio listens all the time. With `rx-duty-cycle`, while power saving is on, the
+radio sleeps between short listens and still wakes in time to catch every packet's start. It
+ships on every SX1262 repeater. It is on by default on the Heltec V4, Heltec T096 and Heltec
+Wireless Tracker V2, and off on other boards until it has been tested on them.
+
+### Common tasks
+
+| Scenario | Commands | Result |
+|---|---|---|
+| See what the radio is doing | `get radio.rxdc` | The mode, and whether the radio is sleeping between listens now |
+| Save power while power saving is on | `set radio.rxdc auto` | The radio sleeps between listens whenever power saving runs |
+| Always listen continuously | `set radio.rxdc off` | Stock behaviour, even with power saving on |
+| Also save the LNA's power | `set radio.fem.rxdc on` | Heltec V4.3, T096 and Wireless Tracker V2 only; on by default |
+
+See the [full rx-duty-cycle syntax](#15-complete-command-and-syntax-reference) at the end.
+
+### Measured savings
+
+Idle current with power saving on:
+
+| Board | LNA | Listening continuously | With `rx-duty-cycle` |
+|---|---|---|---|
+| Heltec V4 repeater | off | 8.4 mA | 4.8 mA |
+| Heltec V4.3 repeater | on | 15.0 mA | 9.5 mA |
+| Heltec T096 | on | 16.3 mA | 12.4 mA |
+| Heltec Wireless Tracker V2 | on | 18.8 mA | 11.5 mA |
+
+### Safety boundaries
+
+- The radio listens continuously again before every send, channel scan and receiver reset.
+- Three failed attempts to start sleeping in a row return the radio to continuous listening; it
+  is never left deaf.
+- Radio settings too fast to sleep safely (SF7 at 500 kHz, for example) keep continuous listening.
+- Noise-floor readings are taken only while listening continuously, so they stay accurate.
+- It stands aside while a second channel (`radio2`) is on.
+
+---
+
+## 10. [<u>media-mesh</u>↗](../mods/media-mesh/README.md): a second channel for photos and audio
+
+`media-mesh` lets one radio take turns listening on the main channel and on a second channel.
+Photos and short audio from MediaMesh apps then travel on the second channel without loading
+the main mesh. It ships on every SX1262 repeater and is off until you turn it on.
+
+### Common tasks
+
+| Scenario | Commands | Result |
+|---|---|---|
+| Join the MediaMesh channel | `set radio2 mediamesh` | 911.150 MHz, 250 kHz, SF7, CR 4/5, listening and sending |
+| Favour range over speed | `set radio2 mediamesh-range` | The same channel at 125 kHz |
+| Use your own channel | `set radio2 <freq>,<bw>,<sf>,<cr>,<rx\|rxtx>` | `rx` only listens there; `rxtx` also sends |
+| Check traffic and switching | `get radio2.status` | Packets on each channel, number of switches, and anything holding it on main |
+| Turn it off | `set radio2 off` | The node stays on its main channel |
+
+See the [full media-mesh syntax](#15-complete-command-and-syntax-reference) at the end.
+
+### How it works
+
+- While idle, the radio switches between the two channels. It stays put while a packet is
+  arriving or being sent.
+- A packet goes back out on the channel it arrived on. Traffic never crosses between channels.
+- The main channel is unchanged, so stock nodes need nothing.
+- Setting a MediaMesh channel also adds the `mediamesh` flood region if it is missing. Turning
+  `radio2` off removes it again, but a region you added yourself is left alone.
+- Apps that ask for the second channel can find the repeater and mark it.
+
+### What it costs
+
+- **Shared time, not a second receiver:** while busy on one channel, the radio misses the other.
+- **Power:** about 9 mA with power saving on, against about 4.7 mA with `radio2` off (Heltec V4,
+  LNA off). Boards that cannot sleep between switches use about 15 mA. USB stops answering while
+  the board sleeps.
+- **Stock senders on the second channel:** a short message start can fall between visits and be missed.
+- **One duplicate check for both channels:** a packet sent on both is relayed only on the first one heard.
+
+### Safety boundaries
+
+- A second channel that overlaps the main one is refused.
+- The radio stays on main during a `diag` scan, an LNA study or test, a hotspot or OTA session,
+  and while a temporary radio trial overlaps the second channel.
+
+---
+
+## 11. [<u>diag-reports</u>↗](../mods/diag-reports/README.md): finding what is wrong
+
+`diag-reports` watches links, noise, the receiver, the battery and temperature, and connects
+them by time of day. Instead of a page of numbers, it names the one cause that explains what
+is going wrong and suggests one fix. It ships on every repeater.
+
+### Common tasks
+
+| Scenario | Commands | Result |
+|---|---|---|
+| See everything at once | `diag` | Every area on one screen, the leading cause, and one fix |
+| Confirm the cause | `diag probe` | Runs the one live check that fits the leading cause |
+| Check each neighbour | `diag radio.links` | How solid each neighbour link is |
+| Check channel noise | `diag radio.noise` | Noise over the last 24 hours in 4-hour blocks |
+| Look for nearby interference | `diag radio.rfscan` | A scan 4 MHz either side of the mesh frequency |
+| Decide whether the LNA helps | `diag radio.lna start` | Switches the LNA on and off for up to 48 hours, then advises |
+| Check the battery | `diag batt`, `diag batt.history` | The last 24 hours, and the morning low over 30 days |
+| Check the temperature | `diag temp` | CPU temperature now and over 30 days |
+| Start over | `clear diag` | Clears every diag history |
+
+See the [full diag-reports syntax](#15-complete-command-and-syntax-reference) at the end.
+
+### Example: the summary
+
+```text
+diag
+  -> 🔗 Links    🟡 C5FB drops in noise
+     📶 LNA      🟢 on helps (+18%)
+     📡 Nearby   🟢 nothing close
+     🔊 Noise    🔴 Loud 8am-5pm
+     🛡 Guard    🟢 No Freezes
+     📉 Decodes  🟡 4.5%, from noise
+     🔋 Battery  🟢 holding, 3.98V
+     📊 Load     🟢 channel 6% busy
+     🧭 Paths    🟢 spread over 3
+     🕐 Clock    🟢 in step
+     ~
+     🩺 Diag     🔴 noise 8am-5pm
+     Best fix: scan at 9am to find it.
+     See: diag radio.rfscan
+     (sure: seen 5 of 5 days)
+```
+
+Green is fine, yellow is worth watching, red needs action. The last lines name the cause, the
+fix, the command that shows the evidence, and how sure the report is.
+
+### How it works
+
+- Everything is kept by hour of day, so a problem is blamed on the cause active in the same
+  hours. A link that drops only in the loud hours is a noise problem, not a link problem.
+- "How sure" counts the days the same cause showed up in the same hours.
+- The **Guard** line watches for receiver freezes, which SX126x radios can suffer after a strong signal.
+- Slow commands answer `ok, scanning ~5s` at once and send the report when done.
+- Reports use local time once `set tz` is set (see [core](#12-core-version-probes-and-time-zone)).
+
+### Safety boundaries
+
+- Automatic captures are limited in number and never transmit. `diag auto off` turns them off;
+  `diag auto pause` stops them for a while.
+- Of the live checks, only a ping to a neighbour transmits.
+- The LNA study runs only on boards that can switch the LNA, and puts it back when finished.
+- Temperatures are the CPU's own, not the air or the battery.
+
+---
+
+## 12. [<u>core</u>↗](../mods/core/README.md): version, probes and time zone
+
+`core` is code that several mods share, and it ships on every target. It also adds a few
+everyday commands: the firmware version, reachability probes, and the time zone used in reports.
+
+### Common tasks
+
+| Scenario | Commands | Result |
+|---|---|---|
+| Show the firmware version | `ver` | The MeshCore version and build, plus the MobMesh build |
+| Check a repeater is reachable | `ping <hash>` | Round-trip time, hop count, and the weakest link on the way |
+| See every link on the way | `trace <hash>` | Signal quality of each link, in both directions |
+| Probe along a chosen path | `ping <hash> via <hash>,<hash>` | Up to 5 repeaters between, in order |
+| Show the last result again | `ping last` | Nothing is sent |
+| Use local time in reports | `set tz -5` | Whole hours from UTC, -12 to +14 |
+
+`<hash>` is the repeater's short ID as `neighbors` shows it.
+
+See the [full core syntax](#15-complete-command-and-syntax-reference) at the end.
+
+### Example: ping and trace
+
+```text
+ping 4ea1
+  -> Reply 4ea1: time=1334ms hops=2 weakest(c5fb)=+10.50
+
+trace 4ea1
+  -> Trace to 4ea1 over 2 hops, 1334ms:
+     1  me→c5fb(+11.50) c5fb→me(+11.50)
+     2  c5fb→4ea1(+12.25) 4ea1→c5fb(+11.75)
+```
+
+Each number in brackets is how well the node at the arrowhead heard the other, in dB. No answer
+gives `Request timed out.`
+
+### Good to know
+
+- `ping` and `trace` work through stock repeaters, with no login. One probe runs at a time.
+- Over the remote CLI, the result arrives as one reply once the probe has finished.
+- The time zone has no daylight-saving rules: change it when the clocks change.
+- `poweroff` and `shutdown` are refused unless the build can wake itself again (power-guard), so
+  a remote node is never switched off for good.
+
+---
+
+## 13. [<u>shim</u>↗](../mods/shim/README.md): the integration layer
 
 `shim` is the shared boundary between upstream MeshCore and the feature mods. It provides
 generated startup, loop, CLI, packet, region, radio, and safety hook dispatch so each feature
@@ -825,7 +1062,7 @@ allowing an invalid mod combination to reach a device.
 
 ---
 
-## 9. Browser tools and initial flashing
+## 14. Browser tools and initial flashing
 
 The browser tools at `https://tools.mobmesh.org/` flash both Enhanced+ and stock MeshCore.
 Connect the device with a data-capable USB cable, select the board and role, and follow the
@@ -845,7 +1082,7 @@ attempting a remote WAN update.
 
 ---
 
-## 10. Complete command and syntax reference
+## 15. Complete command and syntax reference
 
 Parameters in angle brackets are required. Values in square brackets are optional.
 Alternatives separated by `|` mean choose one value; do not type the brackets themselves.
@@ -859,7 +1096,7 @@ project.
 |---|---|
 | `ver` | Show running firmware version information. |
 | `start ota` | Start the native local upload AP through the hardened handler. |
-| `poweroff <seconds>` / `shutdown <seconds>` | Deep sleep for 60–86400 seconds, then wake. |
+| `poweroff <seconds>` / `shutdown <seconds>` | Deep sleep for 60–86400 seconds, then wake. Needs power-guard; refused in builds without it. |
 | `stats-core` | Show native core and battery statistics; also allowed over authenticated remote CLI. |
 | `stats-radio` | Show native radio statistics; also allowed remotely. |
 | `stats-packets` | Show native packet counters; also allowed remotely. |
@@ -1018,5 +1255,75 @@ These commands are available on repeaters, over serial and authenticated remote 
 | `sync.time publish <region\|*> <channel>` | Start a persistent signed time-sample schedule. |
 | `sync.time publish.abort` | Stop future samples locally; previously accepted corrections stand. |
 | `sync.time publish.status` | Show on/off, active schedule, next/final sample, and latest received result. |
+
+### core commands
+
+| Command / syntax | Purpose and important limits |
+|---|---|
+| `ping <hash>` | Probe a repeater: round-trip time, hops and the weakest link SNR. One probe at a time. |
+| `ping <hash> via <hash>,<hash>,...` | Probe along a given path; up to 5 repeaters between (6 hops in all). |
+| `ping last` | Show the most recent `ping` or `trace` result again; nothing is sent. |
+| `trace <hash>` / `trace <hash> via ...` / `trace last` | As `ping`, with each link's SNR in both directions. |
+| `get tz` | Show the report time offset. |
+| `set tz <offset>` | Whole hours from UTC, -12 to +14 (`-5`, `+9`); no daylight-saving rules. |
+| `get radio2.ulp` | Show how the second channel's switching runs while the CPU sleeps. |
+| `set radio2.ulp <on\|off>` | `off` lasts until the next reboot, for comparisons; default on where the board supports it. |
+
+### direct-retry commands
+
+These commands are available on every target, over serial and authenticated remote CLI.
+
+| Command / syntax | Purpose and important limits |
+|---|---|
+| `get direct.retry` | Show whether resends are on. |
+| `set direct.retry <on\|off>` | Turn resends on or off; default off. Turning off drops pending resends. |
+| `get direct.retry.stats` | Counters since boot: resent, stopped by echo or reply, given up, won. |
+| `get direct.retry.hops` | Resends and wins per next hop, up to 8; `none` before any resend. |
+
+### rx-duty-cycle commands
+
+These commands are available on SX1262 repeaters.
+
+| Command / syntax | Purpose and important limits |
+|---|---|
+| `get radio.rxdc` | Show the mode and what the radio is doing now. |
+| `set radio.rxdc <auto\|off>` | `auto` sleeps between listens while power saving runs; default `auto` on Heltec V4, T096 and Wireless Tracker V2, `off` elsewhere. |
+| `get radio.rxdc.timeout` | Show the false-preamble timeout setting. |
+| `set radio.rxdc.timeout <on\|off>` | Stop listening early on a false packet start; default off. |
+| `get radio.fem.rxdc` | Show whether the LNA is bypassed while the radio sleeps. |
+| `set radio.fem.rxdc <on\|off>` | KCT8103L FEM boards only; default on. |
+
+### media-mesh commands
+
+These commands are available on SX1262 repeaters.
+
+| Command / syntax | Purpose and important limits |
+|---|---|
+| `get radio2` | Show the second channel's settings, or `off`. |
+| `set radio2 <mediamesh\|mediamesh-range\|off>` | Use a preset or turn the second channel off; default off. |
+| `set radio2 <freq>,<bw>,<sf>,<cr>,<rx\|rxtx>[,<preamble>]` | Custom channel: 150–960 MHz, SF 5–12, CR 5–8, preamble 8–512 or `auto`. Refused if it overlaps the main channel. |
+| `get radio2.status` | Packets per channel, switches, switch timing, and any hold on main. |
+| `get radio2.cross`, `get tx.reply`, `get tempradio2` | Fixed values (`off`, `auto`, `off`) kept for app compatibility; other values are refused. |
+
+### diag-reports commands
+
+These commands are available on repeaters, over serial and authenticated remote CLI.
+
+| Command / syntax | Purpose and important limits |
+|---|---|
+| `diag` / `diag radio` | Every area on one screen, one cause, one fix. |
+| `diag probe` | Run the one live check that matches the leading cause; only a ping transmits. |
+| `diag auto [on\|off\|pause [min]]` | Switch the automatic captures, which never transmit. |
+| `diag radio.links` | How solid each neighbour link is. |
+| `diag radio.noise` | Channel noise over 24 hours, in 4-hour blocks. |
+| `diag radio.rfscan` | Scan the mesh frequency ±4 MHz for nearby interference. |
+| `diag radio.lna` | LNA study progress, or the last result. |
+| `diag radio.lna start [hours]` | Start an LNA study, 6–168 hours, default 48; boards with a switchable LNA only. |
+| `diag radio.lna stop` | End the study early. |
+| `set radio.fem.rxgain auto` | Let the LNA switch on or off per 2-hour block, learned from ping tests. |
+| `diag batt` | Battery over the last 24 hours. |
+| `diag batt.history` | Morning battery low over 30 days. |
+| `diag temp` | CPU temperature now and over 30 days. |
+| `clear diag` | Clear every diag history and start over. |
 
 [↩ Back to firmware readme](../README.md)
