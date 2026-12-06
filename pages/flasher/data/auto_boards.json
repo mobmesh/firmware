@@ -317,7 +317,7 @@
       "repeater": {
         "label": "Repeater",
         "assetBasename": "station_g3_esp32_rep_mobmesh_beta",
-        "version": "v1.18.0",
+        "version": "v1.19.0",
         "firmwareFile": "bin/repeater/station_g3_esp32.bin",
         "postFlashCommands": [
           "set ota.fw.url https://tools.mobmesh.org/flasher/bin/repeater/station_g3_esp32.bin"
