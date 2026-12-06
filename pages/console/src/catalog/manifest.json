@@ -2,10 +2,10 @@
   "status": "draft-parameter-verification-in-progress",
   "releaseCoveragePassed": false,
   "requirementsRevision": "console-requirements-2026-10-08-08",
-  "upstreamCommit": "81dbae592ffad40b4212bc0b37e82b38da08f4bc",
-  "mobmeshCommit": "226c98923218d69d0552edcc830cce45dccad0ce",
-  "sourceRows": 321,
-  "effectiveSignatures": 325,
+  "upstreamCommit": "a2921870ce519bc05db29e1a8aa6d717ba19624c",
+  "mobmeshCommit": "5917093c0f6f676ce1e4d1c74b6d6ab52b255391",
+  "sourceRows": 336,
+  "effectiveSignatures": 340,
   "cliAdditionFiles": [
     {
       "path": "mods/core/docs/cli-additions.md",
@@ -13,7 +13,7 @@
     },
     {
       "path": "mods/diag-reports/docs/cli-additions.md",
-      "sha256": "a2290d25256b0e8eee88399e805a1c1c23d7bd7dfa9d49e689c2c4b206bae725"
+      "sha256": "75c7110bcd3fe1e033722fa62dc7291c1ae523ad52818bf3d5674a971155665a"
     },
     {
       "path": "mods/direct-retry/docs/cli-additions.md",
@@ -37,7 +37,7 @@
     },
     {
       "path": "mods/rx-duty-cycle/docs/cli-additions.md",
-      "sha256": "2d3183b55fa09105837d16ea7c19f05e8099ac4ae02bf536d500aaba964d8828"
+      "sha256": "cd28fe089fd85e3fd7984feb58cc802afe0753e3092cc62548628a33f5aba292"
     },
     {
       "path": "mods/sync-settings/docs/cli-additions.md",
@@ -943,64 +943,100 @@
       "2026-12-04"
     ],
     [
-      "9361516",
+      "5f226fc",
       "2026-12-04"
     ],
     [
-      "1c3a5fc",
+      "9fbe762",
       "2026-12-04"
     ],
     [
-      "88622ab",
-      "2026-12-05"
+      "45b9088",
+      "2026-12-04"
     ],
     [
-      "8766b93",
-      "2026-12-05"
+      "c1157cc",
+      "2026-12-06"
     ],
     [
-      "6cdec87",
-      "2026-12-05"
+      "1671fb0",
+      "2026-12-06"
     ],
     [
-      "f91b4c8",
-      "2026-12-05"
+      "e1dcf86",
+      "2026-12-06"
     ],
     [
-      "5236a09",
-      "2026-12-05"
+      "2ed8037",
+      "2026-12-06"
     ],
     [
-      "c8793d4",
-      "2026-12-05"
+      "88637f0",
+      "2026-12-06"
     ],
     [
-      "524a638",
-      "2026-12-05"
+      "5da4137",
+      "2026-12-06"
     ],
     [
-      "e2121ff",
-      "2026-12-05"
+      "6d62961",
+      "2026-12-06"
     ],
     [
-      "203acb1",
-      "2026-12-05"
+      "ca18866",
+      "2026-12-06"
     ],
     [
-      "73b493c",
-      "2026-12-05"
+      "971beac",
+      "2026-12-06"
     ],
     [
-      "855f7e5",
-      "2026-12-05"
+      "c0e02de",
+      "2026-12-06"
     ],
     [
-      "9a85c04",
-      "2026-12-05"
+      "dc04588",
+      "2026-12-06"
     ],
     [
-      "226c989",
-      "2026-12-05"
+      "21867a2",
+      "2026-12-06"
+    ],
+    [
+      "5ada0ff",
+      "2026-12-06"
+    ],
+    [
+      "662c807",
+      "2026-12-06"
+    ],
+    [
+      "58cee3a",
+      "2026-12-06"
+    ],
+    [
+      "05ac249",
+      "2026-12-06"
+    ],
+    [
+      "d230c61",
+      "2026-12-06"
+    ],
+    [
+      "8934e2d",
+      "2026-12-06"
+    ],
+    [
+      "e36ee2f",
+      "2026-12-06"
+    ],
+    [
+      "8a3f5cf",
+      "2026-12-06"
+    ],
+    [
+      "5917093",
+      "2026-12-06"
     ]
   ]
 }
