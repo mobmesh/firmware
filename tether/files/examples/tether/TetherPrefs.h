@@ -11,7 +11,7 @@ struct Prefs {
   uint8_t version;
   uint8_t power_mode;       // PowerMode
   uint8_t claimed;          // 1 = owner key set
-  uint8_t radio_valid;      // 1 = radio fields below were set by a host
+  uint8_t radio_valid;      // 1 = frequency, bandwidth, SF and CR below were set by a host
   uint8_t owner_key[32];    // HMAC-SHA256(user token, "mobmesh-tether" + device id), set by the app
   uint32_t freq_hz;
   uint32_t bw_hz;
@@ -19,7 +19,8 @@ struct Prefs {
   uint8_t cr;
   uint8_t tx_power;
   uint8_t wifi_on_battery;  // 1 = keep the saved Wi-Fi network joined in battery mode
-  uint8_t reserved[60];     // second network settings go here
+  uint8_t tx_valid;         // 1 = tx_power was set by a host; otherwise the board default applies
+  uint8_t reserved[59];     // second network settings go here
 };
 
 static const uint32_t PREFS_MAGIC = 0x54485452;   // "THTR"

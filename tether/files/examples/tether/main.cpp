@@ -152,7 +152,7 @@ void onSetRadio(float freq, float bw, uint8_t sf, uint8_t cr) {
 void onSetTxPower(uint8_t power) {
   radio_driver.setTxPower(power);
   prefs.tx_power = power;
-  prefs.radio_valid = 1;
+  prefs.tx_valid = 1;
   tether::prefsSave(prefs);
 }
 
@@ -449,13 +449,13 @@ void setup() {
   sensors.begin();
 
   tether::prefsLoad(prefs);
-  RadioConfig rc;
-  if (prefs.radio_valid) {
-    rc = { prefs.freq_hz, prefs.bw_hz, prefs.sf, prefs.cr, prefs.tx_power };
-  } else {
-    rc = { (uint32_t)(TETHER_DEFAULT_FREQ * 1000000.0f + 0.5f), (uint32_t)(LORA_BW * 1000.0f + 0.5f),
-           (uint8_t)LORA_SF, (uint8_t)LORA_CR, (uint8_t)LORA_TX_POWER };
+  // Radio and TX power each come from the host's saved value, else the board default (a zero-filled field is never used).
+  RadioConfig rc = { (uint32_t)(TETHER_DEFAULT_FREQ * 1000000.0f + 0.5f), (uint32_t)(LORA_BW * 1000.0f + 0.5f),
+                     (uint8_t)LORA_SF, (uint8_t)LORA_CR, (uint8_t)LORA_TX_POWER };
+  if (prefs.radio_valid && prefs.freq_hz != 0 && prefs.bw_hz != 0) {
+    rc.freq_hz = prefs.freq_hz; rc.bw_hz = prefs.bw_hz; rc.sf = prefs.sf; rc.cr = prefs.cr;
   }
+  if (prefs.tx_valid) rc.tx_power = prefs.tx_power;
   noteMainRadio(rc.freq_hz / 1000000.0f, rc.bw_hz / 1000.0f, rc.sf, rc.cr);
   radio_driver.setParams(rc.freq_hz / 1000000.0f, rc.bw_hz / 1000.0f, rc.sf, rc.cr);
   radio_driver.setTxPower(rc.tx_power);
