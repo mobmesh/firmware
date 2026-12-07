@@ -161,8 +161,12 @@ int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8
 void BleNusPort::setQuiet(bool quiet) {
   if (quiet == g_quiet) return;
   g_quiet = quiet;
-  if (quiet) Bluefruit.Advertising.stop();
-  else g_adv_kick = true;
+  if (!quiet) { g_adv_kick = true; return; }
+  Bluefruit.Advertising.stop();
+  for (int i = 0; i < g_nslots; i++) {   // USB has priority: phones are dropped
+    BLEConnection* c = g_conn[i] == BLE_CONN_HANDLE_INVALID ? nullptr : Bluefruit.Connection(g_conn[i]);
+    if (c) c->disconnect();
+  }
 }
 
 uint32_t BleNusPort::powerCycles() { return 0; }

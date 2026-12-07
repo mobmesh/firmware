@@ -38,5 +38,6 @@ bool wifiLoad(WifiPrefs& w);
 bool wifiSave(const WifiPrefs& w);
 bool prefsLoad(Prefs& p);    // false: defaults were applied
 bool prefsSave(const Prefs& p);
+bool prefsFactoryReset();   // formats the filesystem: every tether file goes
 
 }  // namespace tether

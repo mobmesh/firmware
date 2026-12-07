@@ -8,8 +8,10 @@
 
 namespace tether {
 
-// MobMesh SetHardware block 0x60-0x6F; answers are code | 0x80 (0xE0-0xEF).
+// MobMesh SetHardware blocks 0x50-0x51 and 0x60-0x6F; answers are code | 0x80.
 enum : uint8_t {
+  CMD_START_SCAN       = 0x50,
+  CMD_STOP_SCAN        = 0x51,
   CMD_SET_NETWORKS     = 0x60,
   CMD_GET_NETWORKS     = 0x61,
   CMD_GET_NETWORK_STATS = 0x62,
@@ -24,6 +26,7 @@ enum : uint8_t {
   CMD_SET_POWER_MODE   = 0x6B,
   CMD_GET_POWER_MODE   = 0x6C,
   CMD_GET_TETHER_INFO  = 0x6D,
+  CMD_FACTORY_RESET    = 0x6F,
 };
 
 // Upstream error codes are 0x01-0x08.
@@ -37,6 +40,7 @@ enum : uint32_t {
   CAP_WIFI      = 1UL << 18,
   CAP_MEDIAMESH = 1UL << 19,
   CAP_ULP       = 1UL << 20,
+  CAP_SCANNER   = 1UL << 21,
 };
 
 static const uint8_t TETHER_PROTOCOL_VERSION = 1;
@@ -60,6 +64,9 @@ bool wifiWanted(bool has_network, bool mains, bool on_battery);
 
 // SetOwner: any link while unclaimed or unlocked; USB also while claimed (holding the tether proves ownership).
 bool setOwnerAllowed(bool claimed, bool unlocked, bool usb);
+
+// FactoryReset: USB only, claimed or not (the device flasher holds the board).
+bool factoryResetAllowed(bool usb);
 
 // HMAC-SHA256 provider: out receives 32 bytes.
 typedef void (*HmacFn)(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out[32]);

@@ -50,6 +50,7 @@ static uint32_t g_adv_started_ms = 0;
 static bool g_adv_running = false;
 static bool g_adv_slow = false;
 static bool g_quiet = false;
+static bool g_dropping = false;   // quiet asked while phones were connected: they are being dropped
 static char g_name[32];
 static uint8_t g_mark[8];
 static uint8_t g_mark_len = 0;
@@ -74,7 +75,7 @@ static void kickAdvertising() {
 }
 
 static void startAdvertising(bool slow) {
-  if (!g_server || g_quiet) return;
+  if (!g_server || g_quiet || g_dropping) return;
   BLEAdvertising* adv = g_server->getAdvertising();
   adv->stop();
   uint16_t units = (uint16_t)(((slow ? g_timing.adv_slow_ms : g_timing.adv_fast_ms) * 8) / 5);   // 0.625 ms units
@@ -174,9 +175,16 @@ void BleNusPort::setTiming(const BleTiming& timing) {
   for (int i = 0; i < g_nslots; i++) if (g_slots[i].connected) g_slots[i].params_pending = true;
 }
 
-// Quiet powers the controller and Bluedroid down; connected phones keep it up until the last one leaves.
+// Quiet drops connected phones (USB has priority), then powers the controller and Bluedroid down once they are gone.
 void BleNusPort::setQuiet(bool quiet) {
+  if (!quiet) g_dropping = false;
+  if (quiet && g_server && connectedCount() > 0 && !g_dropping) {
+    g_dropping = true;
+    g_server->getAdvertising()->stop();
+    for (int i = 0; i < g_nslots; i++) if (g_slots[i].connected) g_server->disconnect(g_slots[i].conn_id);
+  }
   if (quiet && g_server && connectedCount() == 0) {
+    g_dropping = false;
     g_server->getAdvertising()->stop();
     g_server = nullptr;   // the old server objects stay allocated: the library cannot free them
     g_tx = nullptr;

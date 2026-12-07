@@ -10,6 +10,7 @@
 #include "sha256_ref.h"
 #include "RollingBuffer.h"
 #include "TxQueue.h"
+#include "TetherScan.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -97,6 +98,9 @@ static void testPolicy() {
   CHECK(!wifiWanted(true, false, false));          // battery: off by default
   CHECK(wifiWanted(true, false, true));            // battery with Wi-Fi on battery: on
   CHECK(commandPolicy(0x1B, true, false) == POLICY_UPSTREAM);
+  CHECK(commandPolicy(CMD_FACTORY_RESET, true, false) == POLICY_TETHER);   // the USB check is factoryResetAllowed
+  CHECK(factoryResetAllowed(true));
+  CHECK(!factoryResetAllowed(false));
 }
 
 static void testOwnerAuth() {
@@ -259,6 +263,44 @@ static void testRouterGoneLink() {
   CHECK(r.pendingTransmits() == 0 && r.pendingCommands() == 0);
 }
 
+static void putLe(uint8_t* p, uint32_t v, int n) { for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+
+static void scanReq(uint8_t* b, uint32_t start, uint32_t stop, uint16_t step, uint16_t bw, uint16_t dur, uint8_t mode, uint16_t settle) {
+  putLe(b, start, 4); putLe(b + 4, stop, 4); putLe(b + 8, step, 2); putLe(b + 10, bw, 2); putLe(b + 12, dur, 2); b[14] = mode; putLe(b + 15, settle, 2);
+}
+
+static void testScan() {
+  uint8_t b[SCAN_REQUEST_LEN];
+  ScanRequest r;
+  ScanPlan p;
+  CHECK(scanParse(b, 16, &r) == ERR_INVALID_LENGTH);
+  scanReq(b, 902000, 928000, 125, 12500, 0, SCAN_SWEEP, 0);
+  CHECK(scanParse(b, SCAN_REQUEST_LEN, &r) == 0);
+  CHECK(r.start_khz == 902000 && r.stop_khz == 928000 && r.step_khz == 125 && r.bw_10hz == 12500);
+  CHECK(scanPlan(r, 910525, &p) == 0);
+  CHECK(p.bins == 209 && p.step_khz == 125 && p.duration_ms == 30000 && p.settle_us == 1000);
+  CHECK(p.bw_khz > 124.9f && p.bw_khz < 125.1f);
+  CHECK(scanPlan(r, 2400000, &p) == ERR_UNSUPPORTED);          // main channel outside a covered band
+  r.stop_khz = 929000; CHECK(scanPlan(r, 910525, &p) == ERR_INVALID_PARAM);   // past the band edge
+  r.stop_khz = 928000; r.step_khz = 25; CHECK(scanPlan(r, 910525, &p) == ERR_INVALID_PARAM);   // over 512 bins
+  r.step_khz = 125; r.duration_s = 121; CHECK(scanPlan(r, 910525, &p) == ERR_INVALID_PARAM);
+  r.duration_s = 120; CHECK(scanPlan(r, 910525, &p) == 0 && p.duration_ms == 120000);
+  r.bw_10hz = 5000; CHECK(scanPlan(r, 910525, &p) == ERR_INVALID_PARAM);
+  r.bw_10hz = 6250; r.settle_us = 100; CHECK(scanPlan(r, 910525, &p) == ERR_INVALID_PARAM);
+  scanReq(b, 910525, 0, 0, 12500, 10, SCAN_ZERO_SPAN, 500);
+  scanParse(b, SCAN_REQUEST_LEN, &r);
+  CHECK(scanPlan(r, 910525, &p) == 0 && p.step_khz == 0 && p.bins == SCAN_CHUNK && p.settle_us == 500);
+  CHECK(scanByte(-90.4f) == -90 && scanByte(-90.6f) == -91 && scanByte(3.0f) == 0 && scanByte(-200.0f) == -128);
+  int8_t v[3] = { -100, -95, -120 };
+  uint8_t out[16];
+  CHECK(scanEncodeChunk(7, 96, 209, 902000, 125, v, 3, out) == 16);
+  CHECK(out[0] == 7 && out[2] == 96 && out[4] == 209 && out[5] == 0 && out[12] == 3 && (int8_t)out[15] == -120);
+  CHECK(out[6] == (uint8_t)902000 && out[9] == 0 && out[10] == 125);
+  CHECK(commandPolicy(CMD_START_SCAN, true, false) == POLICY_LOCKED);
+  CHECK(commandPolicy(CMD_START_SCAN, false, false) == POLICY_TETHER);
+  CHECK(commandPolicy(CMD_STOP_SCAN, true, false) == POLICY_TETHER);
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
@@ -267,6 +309,7 @@ int main() {
   testRouterGoneLink();
   testTxQueue();
   testPolicy();
+  testScan();
   testOwnerAuth();
   testHmacVector();
   testNames();

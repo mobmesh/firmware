@@ -43,11 +43,8 @@ bool prefsLoad(Prefs& p) {
   if (!fs_ready) return false;
   File f = TETHER_FS.open(PREFS_PATH);
   if (!f) {
-#if defined(ESP32)
-    // First tether boot: files left by other firmware make every SPIFFS write slow (seconds), so start clean.
-    SPIFFS.format();
-    fs_ready = SPIFFS.begin(true);
-#endif
+    // First tether boot: start clean (ESP32: other firmware's files make SPIFFS writes slow; nRF52: drop their identity and prefs).
+    prefsFactoryReset();
     return false;
   }
   Prefs tmp;
@@ -56,6 +53,18 @@ bool prefsLoad(Prefs& p) {
   if (n != sizeof(tmp) || tmp.magic != PREFS_MAGIC || tmp.version != PREFS_VERSION) return false;
   p = tmp;
   return true;
+}
+
+bool prefsFactoryReset() {
+  fsBegin();
+#if defined(ESP32)
+  SPIFFS.format();
+  fs_ready = SPIFFS.begin(true);
+#else
+  InternalFS.format();
+  fs_ready = InternalFS.begin();
+#endif
+  return fs_ready;
 }
 
 bool prefsSave(const Prefs& p) {

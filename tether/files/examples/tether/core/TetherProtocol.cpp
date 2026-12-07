@@ -11,12 +11,12 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked) {
     // Configuration: radio, TX power, reboot, AGC interval, FEM, boosted gain.
     case 0x09: case 0x0A: case 0x18: case 0x1C: case 0x1E: case 0x20:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_UPSTREAM;
-    case CMD_SET_NETWORKS: case CMD_SET_WIFI: case CMD_SET_POWER_MODE:
+    case CMD_SET_NETWORKS: case CMD_SET_WIFI: case CMD_SET_POWER_MODE: case CMD_START_SCAN:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_TETHER;
     case CMD_GET_NETWORKS: case CMD_GET_NETWORK_STATS: case CMD_GET_WIFI:
     case CMD_GET_CHALLENGE: case CMD_UNLOCK: case CMD_SET_OWNER:
     case CMD_GET_POWER_MODE: case CMD_GET_TETHER_INFO: case 0x6E:
-    case CMD_GET_BUFFER_INFO: case CMD_READ_BUFFER: case CMD_SET_TIME:
+    case CMD_GET_BUFFER_INFO: case CMD_READ_BUFFER: case CMD_SET_TIME: case CMD_FACTORY_RESET: case CMD_STOP_SCAN:
       return POLICY_TETHER;
     default:
       return POLICY_UPSTREAM;
@@ -29,6 +29,10 @@ bool wifiWanted(bool has_network, bool mains, bool on_battery) {
 
 bool setOwnerAllowed(bool claimed, bool unlocked, bool usb) {
   return !claimed || unlocked || usb;
+}
+
+bool factoryResetAllowed(bool usb) {
+  return usb;
 }
 
 bool sameBytes(const uint8_t* a, const uint8_t* b, size_t n) {

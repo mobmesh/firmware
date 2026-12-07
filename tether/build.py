@@ -11,6 +11,7 @@ The same steps run locally and in .github/workflows/build-tether.yml:
 import argparse
 import glob
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -166,8 +167,70 @@ def write_envs(cfg, up, extra_flags, framework=None):
         f.write("\n".join(lines) + "\n")
 
 
-def collect(cfg, up, out, boards):
+ESP32S3_BOOTLOADER_OFFSET = 0x0
+PARTITION_TABLE_OFFSET = 0x8000
+
+
+def partition_offsets(path):
+    """otadata offset and the first app slot offset, read from a built partition table."""
+    otadata = app = None
+    with open(path, "rb") as f:
+        data = f.read(0xC00)
+    for i in range(0, len(data) - 31, 32):
+        e = data[i:i + 32]
+        if e[:2] != b"\xaa\x50":
+            break
+        ptype, sub, off = e[2], e[3], int.from_bytes(e[4:8], "little")
+        if ptype == 1 and sub == 0 and otadata is None:
+            otadata = off
+        if ptype == 0 and app is None:
+            app = off
+    if otadata is None or app is None:
+        sys.exit(f"{path}: no otadata or app partition")
+    return otadata, app
+
+
+def merge_factory(build, framework, out_path):
+    """One image for 0x0: bootloader, partition table, boot_app0 and app (the device flasher erases and writes it whole)."""
+    otadata, app = partition_offsets(os.path.join(build, "partitions.bin"))
+    boot_app0 = os.path.join(framework, "tools", "partitions", "boot_app0.bin")
+    py = os.path.expanduser("~/git/mobmesh/bench/tools/.venv/bin/python")
+    run([py if os.path.exists(py) else sys.executable, "-m", "esptool", "--chip", "esp32s3", "merge-bin", "-o", out_path,
+         "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", "keep",
+         hex(ESP32S3_BOOTLOADER_OFFSET), os.path.join(build, "bootloader.bin"),
+         hex(PARTITION_TABLE_OFFSET), os.path.join(build, "partitions.bin"),
+         hex(otadata), boot_app0, hex(app), os.path.join(build, "firmware.bin")])
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_catalog(cfg, out, entries):
+    """flasher/catalog.json for the app's Device Flasher: one entry per board image in out."""
+    commit = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
+    if subprocess.run(["git", "status", "--porcelain"], cwd=REPO, capture_output=True, text=True).stdout.strip():
+        commit += "+dirty"
+    built = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    boards = []
+    for e in entries:
+        path = os.path.join(out, e["file"])
+        boards.append({**e, "size": os.path.getsize(path), "sha256": sha256_file(path),
+                       "version": str(cfg.get("version", "")), "commit": commit, "built": built})
+    doc = {"schema": 1, "kind": "tether", "generated": built, "boards": boards}
+    with open(os.path.join(out, "catalog.json"), "w") as f:
+        json.dump(doc, f, indent=1)
+        f.write("\n")
+    print("  catalog.json")
+
+
+def collect(cfg, up, out, boards, framework=None):
     os.makedirs(out, exist_ok=True)
+    entries = []
     for t in cfg["targets"]:
         if boards and t["board"] not in boards:
             continue
@@ -179,6 +242,16 @@ def collect(cfg, up, out, boards):
             if os.path.exists(src):
                 shutil.copy2(src, os.path.join(out, stem + ext))
                 print(f"  {stem}{ext}")
+        label = t.get("label", t["board"])
+        if t.get("esp32_framework") and framework:
+            merge_factory(build, framework, os.path.join(out, stem + ".factory.bin"))
+            print(f"  {stem}.factory.bin")
+            entries.append({"key": t["board"], "label": label, "chip": "esp32s3", "engine": "esptool",
+                            "file": stem + ".factory.bin", "address": 0})
+        elif os.path.exists(os.path.join(out, stem + ".zip")):
+            entries.append({"key": t["board"], "label": label, "chip": "nrf52840", "engine": "dfu",
+                            "file": stem + ".zip"})
+    write_catalog(cfg, out, entries)
 
 
 def pio_bin():
@@ -193,7 +266,7 @@ def host_tests():
     core = os.path.join(HERE, "files", "examples", "tether", "core")
     out = os.path.join(os.environ.get("TMPDIR", "/tmp"), "tether-host-tests")
     srcs = sorted(glob.glob(os.path.join(tests, "*.cpp"))) + [
-        os.path.join(core, "ReplyRouter.cpp"), os.path.join(core, "TetherProtocol.cpp"),
+        os.path.join(core, "ReplyRouter.cpp"), os.path.join(core, "TetherProtocol.cpp"), os.path.join(core, "TetherScan.cpp"),
         os.path.join(core, "KissCore.cpp"), os.path.join(core, "RollingBuffer.cpp"), os.path.join(core, "TxQueue.cpp")]
     run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", core, "-I", tests, "-o", out] + srcs)
     run([out])
@@ -237,7 +310,7 @@ def main():
     if framework and not os.environ.get("GITHUB_ACTIONS"):
         os.environ["PLATFORMIO_CORE_DIR"] = isolated_core(args.work)
     run(cmd, cwd=up)
-    collect(cfg, up, args.out or os.path.join(args.work, "out"), args.boards)
+    collect(cfg, up, args.out or os.path.join(args.work, "out"), args.boards, framework)
 
 
 if __name__ == "__main__":

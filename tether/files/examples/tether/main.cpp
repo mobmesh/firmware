@@ -24,6 +24,7 @@
 #include "TetherPower.h"
 #include "TetherBuffer.h"
 #include "TetherPrefs.h"
+#include "core/TetherScan.h"
 #include "WifiPort.h"
 #include "core/TetherProtocol.h"
 
@@ -177,8 +178,20 @@ void pollRadioRx() {
   }
 }
 
+// Frequency scanner state (scanLoop below).
+static struct {
+  bool active;
+  tether::ScanPlan plan;
+  int link;
+  uint32_t end_ms;
+  uint16_t seq, idx, first;
+  uint8_t n;
+  int8_t buf[tether::SCAN_CHUNK];
+} scan;
+
 // Tunes for a send on a port's channel: 0 main, 1 MediaMesh (refused unless it is on and rxtx).
 static bool selectPort(uint8_t port) {
+  if (scan.active) return false;   // the scanner has the radio
   return modRadioPrepareTx(port);
 }
 
@@ -215,10 +228,106 @@ static void radio2Command(uint8_t cmd, const char* text) {
   answer(cmd, (const uint8_t*)reply, (uint16_t)strlen(reply));
 }
 
+// ---- frequency scanner: receive only; the radio is out of service until it ends and is restored
+
+
+// Links with a host actually attached: USB always reports ready, so it counts only while a host has the port open.
+static bool linkAttached(int li) { return mux.isReady(li) && mux.hostPresent(li); }
+
+static int readyLinks() {
+  int n = 0;
+  for (int li = 0; li < mux.count(); li++) if (linkAttached(li)) n++;
+  return n;
+}
+
+static float scanReadNow() {
+  float sum = 0;
+  for (int i = 0; i < 4; i++) {
+    sum += modRadioRawRssi();
+    delayMicroseconds(50);
+  }
+  return sum / 4;
+}
+
+static float scanReadAt(uint32_t khz) {
+  modRadioRawStandby();
+  modRadioRawTune(khz / 1000.0f);
+  modRadioRawStartReceive();
+  delayMicroseconds(scan.plan.settle_us);
+  return scanReadNow();
+}
+
+static void scanFlush() {
+  if (!scan.n) return;
+  uint8_t out[13 + tether::SCAN_CHUNK];
+  uint16_t total = scan.plan.mode == tether::SCAN_ZERO_SPAN ? 0 : scan.plan.bins;
+  uint16_t len = tether::scanEncodeChunk(scan.seq, scan.first, total, scan.plan.start_khz, scan.plan.step_khz, scan.buf, scan.n, out);
+  modem->sendHardwareFrame(tether::HW_SUB_SCAN_DATA, out, len);
+  scan.n = 0;
+}
+
+static void scanFinish(uint8_t reason) {
+  if (!scan.active) return;
+  scanFlush();
+  coreRadioScanLeave(node_prefs.freq, node_prefs.bw, node_prefs.sf, node_prefs.cr);
+  scan.active = false;
+  modem->sendHardwareFrame(tether::HW_SUB_SCAN_ENDED, &reason, 1);
+}
+
+static uint8_t scanStart(int link, const uint8_t* data, uint16_t len) {
+  tether::ScanRequest req;
+  uint8_t err = tether::scanParse(data, len, &req);
+  if (err) return err;
+  uint32_t main_khz = (uint32_t)(node_prefs.freq * 1000.0f + 0.5f);
+  if ((err = tether::scanPlan(req, main_khz, &scan.plan))) return err;
+  if (scan.active || readyLinks() != 1 || modem->isTxBusy() || !modRadioCanRetune()) return tether::ERR_RETRY_LATER;
+  coreRadioScanEnter(scan.plan.bw_khz);
+  uint32_t lo, hi;
+  tether::scanBandFor(main_khz, &lo, &hi);
+  modRadioScanCalibrate((lo + hi) / 2000.0f);
+  if (scan.plan.mode == tether::SCAN_ZERO_SPAN) scanReadAt(scan.plan.start_khz);
+  scan.link = link;
+  scan.end_ms = millis() + scan.plan.duration_ms;
+  scan.seq = scan.idx = scan.first = 0;
+  scan.n = 0;
+  scan.active = true;
+  return 0;
+}
+
+// Reads for about 3 ms per pass, and waits while the host link is backed up so no reading is dropped.
+static void scanLoop() {
+  if (!scan.active) return;
+  if ((int32_t)(millis() - scan.end_ms) >= 0) { scanFinish(tether::SCAN_END_TIME); return; }
+  if (readyLinks() != 1 || !linkAttached(scan.link)) { scanFinish(tether::SCAN_END_LINK); return; }
+  if (modem->isHostOutputBackedUp() || mux.backedUp()) return;
+  uint32_t t0 = micros();
+  while ((uint32_t)(micros() - t0) < 3000) {
+    if (scan.n == 0) scan.first = scan.idx;
+    if (scan.plan.mode == tether::SCAN_ZERO_SPAN) {
+      scan.buf[scan.n++] = tether::scanByte(scanReadNow());
+      delayMicroseconds(scan.plan.settle_us);
+      scan.idx++;
+      if (scan.n == tether::SCAN_CHUNK) { scanFlush(); scan.seq++; return; }
+    } else {
+      uint32_t khz = scan.plan.start_khz + (uint32_t)scan.idx * scan.plan.step_khz;
+      scan.buf[scan.n++] = tether::scanByte(scanReadAt(khz));
+      scan.idx++;
+      bool sweep_done = scan.idx >= scan.plan.bins;
+      if (scan.n == tether::SCAN_CHUNK || sweep_done) {
+        scanFlush();
+        if (sweep_done) { scan.idx = 0; scan.seq++; }
+        return;
+      }
+    }
+  }
+}
+
 // Answers the MobMesh block; everything else returns false for KissModem.
 static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
   int link = host.currentLink();
   bool claimed = prefs.claimed != 0;
+  if (scan.active && (sub == 0x09 || sub == 0x0A || sub == 0x1C || sub == 0x1E || sub == 0x20
+                      || sub == tether::CMD_SET_NETWORKS)) { fail(tether::ERR_RETRY_LATER); return true; }
   switch (tether::commandPolicy(sub, claimed, auth.unlocked(link))) {
     case tether::POLICY_UPSTREAM: return false;
     case tether::POLICY_UNSUPPORTED: fail(tether::ERR_UNSUPPORTED); return true;
@@ -284,6 +393,36 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       buf[11] = 0;               // bit per connected link
       for (int li = 0; li < mux.count() && li < 8; li++) if (mux.isReady(li)) buf[11] |= (uint8_t)(1 << li);
       answer(sub, buf, sizeof(buf));
+      return true;
+    }
+    case tether::CMD_START_SCAN: {
+      uint8_t err = scanStart(link, data, len);
+      if (err) { fail(err); return true; }
+      uint8_t a[6];
+      uint16_t dur = (uint16_t)(scan.plan.duration_ms / 1000);
+      memcpy(a, &scan.plan.bins, 2);
+      memcpy(a + 2, &scan.plan.step_khz, 2);
+      memcpy(a + 4, &dur, 2);
+      answer(sub, a, sizeof(a));
+      return true;
+    }
+    case tether::CMD_STOP_SCAN: {
+      ok();
+      scanFinish(tether::SCAN_END_STOPPED);
+      return true;
+    }
+    case tether::CMD_FACTORY_RESET: {
+      if (!tether::factoryResetAllowed(link == LINK_USB)) { fail(tether::ERR_USB_ONLY); return true; }
+      if (!tether::prefsFactoryReset()) { fail(tether::ERR_INVALID_PARAM); return true; }
+      ok();
+      host.flushPending();
+      mux.flush(millis());
+      delay(200);   // let the OK reach the host before the reboot
+#if defined(ESP32)
+      ESP.restart();
+#else
+      NVIC_SystemReset();
+#endif
       return true;
     }
     case tether::CMD_SET_NETWORKS: {
@@ -398,14 +537,16 @@ static bool anyHost() {
   return false;
 }
 
-// While a USB host is in use (a frame in the last USB_IN_USE_MS), BLE powers down to save power.
+// USB has priority: once a USB host sends a frame, BLE phones are dropped and BLE stays off until that host leaves.
 #define USB_IN_USE_MS 15000UL
 static void bleQuietLoop() {
   static uint32_t last_frames = 0, last_seen_ms = 0;
-  static bool seen = false;
+  static bool seen = false, session = false;
   uint32_t frames = mux.stats(LINK_USB).frames_in;
-  if (frames != last_frames) { last_frames = frames; last_seen_ms = millis(); seen = true; }
-  BleNusPort::setQuiet(seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS);
+  bool present = mux.hostPresent(LINK_USB);
+  if (frames != last_frames) { last_frames = frames; last_seen_ms = millis(); seen = true; if (present) session = true; }
+  if (!present) session = false;
+  BleNusPort::setQuiet(session || (seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS));
 }
 
 // A link that connects or drops starts locked; a dropped link's transmits are discarded.
@@ -515,6 +656,7 @@ void setup() {
 #endif
   if (modRadioChannelsAvailable()) caps |= tether::CAP_MEDIAMESH;
   if (coreUlpAvailable()) caps |= tether::CAP_ULP;
+  if (modRadioScanAvailable()) caps |= tether::CAP_SCANNER;
   modem->addCapabilities(caps);
   modem->begin();
   applyPowerMode();
@@ -557,7 +699,8 @@ void loop() {
   mux.flush(millis());
   usbTxKick();
 
-  if (!modem->isActuallyTransmitting() && !modem->isHostOutputBackedUp() && !mux.backedUp()) {
+  scanLoop();
+  if (!scan.active && !modem->isActuallyTransmitting() && !modem->isHostOutputBackedUp() && !mux.backedUp()) {
     pollRadioRx();
   }
 
@@ -565,10 +708,12 @@ void loop() {
   battLoop();
   if (!modem->isTxBusy()) tether::bufferLoop(prefs.power_mode == tether::POWER_BATTERY);
 
-  if ((uint32_t)(millis() - next_noise_floor_calib_ms) >= NOISE_FLOOR_CALIB_INTERVAL_MS) {
-    radio_driver.triggerNoiseFloorCalibrate(0);
-    next_noise_floor_calib_ms = millis();
+  if (!scan.active) {
+    if ((uint32_t)(millis() - next_noise_floor_calib_ms) >= NOISE_FLOOR_CALIB_INTERVAL_MS) {
+      radio_driver.triggerNoiseFloorCalibrate(0);
+      next_noise_floor_calib_ms = millis();
+    }
+    radio_driver.loop();
   }
-  radio_driver.loop();
   idle();
 }

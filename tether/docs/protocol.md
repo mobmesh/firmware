@@ -47,6 +47,7 @@ GetCapabilities (0x1B) adds:
 | 18 | Wi-Fi link |
 | 19 | MediaMesh second network |
 | 20 | ULP channel switching |
+| 21 | Frequency scanner |
 
 ## MobMesh commands (0x60–0x6F)
 
@@ -60,6 +61,7 @@ Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <c
 | 0x6B | SetPowerMode | u8: 0 battery, 1 mains | OK |
 | 0x6C | GetPowerMode | – | 0xEC: u8 mode |
 | 0x6D | GetTetherInfo | – | 0xED: protocol version u8, device id (6 bytes), power mode u8, claimed u8, this link unlocked u8, this link's index u8, connected links u8 (bit per link index) |
+| 0x6F | FactoryReset | – | OK, then the tether formats its filesystem and reboots; ERROR 0x0A (USB only). Used by the app's Device Flasher after a flash. |
 
 | 0x60 | SetNetworks | MediaMesh setting as text: `off`, `mediamesh`, `mediamesh-range`, or `<freq>,<bw>,<sf>,<cr>,<rx\|rxtx>[,<preamble>]` | 0xE0: media-mesh's reply text (`OK…` or `Error…`) |
 | 0x61 | GetNetworks | – | 0xE1: text, as `get radio2` |
@@ -73,6 +75,29 @@ The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/doc
 
 | 0x63 | SetWifi | SSID, 0x00, password; empty turns Wi-Fi off (ESP32 only) | OK |
 | 0x64 | GetWifi | – | 0xE4: state u8 (0 off, 1 joining, 2 joined), IPv4 (4 bytes), RSSI i8, SSID length u8, SSID. Never the password. |
+
+## Frequency scanner (0x50–0x51)
+
+Receive only: the scanner never transmits. While it runs the radio is out of service: no packets are received, DATA frames are refused, and SetRadio, SetTxPower, SetAgcResetInterval, SetFemState, SetRxBoostedGain and SetNetworks answer `ERROR 0x0B` (retry later). It ends at its time limit, on StopScan, or when the link count changes, and the radio, MediaMesh and channel switching return exactly as they were.
+
+| Code | Name | Request | Answer |
+| --- | --- | --- | --- |
+| 0x50 | StartScan | start kHz u32, stop kHz u32, step kHz u16, bandwidth u16 (10 Hz units: 6250, 12500 or 25000), duration s u16 (0 = 30, at most 120), mode u8 (0 sweep, 1 zero-span on start), settle µs u16 (0 = 1000, 200–5000) | 0xD0: bins per sweep u16, step kHz u16, duration s u16; or ERROR 0x01 (length), 0x02 (out of range), 0x08 (main channel outside a covered band), 0x09 (locked), 0x0B (another link is connected, a send is in progress, or a scan is running) |
+| 0x51 | StopScan | – | OK, then ScanEnded |
+
+- Only with exactly one host link connected. Locked like SetRadio while claimed.
+- Range: the band holding the main channel (902–928, 863–876 or 433.05–434.79 MHz). Sweeps hold 2–512 bins.
+- Readings are signal strength in whole dBm (−128 to 0), averaged from four samples after the settle time.
+
+Unsolicited frames (sent to every link):
+
+| Code | Name | Payload |
+| --- | --- | --- |
+| 0xFC | ScanData | sweep seq u16, first bin u16, bins per sweep u16 (0 in zero-span), start kHz u32, step kHz u16 (0 in zero-span), count u8, then count readings i8 dBm |
+| 0xFD | ScanEnded | reason u8: 0 stopped, 1 time limit, 2 link change, 3 error |
+
+- A sweep arrives as one or more ScanData frames in bin order; seq increases with each sweep. In zero-span, each frame holds the next readings in time, one per settle interval.
+- The scanner waits while the host link is backed up, so no reading is dropped; a slow link gives slower sweeps.
 
 ## Networks and ports
 
