@@ -7,6 +7,7 @@
  *
  * No pairing: the link carries only what any radio nearby hears, or packets the
  * app has already encrypted. Configuration is guarded by the owner token instead.
+ * The build's Bluefruit52Lib copy refuses pairing (tether_bluefruit.py); bonds left by older builds are cleared at start.
  *
  * Own service instead of BLEUart: sd_ble_gatts_hvx() is called directly; when the
  * SoftDevice queue is full it returns NRF_ERROR_RESOURCES at once and the bytes
@@ -14,6 +15,7 @@
  */
 #include "HostPorts.h"
 #include <bluefruit.h>
+#include <InternalFileSystem.h>
 #include "ble_gap.h"
 
 #define CONN_SUP_TIMEOUT   400     // 10 ms units
@@ -68,6 +70,7 @@ static void onConnect(uint16_t conn) {
   for (int i = 0; i < g_nslots; i++) {
     if (g_conn[i] != BLE_CONN_HANDLE_INVALID) continue;
     g_conn[i] = conn;
+    if (g_ports) g_ports[i].resetProtocol();   // the new phone's first write picks KISS or companion
     ble_gap_conn_params_t p;
     fillConnParams(&p);
     sd_ble_gap_conn_param_update(conn, &p);
@@ -91,6 +94,20 @@ static void onRxWrite(uint16_t conn, BLECharacteristic* chr, uint8_t* data, uint
   (void)chr;
   int i = slotOf(conn);
   if (g_ports && i >= 0) g_ports[i].onRx(data, len);
+}
+
+// True when the peripheral bond folder holds any file (bonds stored by builds that accepted pairing).
+static bool hasBonds() {
+  Adafruit_LittleFS_Namespace::File dir = InternalFS.open("/adafruit/bond_prph");
+  if (!dir) return false;
+  bool any = false;
+  if (dir.isDirectory()) {
+    Adafruit_LittleFS_Namespace::File f = dir.openNextFile();
+    any = (bool)f;
+    if (f) f.close();
+  }
+  dir.close();
+  return any;
 }
 
 int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing) {
@@ -120,6 +137,7 @@ int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8
   g_nslots = n;
   Bluefruit.setTxPower(BLE_TX_POWER);
   Bluefruit.setName(name);
+  if (hasBonds()) Bluefruit.Periph.clearBonds();   // only when an older build stored one: clearing writes flash
 
   ble_gap_conn_params_t ppcp;
   fillConnParams(&ppcp);
@@ -209,11 +227,13 @@ void BleNusPort::setBattery(uint8_t pct) {
 }
 
 void BleNusPort::onRx(const uint8_t* data, uint16_t len) {
-  uint16_t n = _rx.pushSome(data, len);
-  if (n < len) _rx_dropped += (len - n);
+  if (!rxAccept(data, len)) _rx_dropped += len;
 }
 
+int BleNusPort::readFrame(uint8_t* buf, int max) { return companion() ? popFrame(buf, max) : 0; }
+
 int BleNusPort::readSome(uint8_t* buf, int max) {
+  if (companion()) return 0;
   int n = 0;
   while (n < max) {
     int b = _rx.popByte();
@@ -233,7 +253,9 @@ uint16_t BleNusPort::mtu() const {
   return c ? c->getMtu() : 0;
 }
 
-bool BleNusPort::isReady() {
+bool BleNusPort::isReady() { return !companion() && notifyOn(); }
+
+bool BleNusPort::notifyOn() {
   if (_slot >= g_nslots) return false;
   uint16_t conn = g_conn[_slot];
   if (conn == BLE_CONN_HANDLE_INVALID) return false;

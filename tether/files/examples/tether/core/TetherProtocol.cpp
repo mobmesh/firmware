@@ -16,7 +16,8 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked) {
     case CMD_GET_NETWORKS: case CMD_GET_NETWORK_STATS: case CMD_GET_WIFI:
     case CMD_GET_CHALLENGE: case CMD_UNLOCK: case CMD_SET_OWNER:
     case CMD_GET_POWER_MODE: case CMD_GET_TETHER_INFO: case 0x6E:
-    case CMD_GET_BUFFER_INFO: case CMD_READ_BUFFER: case CMD_SET_TIME: case CMD_FACTORY_RESET: case CMD_STOP_SCAN:
+    case CMD_GET_BUFFER_INFO: case CMD_READ_BUFFER: case CMD_SET_TIME: case CMD_FACTORY_RESET: case CMD_STOP_SCAN: case CMD_GET_COMPANION_ID: case CMD_SET_COMPANION_ID:
+    case CMD_USB_CLAIM:
       return POLICY_TETHER;
     default:
       return POLICY_UPSTREAM;
@@ -29,6 +30,18 @@ bool wifiWanted(bool has_network, bool mains, bool on_battery) {
 
 bool setOwnerAllowed(bool claimed, bool unlocked, bool usb) {
   return !claimed || unlocked || usb;
+}
+
+uint8_t usbClaimSet(const uint8_t* data, uint16_t len, bool usb, bool& claimed) {
+  if (!usb) return ERR_USB_ONLY;
+  if (len != 1) return ERR_INVALID_LENGTH;
+  if (data[0] > 1) return ERR_INVALID_PARAM;
+  claimed = data[0] == 1;
+  return 0;
+}
+
+bool bleQuiet(bool claimed, bool usb_in_use, bool mains) {
+  return claimed && usb_in_use && !mains;
 }
 
 bool factoryResetAllowed(bool usb) {

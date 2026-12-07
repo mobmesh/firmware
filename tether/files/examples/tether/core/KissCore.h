@@ -281,9 +281,9 @@ public:
 // never below the 20 bytes of the default 23-byte MTU), capped by avail.
 uint16_t notifyChunk(uint16_t mtu, uint16_t avail);
 
-// "MobMesh-Modem-XXXX" from the last two bytes of a chip id (the 6-byte BLE MAC
+// "MobMesh XXXX 📡" from the last two bytes of a chip id (the 6-byte BLE MAC
 // address in display order, most significant byte first). id_len >= 2.
-// out must hold at least 12 bytes. Returns length (11), 0 on bad arguments.
+// out must hold at least 18 bytes. Returns length (17), 0 on bad arguments.
 int bleName(const uint8_t* chip_id, int id_len, char* out, int out_size);
 
 // The tether class mark in the BLE advertisement: manufacturer data with the

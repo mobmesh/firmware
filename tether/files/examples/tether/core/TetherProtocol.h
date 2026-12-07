@@ -8,10 +8,13 @@
 
 namespace tether {
 
-// MobMesh SetHardware blocks 0x50-0x51 and 0x60-0x6F; answers are code | 0x80.
+// MobMesh SetHardware blocks 0x50-0x54 and 0x60-0x6F; answers are code | 0x80.
 enum : uint8_t {
   CMD_START_SCAN       = 0x50,
   CMD_STOP_SCAN        = 0x51,
+  CMD_SET_COMPANION_ID = 0x52,
+  CMD_GET_COMPANION_ID = 0x53,
+  CMD_USB_CLAIM        = 0x54,
   CMD_SET_NETWORKS     = 0x60,
   CMD_GET_NETWORKS     = 0x61,
   CMD_GET_NETWORK_STATS = 0x62,
@@ -64,6 +67,12 @@ bool wifiWanted(bool has_network, bool mains, bool on_battery);
 
 // SetOwner: any link while unclaimed or unlocked; USB also while claimed (holding the tether proves ownership).
 bool setOwnerAllowed(bool claimed, bool unlocked, bool usb);
+
+// UsbClaim payload: [1] = the phone app holds USB and wants Bluetooth off, [0] = release. Returns 0 or an error code.
+uint8_t usbClaimSet(const uint8_t* data, uint16_t len, bool usb, bool& claimed);
+
+// Bluetooth goes quiet only while a claiming app is on USB, and never in mains mode.
+bool bleQuiet(bool claimed, bool usb_in_use, bool mains);
 
 // FactoryReset: USB only, claimed or not (the device flasher holds the board).
 bool factoryResetAllowed(bool usb);

@@ -9,7 +9,7 @@ A tether speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, 
 | Link | Index in GetTetherInfo | Notes |
 | --- | --- | --- |
 | USB serial | 0 | Always present |
-| BLE Nordic UART Service | 1 | No pairing. Advertised as `MobMesh-Modem-XXXX` (last two bytes of the BLE address) with manufacturer data `FF FF 'T' <0x10 \| board kind> <max dBm>` |
+| BLE Nordic UART Service | 1 | Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with manufacturer data `FF FF 'T' <0x10 \| board kind> <max dBm>` |
 | Wi-Fi TCP (ESP32) | 2, 3 | Port 5055; see Wi-Fi below |
 
 - USB hosts open the port with DTR on and RTS off: an ESP32-S3 resets on some RTS changes.
@@ -98,6 +98,28 @@ Unsolicited frames (sent to every link):
 
 - A sweep arrives as one or more ScanData frames in bin order; seq increases with each sweep. In zero-span, each frame holds the next readings in time, one per settle interval.
 - The scanner waits while the host link is backed up, so no reading is dropped; a slow link gives slower sweeps.
+
+## Companion clients (Bluetooth)
+
+Apps written for a MeshCore companion radio (MeshMapper) can connect to a tether over Bluetooth with no setup. Each Bluetooth connection picks its protocol from its first write: `0xC0` (KISS FEND) is this protocol; anything else is the MeshCore companion protocol, one command per write and one reply per notification (upstream `examples/companion_radio` layouts).
+
+| Command | Reply |
+|---|---|
+| APP_START (1) | SELF_INFO: the owner's key and name from SetCompanionId while it lasts, else a stand-in id (SHA-256 of the BLE MAC) and the Bluetooth name; main radio, TX power |
+| DEVICE_QUERY (22) | DEVICE_INFO: board name as upstream reports it, version `v<MeshCore>-tether`, path hash mode from SetCompanionId (else 1-byte) |
+| SET_DEVICE_TIME (6) / GET_DEVICE_TIME (5) | OK / CURR_TIME |
+| GET_STATS (56), radio | noise floor, last RSSI and SNR; airtime counters 0 |
+| GET_CHANNEL (31) / SET_CHANNEL (32) | 8 slots in RAM; past the last slot: ERR not found |
+| GET_BATTERY (20) | battery mV |
+| SYNC_NEXT_MESSAGE (10) | NO_MORE_MESSAGES |
+| anything else, sends included | ERR unsupported |
+
+- **0x52 SetCompanionId** `[public key 32][path hash mode: 0 = 1-byte, 1 = 2-byte, 2 = 3-byte][name 0–31 bytes]`, or empty to clear; open to every link, one slot, the last write wins. Each user's app writes its own identity's key and name when it connects; companion clients are shown them for 2 hours from the write, then the stand-in id again. RAM only: a reboot, a new owner or the owner-reset button clears it.
+- **0x53 GetCompanionId** → `[seconds left u32][key 32][path hash mode][name]`, or `[0 0 0 0]` when none.
+- **0x54 UsbClaim** `[1]` claim / `[0]` release, USB only (`0x0A` on Bluetooth): the phone app on USB asks for Bluetooth off. In battery mode the tether drops Bluetooth phones and stops advertising until the claim is released or the USB session ends (unplugged, or 15 s without USB frames); other USB hosts leave Bluetooth on. Mains mode ignores the claim.
+- Every packet received on the main channel is pushed as LOG_RX_DATA (0x88): SNR x4, RSSI, raw bytes.
+- Nothing is transmitted, decrypted or stored for a companion client; the radio settings are never changed.
+- A companion client counts as a connected link: the frequency scanner refuses while one is connected.
 
 ## Networks and ports
 

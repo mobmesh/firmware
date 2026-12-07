@@ -25,6 +25,7 @@
 #include "TetherBuffer.h"
 #include "TetherPrefs.h"
 #include "core/TetherScan.h"
+#include "core/TetherCompanion.h"
 #include "WifiPort.h"
 #include "core/TetherProtocol.h"
 
@@ -88,6 +89,7 @@ static KissModem* modem;
 static tether::Prefs prefs;
 static tether::WifiPrefs wifi_prefs;
 static char host_name[16];
+static bool usb_claimed = false;   // a phone app on USB asked for Bluetooth off (UsbClaim)
 #if defined(ESP32)
 static WifiLink wifi;
 #endif
@@ -165,6 +167,8 @@ void onGetStats(uint32_t* rx, uint32_t* tx, uint32_t* errors) {
   *errors = radio_driver.getPacketsRecvErrors();
 }
 
+static void companionOnRx(int8_t snr4, int8_t rssi, const uint8_t* raw, int len);
+
 void pollRadioRx() {
   uint8_t rx_buf[256];
   int rx_len = radio_driver.recvRaw(rx_buf, sizeof(rx_buf));
@@ -175,6 +179,7 @@ void pollRadioRx() {
     tether::bufferRecord(modRadioChannelNow(), snr, rssi, rx_buf, (uint16_t)rx_len);
     if (modRadioChannelNow() == 1) dbg.rx_ch1++;
     modem->onPacketReceived(snr, rssi, rx_buf, rx_len, modRadioChannelNow());   // KISS port = channel heard on
+    if (modRadioChannelNow() == 0) companionOnRx(snr, rssi, rx_buf, rx_len);   // main channel only, like a companion
   }
 }
 
@@ -234,8 +239,99 @@ static void radio2Command(uint8_t cmd, const char* text) {
 // Links with a host actually attached: USB always reports ready, so it counts only while a host has the port open.
 static bool linkAttached(int li) { return mux.isReady(li) && mux.hostPresent(li); }
 
-static int readyLinks() {
+// ---- companion clients (MeshMapper): BLE links whose first write was a MeshCore companion command
+
+static tether::CompanionState comp_state;
+static tether::CompanionIdentity comp_ident;   // the owner app's key and name (SetCompanionId), 2 hours, RAM only
+static uint8_t comp_id[32];       // stand-in id reported when no identity is set
+static char comp_name[24];
+struct CompanionOutbox {
+  uint8_t len[4];
+  uint8_t data[4][tether::COMPANION_MAX_FRAME];
+  uint8_t head, count;
+};
+static CompanionOutbox comp_out[TETHER_BLE_LINKS];
+
+static bool companionLive(int i) { return ble_ports[i].companion() && ble_ports[i].isConnected(); }
+
+static int companionCount() {
   int n = 0;
+  for (int i = 0; i < TETHER_BLE_LINKS; i++) if (companionLive(i)) n++;
+  return n;
+}
+
+// Queues one frame for slot i; a full queue drops it (receive pushes only; replies never pile up).
+static void companionQueue(int i, const uint8_t* d, uint16_t len) {
+  CompanionOutbox& o = comp_out[i];
+  if (o.count >= 4 || len == 0 || len > tether::COMPANION_MAX_FRAME) return;
+  uint8_t k = (uint8_t)((o.head + o.count) % 4);
+  memcpy(o.data[k], d, len);
+  o.len[k] = (uint8_t)len;
+  o.count++;
+}
+
+static void companionFill(tether::CompanionInfo& info) {
+  bool live = tether::companionIdLive(comp_ident, millis());
+  memcpy(info.pub_key, live ? comp_ident.key : comp_id, 32);
+  info.name = live && comp_ident.name[0] ? comp_ident.name : comp_name;
+  info.path_hash_mode = live ? comp_ident.path_hash_mode : 0;
+  info.tx_power = (int8_t)(prefs.tx_valid ? prefs.tx_power : LORA_TX_POWER);
+  info.max_tx_power = (int8_t)MAX_LORA_TX_POWER;
+  info.freq_khz = (uint32_t)(node_prefs.freq * 1000.0f + 0.5f);
+  info.bw_hz = (uint32_t)(node_prefs.bw * 1000.0f + 0.5f);
+  info.sf = node_prefs.sf;
+  info.cr = node_prefs.cr;
+  info.build_date = OTA_MOD_BUILD_DATE;
+  info.manufacturer = board.getManufacturerName();
+  info.version = TETHER_UPSTREAM_VERSION "-tether";
+  info.noise_floor = (int16_t)radio_driver.getNoiseFloor();
+  info.last_rssi = (int8_t)radio_driver.getLastRSSI();
+  info.last_snr4 = (int8_t)(radio_driver.getLastSNR() * 4);
+  info.battery_mv = board.getBattMilliVolts();
+}
+
+// Answers queued commands and sends what is waiting, one notification per frame.
+static void companionLoop() {
+  for (int i = 0; i < TETHER_BLE_LINKS; i++) {
+    CompanionOutbox& o = comp_out[i];
+    if (!companionLive(i)) { o.count = 0; continue; }
+    uint8_t cmd[tether::COMPANION_MAX_FRAME], reply[tether::COMPANION_MAX_FRAME];
+    int n;
+    while (o.count < 4 && (n = ble_ports[i].readFrame(cmd, sizeof(cmd))) > 0) {
+      tether::CompanionInfo info;
+      companionFill(info);
+      companionQueue(i, reply, tether::companionHandle(cmd, (uint16_t)n, info, comp_state, millis(), reply));
+    }
+    while (o.count > 0) {
+      int r = ble_ports[i].writeFrame(o.data[o.head], o.len[o.head]);
+      if (r == 0) break;   // stack busy: next pass
+      o.head = (uint8_t)((o.head + 1) % 4);
+      o.count--;
+    }
+  }
+}
+
+// Every received packet goes to companion clients as PUSH_CODE_LOG_RX_DATA.
+static void companionOnRx(int8_t snr4, int8_t rssi, const uint8_t* raw, int len) {
+  if (len <= 0 || companionCount() == 0) return;
+  uint8_t frame[tether::COMPANION_MAX_FRAME];
+  uint16_t n = tether::companionLogRx(snr4, rssi, raw, (uint16_t)len, frame);
+  if (n == 0) return;
+  for (int i = 0; i < TETHER_BLE_LINKS; i++) if (companionLive(i)) companionQueue(i, frame, n);
+}
+
+static void companionBegin(const uint8_t id[6], const char* name) {
+  static const char tag[] = "mobmesh-tether-id";
+  SHA256 h;
+  h.update(tag, sizeof(tag) - 1);
+  h.update(id, 6);
+  h.finalize(comp_id, 32);
+  snprintf(comp_name, sizeof(comp_name), "%s", name);
+}
+
+// Companion clients count as attached links: the scanner needs the tether to itself.
+static int readyLinks() {
+  int n = companionCount();
   for (int li = 0; li < mux.count(); li++) if (linkAttached(li)) n++;
   return n;
 }
@@ -349,6 +445,23 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       if (err) fail(err); else ok();
       return true;
     }
+    case tether::CMD_SET_COMPANION_ID: {
+      uint8_t e = tether::companionIdSet(data, len, millis(), comp_ident);
+      if (e) { fail(e); return true; }
+      ok();
+      return true;
+    }
+    case tether::CMD_USB_CLAIM: {
+      uint8_t e = tether::usbClaimSet(data, len, link == LINK_USB, usb_claimed);
+      if (e) { fail(e); return true; }
+      ok();
+      return true;
+    }
+    case tether::CMD_GET_COMPANION_ID: {
+      uint8_t out[4 + 32 + 1 + 32];
+      answer(sub, out, tether::companionIdGet(comp_ident, millis(), out));
+      return true;
+    }
     case tether::CMD_SET_OWNER: {
       if (!tether::setOwnerAllowed(claimed, auth.unlocked(link), link == LINK_USB)) { fail(tether::ERR_LOCKED); return true; }
       if (len == 0) {
@@ -362,6 +475,7 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
         return true;
       }
       auth.resetAll();   // every link proves the new key again
+      memset(&comp_ident, 0, sizeof(comp_ident));   // a new owner does not inherit the old owner's companion identity
       if (!tether::prefsSave(prefs)) { fail(tether::ERR_INVALID_PARAM); return true; }
       ok();
       return true;
@@ -534,10 +648,10 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
 
 static bool anyHost() {
   for (int li = 0; li < mux.count(); li++) if (mux.isReady(li)) return true;
-  return false;
+  return companionCount() > 0;
 }
 
-// USB has priority: once a USB host sends a frame, BLE phones are dropped and BLE stays off until that host leaves.
+// Battery mode: a phone app that claimed USB (UsbClaim) drops BLE phones until it leaves; other USB hosts leave BLE on. Mains mode keeps BLE on.
 #define USB_IN_USE_MS 15000UL
 static void bleQuietLoop() {
   static uint32_t last_frames = 0, last_seen_ms = 0;
@@ -546,7 +660,9 @@ static void bleQuietLoop() {
   bool present = mux.hostPresent(LINK_USB);
   if (frames != last_frames) { last_frames = frames; last_seen_ms = millis(); seen = true; if (present) session = true; }
   if (!present) session = false;
-  BleNusPort::setQuiet(session || (seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS));
+  bool usb_in_use = session || (seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS);
+  if (!usb_in_use) usb_claimed = false;   // the claim ends with the USB session
+  BleNusPort::setQuiet(tether::bleQuiet(usb_claimed, usb_in_use, prefs.power_mode == tether::POWER_MAINS));
 }
 
 // A link that connects or drops starts locked; a dropped link's transmits are discarded.
@@ -628,11 +744,12 @@ void setup() {
   readChipId(device_id);
   char ble_name[24];
   int name_len = rbm::bleName(device_id, sizeof(device_id), ble_name, sizeof(ble_name));
-  snprintf(host_name, sizeof(host_name), "tether-%s", name_len >= 4 ? ble_name + name_len - 4 : "0000");   // "tether-ad1d" for mDNS
+  snprintf(host_name, sizeof(host_name), "tether-%.4s", name_len >= 12 ? ble_name + 8 : "0000");   // "tether-ad1d" for mDNS
   for (char* c = host_name; *c; c++) *c = (char)tolower(*c);
   uint8_t mark[5];
   int mark_len = rbm::classMark(TETHER_BOARD_KIND, (int8_t)MAX_LORA_TX_POWER, mark, sizeof(mark));
   BleNusPort::beginAll(ble_ports, TETHER_BLE_LINKS, ble_name, mark, (uint8_t)mark_len, tether::bleTimingFor(prefs.power_mode));
+  companionBegin(device_id, ble_name);
 
   modem = new KissModem(host, no_identity, rng, radio_driver, board, sensors);
   modem->setRadioConfig(rc);
@@ -682,6 +799,7 @@ void loop() {
   modLoop();   // core and media-mesh: channel switching, timers
   BleNusPort::loopAll();
   bleQuietLoop();
+  companionLoop();
 #if defined(ESP32)
   wifi.loop();
 #endif
@@ -689,6 +807,7 @@ void loop() {
   bool connected = anyHost();
   if (tether_status::loop(connected, prefs.power_mode == tether::POWER_MAINS)) {
     prefs.claimed = 0;   // 10 s button hold: owner key cleared
+    memset(&comp_ident, 0, sizeof(comp_ident));
     memset(prefs.owner_key, 0, sizeof(prefs.owner_key));
     tether::prefsSave(prefs);
     auth.resetAll();

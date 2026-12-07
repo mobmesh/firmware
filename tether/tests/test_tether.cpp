@@ -11,6 +11,7 @@
 #include "RollingBuffer.h"
 #include "TxQueue.h"
 #include "TetherScan.h"
+#include "TetherCompanion.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -155,9 +156,9 @@ static void testHmacVector() {
 static void testNames() {
   const uint8_t id[6] = {0xCC, 0x68, 0xC7, 0x84, 0xAD, 0x1C};
   char name[24];
-  CHECK(rbm::bleName(id, 6, name, sizeof(name)) == 18);
-  CHECK(strcmp(name, "MobMesh-Modem-AD1C") == 0);
-  CHECK(rbm::bleName(id, 6, name, 18) == 0);   // no room for the terminator
+  CHECK(rbm::bleName(id, 6, name, sizeof(name)) == 17);
+  CHECK(strcmp(name, "MobMesh AD1C \xF0\x9F\x93\xA1") == 0);
+  CHECK(rbm::bleName(id, 6, name, 17) == 0);   // no room for the terminator
   uint8_t mark[5];
   CHECK(rbm::classMark(2, 22, mark, sizeof(mark)) == 5);
   CHECK(mark[0] == 0xFF && mark[1] == 0xFF && mark[2] == 'T' && mark[3] == 0x12 && mark[4] == 22);
@@ -301,6 +302,111 @@ static void testScan() {
   CHECK(commandPolicy(CMD_STOP_SCAN, true, false) == POLICY_TETHER);
 }
 
+
+static uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+static void testCompanion() {
+  CHECK(companionPick(0xC0) == false);   // KISS
+  CHECK(companionPick(0x16) && companionPick(0x01));
+  CompanionInfo info;
+  memset(&info, 0, sizeof(info));
+  for (int i = 0; i < 32; i++) info.pub_key[i] = (uint8_t)i;
+  info.name = "MobMesh-Modem-1A2B"; info.tx_power = 22; info.max_tx_power = 22;
+  info.freq_khz = 907525; info.bw_hz = 62500; info.sf = 7; info.cr = 5;
+  info.build_date = "2026-12-06"; info.manufacturer = "Heltec T096"; info.version = "v1.19.0-tether";
+  info.noise_floor = -117; info.last_rssi = -80; info.last_snr4 = 26; info.battery_mv = 4100;
+  CompanionState st;
+  memset(&st, 0, sizeof(st));
+  uint8_t out[COMPANION_MAX_FRAME];
+  // DEVICE_QUERY: MeshMapper reads ver, 6 reserved, 12-byte date, then the rest as the model string.
+  uint8_t dq[] = { CC_DEVICE_QUERY, 3 };
+  uint16_t n = companionHandle(dq, 2, info, st, 0, out);
+  CHECK(n == 1 + 1 + 6 + 12 + 40 + 20 + 2 && out[0] == CR_DEVICE_INFO && out[3] == COMPANION_CHANNELS);
+  CHECK(strcmp((const char*)out + 8, "2026-12-06") == 0 && strcmp((const char*)out + 20, "Heltec T096") == 0);
+  CHECK(strcmp((const char*)out + 60, "v1.19.0-tether") == 0);
+  // APP_START: SELF_INFO with the 32-byte id and the radio in kHz / Hz.
+  uint8_t as[] = { CC_APP_START, 1, 0, 0, 0, 0, 0, 0, 't', 'e', 's', 't' };
+  n = companionHandle(as, sizeof(as), info, st, 0, out);
+  CHECK(out[0] == CR_SELF_INFO && out[1] == 1 && out[2] == 22 && out[4] == 0 && out[35] == 31);
+  CHECK(rd32(out + 48) == 907525 && rd32(out + 52) == 62500 && out[56] == 7 && out[57] == 5);
+  CHECK(n == 58 + strlen(info.name) && memcmp(out + 58, info.name, strlen(info.name)) == 0);
+  CHECK(companionHandle(as, 7, info, st, 0, out) == 2 && out[0] == CR_ERR);   // short APP_START
+  // Time: set, then read back advanced by elapsed seconds.
+  uint8_t stime[] = { CC_SET_TIME, 0x10, 0x27, 0, 0 };   // 10000
+  CHECK(companionHandle(stime, 5, info, st, 1000, out) == 1 && out[0] == CR_OK);
+  uint8_t gtime[] = { CC_GET_TIME };
+  CHECK(companionHandle(gtime, 1, info, st, 6000, out) == 5 && out[0] == CR_CURR_TIME && rd32(out + 1) == 10005);
+  // Radio stats: noise floor int16, rssi, snr x4, two zero counters.
+  uint8_t gs[] = { CC_GET_STATS, 1 };
+  n = companionHandle(gs, 2, info, st, 0, out);
+  CHECK(n == 14 && out[0] == CR_STATS && out[1] == 1 && (int16_t)(out[2] | (out[3] << 8)) == -117);
+  CHECK((int8_t)out[4] == -80 && (int8_t)out[5] == 26);
+  gs[1] = 0; CHECK(companionHandle(gs, 2, info, st, 0, out) == 2 && out[1] == CE_UNSUPPORTED);
+  // Channels: empty slots read back, set then get, past the end is NOT_FOUND (how MeshMapper stops listing).
+  uint8_t gc[] = { CC_GET_CHANNEL, 0 };
+  n = companionHandle(gc, 2, info, st, 0, out);
+  CHECK(n == 2 + 32 + 16 && out[0] == CR_CHANNEL_INFO && out[2] == 0);
+  uint8_t sc[2 + 32 + 16];
+  memset(sc, 0, sizeof(sc));
+  sc[0] = CC_SET_CHANNEL; sc[1] = 2; memcpy(sc + 2, "#wardriving", 11); sc[34] = 0xAB; sc[49] = 0xCD;
+  CHECK(companionHandle(sc, sizeof(sc), info, st, 0, out) == 1 && out[0] == CR_OK);
+  gc[1] = 2; n = companionHandle(gc, 2, info, st, 0, out);
+  CHECK(strcmp((const char*)out + 2, "#wardriving") == 0 && out[34] == 0xAB && out[49] == 0xCD);
+  gc[1] = COMPANION_CHANNELS; CHECK(companionHandle(gc, 2, info, st, 0, out) == 2 && out[1] == CE_NOT_FOUND);
+  sc[1] = COMPANION_CHANNELS; CHECK(companionHandle(sc, sizeof(sc), info, st, 0, out) == 2 && out[1] == CE_NOT_FOUND);
+  // Sends and anything else unknown are refused, never silent.
+  uint8_t send[] = { CC_SEND_CHANNEL_TXT, 0, 2, 0, 0, 0, 0, 'h', 'i' };
+  CHECK(companionHandle(send, sizeof(send), info, st, 0, out) == 2 && out[0] == CR_ERR && out[1] == CE_UNSUPPORTED);
+  uint8_t sync[] = { CC_SYNC_NEXT };
+  CHECK(companionHandle(sync, 1, info, st, 0, out) == 1 && out[0] == CR_NO_MORE_MSGS);
+  uint8_t batt[] = { CC_GET_BATTERY };
+  CHECK(companionHandle(batt, 1, info, st, 0, out) == 3 && out[0] == CR_BATTERY && (out[1] | (out[2] << 8)) == 4100);
+  // LOG_RX_DATA: code, snr x4, rssi, raw bytes; too long for a frame gives 0.
+  uint8_t raw[200];
+  memset(raw, 0x5A, sizeof(raw));
+  n = companionLogRx(26, -80, raw, 40, out);
+  CHECK(n == 43 && out[0] == CP_LOG_RX_DATA && (int8_t)out[1] == 26 && (int8_t)out[2] == -80 && out[3] == 0x5A);
+  CHECK(companionLogRx(26, -80, raw, COMPANION_MAX_FRAME - 2, out) == 0);
+  // Companion identity: one slot, any link may write it (the last writer wins), 2-hour life, empty clears.
+  CHECK(commandPolicy(CMD_SET_COMPANION_ID, true, false) == POLICY_TETHER);
+  CHECK(commandPolicy(CMD_GET_COMPANION_ID, true, false) == POLICY_TETHER);
+  CHECK(commandPolicy(CMD_USB_CLAIM, true, false) == POLICY_TETHER);
+  {
+    bool claimed = false;
+    const uint8_t on = 1, off = 0, bad = 2;
+    CHECK(usbClaimSet(&on, 1, false, claimed) == ERR_USB_ONLY && !claimed);   // Bluetooth links cannot claim
+    CHECK(usbClaimSet(&on, 0, true, claimed) == ERR_INVALID_LENGTH && !claimed);
+    CHECK(usbClaimSet(&bad, 1, true, claimed) == ERR_INVALID_PARAM && !claimed);
+    CHECK(usbClaimSet(&on, 1, true, claimed) == 0 && claimed);
+    CHECK(usbClaimSet(&off, 1, true, claimed) == 0 && !claimed);
+    CHECK(!bleQuiet(false, true, false));   // laptop or tool on USB: Bluetooth stays on
+    CHECK(bleQuiet(true, true, false));     // claiming app on USB, battery: quiet
+    CHECK(!bleQuiet(true, true, true));     // mains keeps Bluetooth on
+    CHECK(!bleQuiet(true, false, false));   // USB gone: back on
+  }
+  CompanionIdentity id;
+  memset(&id, 0, sizeof(id));
+  uint8_t idb[33 + 5];
+  for (int i = 0; i < 32; i++) idb[i] = (uint8_t)(0xA0 + i);
+  idb[32] = 1;                                  // 2-byte hops
+  memcpy(idb + 33, "David", 5);
+  CHECK(companionIdSet(idb, 32, 0, id) == ERR_INVALID_LENGTH && !id.set);
+  CHECK(companionIdSet(idb, 33 + 32, 0, id) == ERR_INVALID_LENGTH);
+  idb[32] = 3; CHECK(companionIdSet(idb, sizeof(idb), 0, id) == ERR_INVALID_PARAM); idb[32] = 1;
+  CHECK(companionIdSet(idb, sizeof(idb), 1000, id) == 0 && id.set && strcmp(id.name, "David") == 0 && id.key[0] == 0xA0 && id.path_hash_mode == 1);
+  n = companionIdGet(id, 1000 + 60000, out);
+  CHECK(n == 37 + 5 && rd32(out) == 7200 - 60 && out[4] == 0xA0 && out[36] == 1 && memcmp(out + 37, "David", 5) == 0);
+  CHECK(companionIdLive(id, 1000 + COMPANION_ID_TTL_MS - 1));
+  CHECK(!companionIdLive(id, 1000 + COMPANION_ID_TTL_MS) && !id.set);   // gone at 2 hours
+  CHECK(companionIdGet(id, 0, out) == 4 && rd32(out) == 0);
+  CHECK(companionIdSet(idb, 33, 5, id) == 0 && id.set && id.name[0] == 0);   // key and mode alone are fine
+  CHECK(companionIdSet(idb, 0, 6, id) == 0 && !id.set);                       // empty clears
+  info.path_hash_mode = 1;
+  n = companionHandle(dq, 2, info, st, 0, out);
+  CHECK(out[n - 1] == 1);                                                     // DEVICE_INFO reports the width
+  CHECK(companionIdSet(idb, sizeof(idb), 0xFFFFF000u, id) == 0 && companionIdLive(id, 0x00100000u));   // millis wrap
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
@@ -310,6 +416,7 @@ int main() {
   testTxQueue();
   testPolicy();
   testScan();
+  testCompanion();
   testOwnerAuth();
   testHmacVector();
   testNames();

@@ -13,6 +13,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -129,6 +130,12 @@ def apply_tether(up):
         run(["git", "apply", patch], cwd=up)
 
 
+def upstream_version(cfg):
+    """"v1.19.0" from an upstream ref like repeater-v1.19.0; companion clients read the MeshCore version from it."""
+    m = re.search(r"v\d+\.\d+\.\d+", cfg.get("upstream_ref", ""))
+    return m.group(0) if m else "v0.0.0"
+
+
 def env_name(t):
     return f"{t['board']}_tether"
 
@@ -138,7 +145,8 @@ def write_envs(cfg, up, extra_flags, framework=None):
     shared = cfg.get("shared") or {}
     sha = subprocess.run(["git", "rev-parse", "--short=7", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip() or "local"
     stamp = [f"-D TETHER_VERSION=\\\"{cfg['version']}\\\"", f"-D OTA_MOD_BUILD_DATE=\\\"{time.strftime('%Y-%m-%d')}\\\"",
-             f"-D OTA_MOD_SHORT_SHA=\\\"{sha}\\\"", f"-D MOBMESH_BUILD_EPOCH={int(time.time())}"]
+             f"-D OTA_MOD_SHORT_SHA=\\\"{sha}\\\"", f"-D MOBMESH_BUILD_EPOCH={int(time.time())}",
+             f"-D TETHER_UPSTREAM_VERSION=\\\"{upstream_version(cfg)}\\\""]
     common = list(cfg.get("build_flags", [])) + list(shared.get("build_flags", [])) + stamp + extra_flags
     shared_src = [f"  {f}" for f in shared.get("build_src_filter", [])]
     for t in cfg["targets"]:
@@ -158,6 +166,10 @@ def write_envs(cfg, up, extra_flags, framework=None):
             "build_flags =",
         ] + [f"  {fl}" for fl in flags] + ["  ${" + base + ".build_flags}",
             "build_src_filter = ${" + base + ".build_src_filter}"] + src + shared_src
+        if t.get("nrf52"):
+            # Patched Bluefruit52Lib copy that refuses pairing (tether_bluefruit.py).
+            lines += ["extra_scripts =", "  ${" + base + ".extra_scripts}", "  pre:tether_bluefruit.py",
+                      "lib_extra_dirs = tether_libs"]
         # ESP32 targets take the pinned framework; TETHER_PLATFORM_PACKAGES overrides it for local trials.
         if os.environ.get("TETHER_PLATFORM_PACKAGES"):
             lines.append("platform_packages = " + os.environ["TETHER_PLATFORM_PACKAGES"])
@@ -266,7 +278,7 @@ def host_tests():
     core = os.path.join(HERE, "files", "examples", "tether", "core")
     out = os.path.join(os.environ.get("TMPDIR", "/tmp"), "tether-host-tests")
     srcs = sorted(glob.glob(os.path.join(tests, "*.cpp"))) + [
-        os.path.join(core, "ReplyRouter.cpp"), os.path.join(core, "TetherProtocol.cpp"), os.path.join(core, "TetherScan.cpp"),
+        os.path.join(core, "ReplyRouter.cpp"), os.path.join(core, "TetherProtocol.cpp"), os.path.join(core, "TetherScan.cpp"), os.path.join(core, "TetherCompanion.cpp"),
         os.path.join(core, "KissCore.cpp"), os.path.join(core, "RollingBuffer.cpp"), os.path.join(core, "TxQueue.cpp")]
     run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", core, "-I", tests, "-o", out] + srcs)
     run([out])

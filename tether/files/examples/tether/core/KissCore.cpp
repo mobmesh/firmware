@@ -285,17 +285,19 @@ int classMark(uint8_t board, int8_t max_dbm, uint8_t* out, int out_size) {
 
 int bleName(const uint8_t* chip_id, int id_len, char* out, int out_size) {
   static const char hex[] = "0123456789ABCDEF";
-  static const char prefix[] = "MobMesh-Modem-";
-  const int p = (int)sizeof(prefix) - 1;
-  if (out_size < p + 5 || chip_id == nullptr || id_len < 2) return 0;
+  static const char prefix[] = "MobMesh ";
+  static const char suffix[] = " \xF0\x9F\x93\xA1";   // " 📡" in UTF-8
+  const int p = (int)sizeof(prefix) - 1, q = (int)sizeof(suffix) - 1;
+  if (out_size < p + 4 + q + 1 || chip_id == nullptr || id_len < 2) return 0;
   uint8_t hi = chip_id[id_len - 2], lo = chip_id[id_len - 1];
   memcpy(out, prefix, p);
   out[p]     = hex[hi >> 4];
   out[p + 1] = hex[hi & 0x0F];
   out[p + 2] = hex[lo >> 4];
   out[p + 3] = hex[lo & 0x0F];
-  out[p + 4] = 0;
-  return p + 4;
+  memcpy(out + p + 4, suffix, q);
+  out[p + 4 + q] = 0;
+  return p + 4 + q;
 }
 
 }  // namespace rbm

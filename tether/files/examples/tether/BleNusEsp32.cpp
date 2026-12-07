@@ -9,6 +9,7 @@
  *
  * No pairing: the link carries only what any radio nearby hears, or packets the
  * app has already encrypted. Configuration is guarded by the owner token instead.
+ * Pairing requests are refused and bonds left by older builds are removed at start.
  *
  * TX (radio -> phone): notifications of at most MTU-3 bytes, only when the
  * Bluedroid stack reports a free send buffer (esp_ble_get_cur_sendable_packets_num),
@@ -21,11 +22,32 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 #include "esp_gatt_common_api.h"
+#include "esp_gap_ble_api.h"
 
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"   // phone writes here
 #define NUS_TX      "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"   // we notify here
 #define ADV_RESTART_MS 1000
+
+// Refuses every pairing request; the library would accept them with no callbacks set.
+class RefusePairing : public BLESecurityCallbacks {
+  uint32_t onPassKeyRequest() override { return 0; }
+  void onPassKeyNotify(uint32_t) override {}
+  bool onSecurityRequest() override { return false; }
+  void onAuthenticationComplete(esp_ble_auth_cmpl_t) override {}
+  bool onConfirmPIN(uint32_t) override { return false; }
+};
+static RefusePairing g_refuse;
+
+// Removes bonds stored by builds that still accepted pairing.
+static void clearBonds() {
+  int n = esp_ble_get_bond_device_num();
+  if (n <= 0) return;
+  esp_ble_bond_dev_t list[8];
+  if (n > 8) n = 8;
+  if (esp_ble_get_bond_device_list(&n, list) != ESP_OK) return;
+  for (int i = 0; i < n; i++) esp_ble_remove_bond_device(list[i].bd_addr);
+}
 
 // One connection per slot; slot i is mux link 1 + i. Written in the BLE task, read in loop.
 struct Slot {
@@ -99,6 +121,7 @@ public:
       sl.notify = false;
       sl.params_pending = true;
       sl.connected = true;
+      if (g_ports) g_ports[i].resetProtocol();   // the new phone's first write picks KISS or companion
       kickAdvertising();   // keep advertising while a slot is free
       return;
     }
@@ -144,6 +167,8 @@ int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8
 
   BLEDevice::setCustomGattsHandler(gattsEvent);
   BLEDevice::init(name);
+  BLEDevice::setSecurityCallbacks(&g_refuse);
+  clearBonds();
   BLEDevice::setMTU(RBM_BLE_MTU);
 
   g_server = BLEDevice::createServer();
@@ -230,12 +255,21 @@ void BleNusPort::loopAll() {
 
 void BleNusPort::onRx(const uint8_t* data, uint16_t len) {
   portENTER_CRITICAL(&g_rx_mux);
-  uint16_t n = _rx.pushSome(data, len);
+  bool ok = rxAccept(data, len);
   portEXIT_CRITICAL(&g_rx_mux);
-  if (n < len) _rx_dropped += (len - n);
+  if (!ok) _rx_dropped += len;
+}
+
+int BleNusPort::readFrame(uint8_t* buf, int max) {
+  if (!companion()) return 0;
+  portENTER_CRITICAL(&g_rx_mux);
+  int n = popFrame(buf, max);
+  portEXIT_CRITICAL(&g_rx_mux);
+  return n;
 }
 
 int BleNusPort::readSome(uint8_t* buf, int max) {
+  if (companion()) return 0;
   int n = 0;
   portENTER_CRITICAL(&g_rx_mux);
   while (n < max) {
@@ -254,10 +288,11 @@ uint16_t BleNusPort::mtu() const {
   return g_server->getPeerMTU(g_slots[_slot].conn_id);
 }
 
-bool BleNusPort::isReady() { return g_server && isConnected() && g_slots[_slot].notify; }
+bool BleNusPort::notifyOn() { return g_server && isConnected() && g_slots[_slot].notify; }
+bool BleNusPort::isReady() { return !companion() && notifyOn(); }
 
 int BleNusPort::writeSome(const uint8_t* buf, int len) {
-  if (!isReady() || !g_tx || g_gatts_if == ESP_GATT_IF_NONE || len <= 0) return 0;
+  if (!notifyOn() || !g_tx || g_gatts_if == ESP_GATT_IF_NONE || len <= 0) return 0;
   uint16_t conn_id = g_slots[_slot].conn_id;
   if (esp_ble_get_cur_sendable_packets_num(conn_id) == 0) return 0;   // stack busy, try next loop
   uint16_t n = rbm::notifyChunk(mtu(), (uint16_t)(len > 0xFFFF ? 0xFFFF : len));

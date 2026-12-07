@@ -1,7 +1,7 @@
 # MobMesh tether builds. Read by tether/build.py; built by .github/workflows/build-tether.yml.
 upstream_repo: https://github.com/meshcore-dev/MeshCore.git
 upstream_ref: repeater-v1.19.0
-version: 0.1.1
+version: 0.1.8
 
 # Read-only from mods/: the repeater's radio switching (core) and MediaMesh profile, the shim's
 # radiolib hook hunks only, and the hook glue the repo's own generator writes for them.
@@ -36,6 +36,7 @@ targets:
     # Upstream's Heltec_t096_kiss_modem does not build ("-U DISPLAY_CLASS" splits into a bare -U),
     # so the tether extends the board section and adds KissModem.cpp itself.
     base_section: Heltec_t096
+    nrf52: true
     build_flags: [-D TETHER_BOARD_KIND=2, -UDISPLAY_CLASS]
 
   - board: heltec_v4_r8
@@ -54,4 +55,5 @@ targets:
     label: Seeed T1000-E
     # LR1110 radio: no second channel or scanner (those hooks are SX126x only).
     base_env: t1000e_kiss_modem
+    nrf52: true
     build_flags: [-D TETHER_BOARD_KIND=5]

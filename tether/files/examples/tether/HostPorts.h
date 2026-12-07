@@ -6,6 +6,7 @@
  */
 #include <Arduino.h>
 #include "core/KissCore.h"
+#include "core/TetherCompanion.h"
 
 #ifndef RBM_BLE_RX_SIZE
 #define RBM_BLE_RX_SIZE 1024
@@ -68,7 +69,7 @@ struct BleTiming {
 
 class BleNusPort : public rbm::HostPort {
 public:
-  // Starts the stack for n slots (ports[i] = slot i). name: advertised name ("MobMesh-Modem-1A2B");
+  // Starts the stack for n slots (ports[i] = slot i). name: advertised name ("MobMesh 1A2B 📡");
   // mark: manufacturer data (classMark). No pairing. Returns the slots granted: n, or 1 when the
   // nRF52 SoftDevice RAM is short.
   static int beginAll(BleNusPort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing);
@@ -82,9 +83,22 @@ public:
   static int slots();            // slots granted at begin
   static int connectedCount();
 
-  int readSome(uint8_t* buf, int max) override;
+  int readSome(uint8_t* buf, int max) override;   // KISS links only
   int writeSome(const uint8_t* buf, int len) override;
-  bool isReady() override;
+  bool isReady() override;                         // false for a companion link, so the mux leaves it alone
+
+  // Each connection picks its protocol from its first write: KISS, or MeshCore companion (TetherCompanion.h).
+  enum : uint8_t { PROTO_UNKNOWN = 0, PROTO_KISS = 1, PROTO_COMPANION = 2 };
+  bool companion() const { return _proto == PROTO_COMPANION; }
+  void resetProtocol() { _proto = PROTO_UNKNOWN; }
+  bool notifyOn();                                 // connected and this phone enabled TX notifications
+  int readFrame(uint8_t* buf, int max);            // companion: next whole command (one write), 0 when none
+  // Companion: one frame in one notification. 1 sent, 0 busy (try later), -1 never fits this link's MTU.
+  int writeFrame(const uint8_t* d, uint16_t len) {
+    if (!notifyOn()) return 0;
+    if (rbm::notifyChunk(mtu(), len) < len) return -1;
+    return writeSome(d, len) == len ? 1 : 0;
+  }
 
   bool isConnected() const;
   uint16_t mtu() const;
@@ -93,6 +107,25 @@ public:
   // called from BLE callbacks
   void onRx(const uint8_t* data, uint16_t len);
   uint32_t rxDropped() const { return _rx_dropped; }
+
+  // BLE stack side of onRx: KISS bytes go in as they come; a companion command goes in whole as [len lo][len hi][bytes].
+  bool rxAccept(const uint8_t* d, uint16_t len) {
+    if (len == 0) return true;
+    if (_proto == PROTO_UNKNOWN) _proto = tether::companionPick(d[0]) ? PROTO_COMPANION : PROTO_KISS;
+    if (_proto == PROTO_KISS) return _rx.pushSome(d, len) == len;
+    if (_rx.freeSpace() < (uint16_t)(len + 2)) return false;
+    uint8_t h[2] = { (uint8_t)len, (uint8_t)(len >> 8) };
+    return _rx.push(h, 2) && _rx.push(d, len);
+  }
+  // Loop side: pops one length-prefixed companion command.
+  int popFrame(uint8_t* buf, int max) {
+    if (_rx.used() < 2) return 0;
+    int lo = _rx.popByte(), hi = _rx.popByte();
+    int n = lo | (hi << 8), got = 0;
+    for (int k = 0; k < n; k++) { int b = _rx.popByte(); if (b < 0) break; if (got < max) buf[got++] = (uint8_t)b; }
+    return got;
+  }
+  volatile uint8_t _proto = PROTO_UNKNOWN;
 
   rbm::ByteRing<RBM_BLE_RX_SIZE> _rx;
   volatile uint32_t _rx_dropped = 0;
