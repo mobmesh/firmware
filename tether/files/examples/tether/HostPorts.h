@@ -67,6 +67,11 @@ struct BleTiming {
   uint16_t conn_latency;      // connection events the tether may skip
 };
 
+// Each new connection runs at mains timing for this long so its setup round trips are quick, then the mode's timing applies.
+static const uint32_t BLE_SETUP_FAST_MS = 10000;
+static const uint16_t BLE_SETUP_MIN_MS = 15, BLE_SETUP_MAX_MS = 30;
+inline bool bleSetupIsFast(const BleTiming& t) { return t.conn_min_ms <= BLE_SETUP_MIN_MS && t.conn_latency == 0; }
+
 class BleNusPort : public rbm::HostPort {
 public:
   // Starts the stack for n slots (ports[i] = slot i). name: advertised name ("MobMesh 1A2B 📡");

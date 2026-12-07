@@ -54,6 +54,7 @@ struct Slot {
   volatile bool connected;
   volatile bool notify;           // this phone enabled TX notifications (its own CCCD write)
   volatile bool params_pending;
+  volatile uint32_t fast_until;   // setup timing until this millis(); 0 = the mode's timing
   volatile uint16_t conn_id;
   esp_bd_addr_t peer;
 };
@@ -119,6 +120,8 @@ public:
       memcpy(sl.peer, param->connect.remote_bda, sizeof(esp_bd_addr_t));
       sl.conn_id = param->connect.conn_id;
       sl.notify = false;
+      uint32_t until = millis() + BLE_SETUP_FAST_MS;
+      sl.fast_until = until ? until : 1;
       sl.params_pending = true;
       sl.connected = true;
       if (g_ports) g_ports[i].resetProtocol();   // the new phone's first write picks KISS or companion
@@ -133,6 +136,7 @@ public:
     if (i >= 0) {
       g_slots[i].connected = false;
       g_slots[i].notify = false;
+      g_slots[i].fast_until = 0;
     }
     kickAdvertising();
   }
@@ -245,11 +249,19 @@ void BleNusPort::loopAll() {
   if (!g_server) return;
   for (int i = 0; i < g_nslots; i++) {
     Slot& sl = g_slots[i];
-    if (!sl.params_pending || !sl.connected) continue;
+    if (!sl.connected) continue;
+    // A connection's setup window ends: switch it to the power mode's timing (nothing to do when that is already fast).
+    if (sl.fast_until && (int32_t)(now - sl.fast_until) >= 0) {
+      sl.fast_until = 0;
+      if (!bleSetupIsFast(g_timing)) sl.params_pending = true;
+    }
+    if (!sl.params_pending) continue;
     sl.params_pending = false;
+    bool setup = sl.fast_until != 0;
     // 1.25 ms units for the interval, 10 ms units for the supervision timeout.
-    g_server->updateConnParams(sl.peer, (uint16_t)(g_timing.conn_min_ms * 4 / 5),
-                               (uint16_t)(g_timing.conn_max_ms * 4 / 5), g_timing.conn_latency, 400);
+    g_server->updateConnParams(sl.peer, (uint16_t)((setup ? BLE_SETUP_MIN_MS : g_timing.conn_min_ms) * 4 / 5),
+                               (uint16_t)((setup ? BLE_SETUP_MAX_MS : g_timing.conn_max_ms) * 4 / 5),
+                               setup ? 0 : g_timing.conn_latency, 400);
   }
 }
 

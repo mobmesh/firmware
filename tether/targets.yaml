@@ -1,7 +1,7 @@
 # MobMesh tether builds. Read by tether/build.py; built by .github/workflows/build-tether.yml.
 upstream_repo: https://github.com/meshcore-dev/MeshCore.git
 upstream_ref: repeater-v1.19.0
-version: 0.1.8
+version: 0.1.9
 
 # Read-only from mods/: the repeater's radio switching (core) and MediaMesh profile, the shim's
 # radiolib hook hunks only, and the hook glue the repo's own generator writes for them.

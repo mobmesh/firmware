@@ -167,6 +167,7 @@ Apps written for a MeshCore companion radio (MeshMapper) can connect to a tether
 | --- | --- | --- |
 | BLE advertising | 50 ms for 30 s after boot or disconnect, then 1 s | 50 ms |
 | BLE connection interval requested | 90–150 ms, latency 2 | 15–30 ms, latency 0 |
+| First 10 s of each connection | 15–30 ms, latency 0 (quick setup), then the row above | same |
 | Status light | Short blink every 4 s (two while connected) | On while connected |
 | CPU | nRF52: WFE sleep between passes. ESP32: 80 MHz with 1 ms rests (light sleep would drop BLE) | Full speed |
 | Wi-Fi power save | Maximum modem sleep | Minimum modem sleep |

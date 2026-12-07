@@ -38,6 +38,7 @@ static volatile bool g_adv_kick = false;   // a phone came or went: check advert
 static uint32_t g_next_watchdog = 0;
 static BleTiming g_timing;
 static bool g_quiet = false;
+static volatile uint32_t g_fast_until[TETHER_BLE_LINKS];   // setup timing until this millis(); 0 = the mode's timing
 
 static int slotOf(uint16_t conn) {
   if (conn == BLE_CONN_HANDLE_INVALID) return -1;
@@ -53,10 +54,10 @@ int BleNusPort::connectedCount() {
 
 int BleNusPort::slots() { return g_nslots; }
 
-static void fillConnParams(ble_gap_conn_params_t* p) {
-  p->min_conn_interval = (uint16_t)(g_timing.conn_min_ms * 4 / 5);   // 1.25 ms units
-  p->max_conn_interval = (uint16_t)(g_timing.conn_max_ms * 4 / 5);
-  p->slave_latency = g_timing.conn_latency;
+static void fillConnParams(ble_gap_conn_params_t* p, bool setup = false) {
+  p->min_conn_interval = (uint16_t)((setup ? BLE_SETUP_MIN_MS : g_timing.conn_min_ms) * 4 / 5);   // 1.25 ms units
+  p->max_conn_interval = (uint16_t)((setup ? BLE_SETUP_MAX_MS : g_timing.conn_max_ms) * 4 / 5);
+  p->slave_latency = setup ? 0 : g_timing.conn_latency;
   p->conn_sup_timeout = CONN_SUP_TIMEOUT;
 }
 
@@ -71,8 +72,10 @@ static void onConnect(uint16_t conn) {
     if (g_conn[i] != BLE_CONN_HANDLE_INVALID) continue;
     g_conn[i] = conn;
     if (g_ports) g_ports[i].resetProtocol();   // the new phone's first write picks KISS or companion
+    uint32_t until = millis() + BLE_SETUP_FAST_MS;
+    g_fast_until[i] = until ? until : 1;
     ble_gap_conn_params_t p;
-    fillConnParams(&p);
+    fillConnParams(&p, true);
     sd_ble_gap_conn_param_update(conn, &p);
     g_adv_kick = true;   // advertising stops on connect; loop starts it again while a slot is free
     return;
@@ -87,6 +90,7 @@ static void onDisconnect(uint16_t conn, uint8_t reason) {
   int i = slotOf(conn);
   if (i < 0) return;
   g_conn[i] = BLE_CONN_HANDLE_INVALID;
+  g_fast_until[i] = 0;
   g_adv_kick = true;
 }
 
@@ -198,7 +202,7 @@ void BleNusPort::setTiming(const BleTiming& timing) {
   }
   for (int i = 0; i < g_nslots; i++) {
     uint16_t conn = g_conn[i];
-    if (conn == BLE_CONN_HANDLE_INVALID) continue;
+    if (conn == BLE_CONN_HANDLE_INVALID || g_fast_until[i]) continue;   // still in setup: relaxes to the new timing later
     ble_gap_conn_params_t p;
     fillConnParams(&p);
     sd_ble_gap_conn_param_update(conn, &p);
@@ -206,6 +210,17 @@ void BleNusPort::setTiming(const BleTiming& timing) {
 }
 
 void BleNusPort::loopAll() {
+  // A connection's setup window ends: switch it to the power mode's timing (nothing to do when that is already fast).
+  for (int i = 0; i < g_nslots; i++) {
+    uint32_t until = g_fast_until[i];
+    if (!until || (int32_t)(millis() - until) < 0) continue;
+    g_fast_until[i] = 0;
+    uint16_t conn = g_conn[i];
+    if (conn == BLE_CONN_HANDLE_INVALID || bleSetupIsFast(g_timing)) continue;
+    ble_gap_conn_params_t p;
+    fillConnParams(&p);
+    sd_ble_gap_conn_param_update(conn, &p);
+  }
   // Advertising stops when a phone connects: keep it going while a slot is free (right after a
   // connect or disconnect, and by the watchdog in case it stopped).
   bool kick = g_adv_kick;
