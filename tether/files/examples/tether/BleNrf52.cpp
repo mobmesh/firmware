@@ -1,6 +1,6 @@
 #if defined(NRF52_PLATFORM)
 /*
- * Nordic UART Service for the MobMesh tether on nRF52 (Adafruit Bluefruit).
+ * BLE for the MobMesh tether on nRF52 (Adafruit Bluefruit): KISS service plus NUS for companion clients.
  * Based on Ratatosk Modem's BleNusNrf52.cpp.
  *
  * Up to TETHER_BLE_LINKS phones at once (slot model from Ratatosk Modem 0.7.0).
@@ -9,7 +9,7 @@
  * app has already encrypted. Configuration is guarded by the owner token instead.
  * The build's Bluefruit52Lib copy refuses pairing (tether_bluefruit.py); bonds left by older builds are cleared at start.
  *
- * Own service instead of BLEUart: sd_ble_gatts_hvx() is called directly; when the
+ * Own services instead of BLEUart: sd_ble_gatts_hvx() is called directly; when the
  * SoftDevice queue is full it returns NRF_ERROR_RESOURCES at once and the bytes
  * stay in the mux ring until the next loop.
  */
@@ -25,13 +25,21 @@
 #define BLE_TX_POWER 4
 #endif
 
-static BLEService        nus_svc(BLEUART_UUID_SERVICE);
+// RBM_KISS_*_UUID from KissCore.h, little-endian for Bluefruit.
+static const uint8_t KISS_SVC_UUID[16] = { 0xFA, 0xF1, 0x6F, 0xC5, 0x0D, 0xB5, 0xEB, 0xB7, 0xCD, 0x4A, 0xA8, 0x2E, 0x01, 0x00, 0x70, 0xE8 };
+static const uint8_t KISS_RX_UUID[16]  = { 0xFA, 0xF1, 0x6F, 0xC5, 0x0D, 0xB5, 0xEB, 0xB7, 0xCD, 0x4A, 0xA8, 0x2E, 0x02, 0x00, 0x70, 0xE8 };
+static const uint8_t KISS_TX_UUID[16]  = { 0xFA, 0xF1, 0x6F, 0xC5, 0x0D, 0xB5, 0xEB, 0xB7, 0xCD, 0x4A, 0xA8, 0x2E, 0x03, 0x00, 0x70, 0xE8 };
+
+static BLEService        kiss_svc(KISS_SVC_UUID);   // mux link (not advertised: the packet is full; found by discovery)
+static BLECharacteristic kiss_rx(KISS_RX_UUID);     // phone writes here
+static BLECharacteristic kiss_tx(KISS_TX_UUID);     // we notify here
+static BLEService        nus_svc(BLEUART_UUID_SERVICE);   // companion commands
+static BLECharacteristic nus_rx(BLEUART_UUID_CHR_RXD);
+static BLECharacteristic nus_tx(BLEUART_UUID_CHR_TXD);
 static BLEBas            bas_svc;   // Battery Service 0x180F (not advertised: the packet is full)
-static BLECharacteristic nus_rx(BLEUART_UUID_CHR_RXD);   // phone writes here
-static BLECharacteristic nus_tx(BLEUART_UUID_CHR_TXD);   // we notify here
 
 // Slot i is mux link 1 + i; g_conn[i] is its connection handle.
-static BleNusPort* g_ports = nullptr;
+static BlePort* g_ports = nullptr;
 static int g_nslots = 0;
 static volatile uint16_t g_conn[TETHER_BLE_LINKS];
 static volatile bool g_adv_kick = false;   // a phone came or went: check advertising in loop
@@ -46,13 +54,13 @@ static int slotOf(uint16_t conn) {
   return -1;
 }
 
-int BleNusPort::connectedCount() {
+int BlePort::connectedCount() {
   int n = 0;
   for (int i = 0; i < g_nslots; i++) if (g_conn[i] != BLE_CONN_HANDLE_INVALID) n++;
   return n;
 }
 
-int BleNusPort::slots() { return g_nslots; }
+int BlePort::slots() { return g_nslots; }
 
 static void fillConnParams(ble_gap_conn_params_t* p, bool setup = false) {
   p->min_conn_interval = (uint16_t)((setup ? BLE_SETUP_MIN_MS : g_timing.conn_min_ms) * 4 / 5);   // 1.25 ms units
@@ -71,7 +79,6 @@ static void onConnect(uint16_t conn) {
   for (int i = 0; i < g_nslots; i++) {
     if (g_conn[i] != BLE_CONN_HANDLE_INVALID) continue;
     g_conn[i] = conn;
-    if (g_ports) g_ports[i].resetProtocol();   // the new phone's first write picks KISS or companion
     uint32_t until = millis() + BLE_SETUP_FAST_MS;
     g_fast_until[i] = until ? until : 1;
     ble_gap_conn_params_t p;
@@ -95,9 +102,22 @@ static void onDisconnect(uint16_t conn, uint8_t reason) {
 }
 
 static void onRxWrite(uint16_t conn, BLECharacteristic* chr, uint8_t* data, uint16_t len) {
-  (void)chr;
   int i = slotOf(conn);
-  if (g_ports && i >= 0) g_ports[i].onRx(data, len);
+  if (g_ports && i >= 0) g_ports[i].onRx(chr == &nus_rx ? BlePort::COMP : BlePort::KISS, data, len);
+}
+
+// One notify characteristic and one write characteristic for a service.
+static void beginPair(BLEService& svc, BLECharacteristic& tx, BLECharacteristic& rx) {
+  svc.begin();
+  tx.setProperties(CHR_PROPS_NOTIFY);
+  tx.setPermission(SECMODE_OPEN, SECMODE_NO_ACCESS);
+  tx.setMaxLen(RBM_BLE_MTU - 3);
+  tx.begin();
+  rx.setProperties(CHR_PROPS_WRITE | CHR_PROPS_WRITE_WO_RESP);
+  rx.setPermission(SECMODE_NO_ACCESS, SECMODE_OPEN);
+  rx.setMaxLen(RBM_BLE_MTU - 3);
+  rx.setWriteCallback(onRxWrite, false);   // direct from the BLE task, no malloc copy
+  rx.begin();
 }
 
 // True when the peripheral bond folder holds any file (bonds stored by builds that accepted pairing).
@@ -114,7 +134,7 @@ static bool hasBonds() {
   return any;
 }
 
-int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing) {
+int BlePort::beginAll(BlePort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing) {
   if (ports == nullptr || n < 1) return 0;
   if (n > TETHER_BLE_LINKS) n = TETHER_BLE_LINKS;
   for (int i = 0; i < TETHER_BLE_LINKS; i++) g_conn[i] = BLE_CONN_HANDLE_INVALID;
@@ -150,18 +170,8 @@ int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8
   Bluefruit.Periph.setConnectCallback(onConnect);
   Bluefruit.Periph.setDisconnectCallback(onDisconnect);
 
-  nus_svc.begin();
-
-  nus_tx.setProperties(CHR_PROPS_NOTIFY);
-  nus_tx.setPermission(SECMODE_OPEN, SECMODE_NO_ACCESS);
-  nus_tx.setMaxLen(RBM_BLE_MTU - 3);
-  nus_tx.begin();
-
-  nus_rx.setProperties(CHR_PROPS_WRITE | CHR_PROPS_WRITE_WO_RESP);
-  nus_rx.setPermission(SECMODE_NO_ACCESS, SECMODE_OPEN);
-  nus_rx.setMaxLen(RBM_BLE_MTU - 3);
-  nus_rx.setWriteCallback(onRxWrite, false);   // direct from the BLE task, no malloc copy
-  nus_rx.begin();
+  beginPair(kiss_svc, kiss_tx, kiss_rx);
+  beginPair(nus_svc, nus_tx, nus_rx);
 
   bas_svc.begin();
   bas_svc.write(0);
@@ -180,7 +190,7 @@ int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8
   return n;
 }
 
-void BleNusPort::setQuiet(bool quiet) {
+void BlePort::setQuiet(bool quiet) {
   if (quiet == g_quiet) return;
   g_quiet = quiet;
   if (!quiet) { g_adv_kick = true; return; }
@@ -191,9 +201,9 @@ void BleNusPort::setQuiet(bool quiet) {
   }
 }
 
-uint32_t BleNusPort::powerCycles() { return 0; }
+uint32_t BlePort::powerCycles() { return 0; }
 
-void BleNusPort::setTiming(const BleTiming& timing) {
+void BlePort::setTiming(const BleTiming& timing) {
   g_timing = timing;
   applyAdvTiming();
   if (Bluefruit.Advertising.isRunning()) {
@@ -209,7 +219,7 @@ void BleNusPort::setTiming(const BleTiming& timing) {
   }
 }
 
-void BleNusPort::loopAll() {
+void BlePort::loopAll() {
   // A connection's setup window ends: switch it to the power mode's timing (nothing to do when that is already fast).
   for (int i = 0; i < g_nslots; i++) {
     uint32_t until = g_fast_until[i];
@@ -231,7 +241,7 @@ void BleNusPort::loopAll() {
   }
 }
 
-void BleNusPort::setBattery(uint8_t pct) {
+void BlePort::setBattery(uint8_t pct) {
   if (pct > 100) pct = 100;
   bas_svc.write(pct);   // stored for reads
   // notify(level) reaches only the last connection: notify each phone.
@@ -241,13 +251,13 @@ void BleNusPort::setBattery(uint8_t pct) {
   }
 }
 
-void BleNusPort::onRx(const uint8_t* data, uint16_t len) {
-  if (!rxAccept(data, len)) _rx_dropped += len;
+void BlePort::onRx(Chan c, const uint8_t* data, uint16_t len) {
+  if (!rxAccept(c, data, len)) _rx_dropped += len;
 }
 
-int BleNusPort::readFrame(uint8_t* buf, int max) { return popFrame(buf, max); }
+int BlePort::readFrame(uint8_t* buf, int max) { return popFrame(buf, max); }
 
-int BleNusPort::readSome(uint8_t* buf, int max) {
+int BlePort::readSome(uint8_t* buf, int max) {
   int n = 0;
   while (n < max) {
     int b = _rx.popByte();
@@ -257,9 +267,9 @@ int BleNusPort::readSome(uint8_t* buf, int max) {
   return n;
 }
 
-bool BleNusPort::isConnected() const { return _slot < g_nslots && g_conn[_slot] != BLE_CONN_HANDLE_INVALID; }
+bool BlePort::isConnected() const { return _slot < g_nslots && g_conn[_slot] != BLE_CONN_HANDLE_INVALID; }
 
-uint16_t BleNusPort::mtu() const {
+uint16_t BlePort::mtu() const {
   if (_slot >= g_nslots) return 0;
   uint16_t conn = g_conn[_slot];
   if (conn == BLE_CONN_HANDLE_INVALID) return 0;
@@ -267,23 +277,21 @@ uint16_t BleNusPort::mtu() const {
   return c ? c->getMtu() : 0;
 }
 
-bool BleNusPort::isReady() { return (_seen_kiss || !_seen_comp) && notifyOn(); }
-
-bool BleNusPort::notifyOn() {
+bool BlePort::notifyOn(Chan c) {
   if (_slot >= g_nslots) return false;
   uint16_t conn = g_conn[_slot];
   if (conn == BLE_CONN_HANDLE_INVALID) return false;
-  return nus_tx.notifyEnabled(conn);
+  return (c == COMP ? nus_tx : kiss_tx).notifyEnabled(conn);
 }
 
-int BleNusPort::writeRaw(const uint8_t* buf, int len) {
+int BlePort::writeRaw(Chan c, const uint8_t* buf, int len) {
   if (_slot >= g_nslots || len <= 0) return 0;
   uint16_t conn = g_conn[_slot];
   if (conn == BLE_CONN_HANDLE_INVALID) return 0;
   uint16_t n = rbm::notifyChunk(mtu(), (uint16_t)(len > 0xFFFF ? 0xFFFF : len));
   ble_gatts_hvx_params_t hvx;
   memset(&hvx, 0, sizeof(hvx));
-  hvx.handle = nus_tx.handles().value_handle;
+  hvx.handle = (c == COMP ? nus_tx : kiss_tx).handles().value_handle;
   hvx.type = BLE_GATT_HVX_NOTIFICATION;
   hvx.offset = 0;
   hvx.p_len = &n;

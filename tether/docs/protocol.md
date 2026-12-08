@@ -9,7 +9,7 @@ A tether speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, 
 | Link | Index in GetTetherInfo | Notes |
 | --- | --- | --- |
 | USB serial | 0 | Always present |
-| BLE Nordic UART Service | 1 | Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with manufacturer data `FF FF 'T' <0x10 \| board kind> <max dBm>` |
+| BLE KISS service | 1–3 (one per phone) | Service `E8700001-2EA8-4ACD-B7EB-B50DC56FF1FA`: write to RX `E8700002-…`, notifications on TX `E8700003-…`. Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with the Nordic UART Service UUID and manufacturer data `FF FF 'T' <0x10 \| board kind> <max dBm>`; the KISS service is found by service discovery |
 | Wi-Fi TCP (ESP32) | 2, 3 | Port 5055; see Wi-Fi below |
 
 - USB hosts open the port with DTR on and RTS off: an ESP32-S3 resets on some RTS changes.
@@ -101,7 +101,7 @@ Unsolicited frames (sent to every link):
 
 ## Companion clients (Bluetooth)
 
-Apps written for a MeshCore companion radio (MeshMapper) can connect to a tether over Bluetooth with no setup. Each Bluetooth write picks its protocol: a write that starts with `0xC0` (KISS FEND), or arrives while a KISS frame is half-received, is this protocol; any other write is one MeshCore companion command, answered in one notification (upstream `examples/companion_radio` layouts). Android shares one link between apps on the same phone, so mobmesh_one and MeshMapper can use one connection together; a companion reply is never sent inside a KISS frame, and each app skips the other's notifications.
+Apps written for a MeshCore companion radio (MeshMapper) can connect to a tether over Bluetooth with no setup. They use the Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`): each write is one MeshCore companion command, answered in one notification (upstream `examples/companion_radio` layouts). This protocol never uses NUS, so an app on the KISS service and a companion app can share one connection (Android shares one link between apps on the same phone). A companion client gets received-packet pushes while it has NUS notifications on.
 
 | Command | Reply |
 |---|---|

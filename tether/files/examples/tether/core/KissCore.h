@@ -24,7 +24,11 @@ static const uint8_t TFESC = 0xDD;
 static const uint16_t MAX_FRAME   = 512;                 // decoded bytes incl. type byte
 static const uint16_t MAX_ENCODED = 2 + 2 * (MAX_FRAME + 2);
 
-// Nordic UART Service (same UUIDs as MeshCore companion BLE and every NUS client)
+// Tether KISS service: the mux link. Its own UUIDs so it shares a connection with companion clients on NUS.
+#define RBM_KISS_SERVICE_UUID "E8700001-2EA8-4ACD-B7EB-B50DC56FF1FA"
+#define RBM_KISS_RX_UUID      "E8700002-2EA8-4ACD-B7EB-B50DC56FF1FA"  // host -> radio (write)
+#define RBM_KISS_TX_UUID      "E8700003-2EA8-4ACD-B7EB-B50DC56FF1FA"  // radio -> host (notify)
+// Nordic UART Service: MeshCore companion commands (same UUIDs as MeshCore companion BLE)
 #define RBM_NUS_SERVICE_UUID "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define RBM_NUS_RX_UUID      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"  // host -> radio (write)
 #define RBM_NUS_TX_UUID      "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"  // radio -> host (notify)

@@ -2,7 +2,7 @@
 /*
  * Firmware-side HostPort implementations (from Ratatosk Modem 0.6.1):
  *  - StreamPort: any Arduino Stream (USB CDC), non-blocking via availableForWrite()
- *  - BleNusPort: Nordic UART Service over BLE (nRF52 Bluefruit or ESP32 Bluedroid)
+ *  - BlePort: one BLE connection slot (nRF52 Bluefruit or ESP32 Bluedroid), KISS and companion services
  */
 #include <Arduino.h>
 #include "core/KissCore.h"
@@ -56,10 +56,10 @@ public:
 #error "RBM_MAX_LINKS must be at least 1 + TETHER_BLE_LINKS"
 #endif
 
-// BLE Nordic UART Service, one port per connection slot. RX (phone -> radio) arrives in the
-// BLE stack task and goes into the slot's single-producer ring; TX (radio -> phone) is sent to
-// that slot's connection only, as notifications of at most MTU-3 bytes, only while the stack
-// has a free buffer, so loop() never blocks.
+// BLE, one port per connection slot. Two services on each connection: KISS (its own UUIDs, KissCore.h) carries the mux
+// link, NUS carries MeshCore companion commands (TetherCompanion.h). RX arrives in the BLE stack task and goes into the
+// slot's single-producer rings; TX goes to that slot's connection only, as notifications of at most MTU-3 bytes, only
+// while the stack has a free buffer, so loop() never blocks.
 // Advertising and connection timing, chosen by the power mode (TetherPower.h).
 struct BleTiming {
   uint16_t adv_fast_ms;       // advertising interval right after boot or disconnect
@@ -75,12 +75,14 @@ static const uint32_t BLE_SETUP_FAST_MS = 10000;
 static const uint16_t BLE_SETUP_MIN_MS = 15, BLE_SETUP_MAX_MS = 30;
 inline bool bleSetupIsFast(const BleTiming& t) { return t.conn_min_ms <= BLE_SETUP_MIN_MS && t.conn_latency == 0; }
 
-class BleNusPort : public rbm::HostPort {
+class BlePort : public rbm::HostPort {
 public:
+  enum Chan : uint8_t { KISS = 0, COMP = 1 };   // which service a write arrived on or a notification goes to
+
   // Starts the stack for n slots (ports[i] = slot i). name: advertised name ("MobMesh 1A2B 📡");
   // mark: manufacturer data (classMark). No pairing. Returns the slots granted: n, or 1 when the
   // nRF52 SoftDevice RAM is short.
-  static int beginAll(BleNusPort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing);
+  static int beginAll(BlePort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing);
   static void setTiming(const BleTiming& timing);
   // Quiet while a USB host is in use: ESP32 powers BLE down, nRF52 stops advertising. Connected phones stay.
   static void setQuiet(bool quiet);
@@ -91,45 +93,34 @@ public:
   static int slots();            // slots granted at begin
   static int connectedCount();
 
-  int readSome(uint8_t* buf, int max) override;   // KISS bytes only
-  // KISS output: tracks frame edges so a companion reply never lands inside a KISS frame.
-  int writeSome(const uint8_t* buf, int len) override {
-    int w = writeRaw(buf, len);
-    if (w > 0) _out_edge.feed(buf, (uint16_t)w);
-    return w;
-  }
-  bool isReady() override;                         // false for a link that has only spoken companion
+  // KISS (mux link): bytes on the KISS service; ready while this phone has KISS TX notifications on.
+  int readSome(uint8_t* buf, int max) override;
+  int writeSome(const uint8_t* buf, int len) override { return writeRaw(KISS, buf, len); }
+  bool isReady() override { return notifyOn(KISS); }
 
-  // Each write picks its protocol: KISS, or a MeshCore companion command (TetherCompanion.h). Android shares one
-  // link between apps on the same phone, so one connection can carry both.
-  bool companion() const { return _seen_comp; }
-  void resetProtocol() { _seen_kiss = false; _seen_comp = false; _in_edge.reset(); _out_edge.reset(); }
-  bool notifyOn();                                 // connected and this phone enabled TX notifications
-  int readFrame(uint8_t* buf, int max);            // next whole companion command (one write), 0 when none
-  // Companion: one frame in one notification, never inside a KISS frame. 1 sent, 0 busy (try later), -1 never fits.
+  // Companion: one command per NUS write; a client is live while it has NUS TX notifications on.
+  bool companion() { return notifyOn(COMP); }
+  int readFrame(uint8_t* buf, int max);            // next whole companion command, 0 when none
+  // One reply in one notification. 1 sent, 0 busy (try later), -1 never fits.
   int writeFrame(const uint8_t* d, uint16_t len) {
-    if (!notifyOn() || _out_edge.open) return 0;
+    if (!notifyOn(COMP)) return 0;
     if (rbm::notifyChunk(mtu(), len) < len) return -1;
-    return writeRaw(d, len) == len ? 1 : 0;
+    return writeRaw(COMP, d, len) == len ? 1 : 0;
   }
 
   bool isConnected() const;
+  bool notifyOn(Chan c);                           // connected and this phone enabled notifications on c's TX
   uint16_t mtu() const;
   uint8_t slot() const { return _slot; }
 
   // called from BLE callbacks
-  void onRx(const uint8_t* data, uint16_t len);
+  void onRx(Chan c, const uint8_t* data, uint16_t len);
   uint32_t rxDropped() const { return _rx_dropped; }
 
   // BLE stack side of onRx: KISS bytes go in as they come; a companion command goes in whole as [len lo][len hi][bytes].
-  bool rxAccept(const uint8_t* d, uint16_t len) {
+  bool rxAccept(Chan c, const uint8_t* d, uint16_t len) {
     if (len == 0) return true;
-    if (!tether::companionWrite(_in_edge, d, len)) {
-      _seen_kiss = true;
-      _in_edge.feed(d, len);
-      return _rx.pushSome(d, len) == len;
-    }
-    _seen_comp = true;
+    if (c == KISS) return _rx.pushSome(d, len) == len;
     if (_crx.freeSpace() < (uint16_t)(len + 2)) return false;
     uint8_t h[2] = { (uint8_t)len, (uint8_t)(len >> 8) };
     return _crx.push(h, 2) && _crx.push(d, len);
@@ -142,11 +133,7 @@ public:
     for (int k = 0; k < n; k++) { int b = _crx.popByte(); if (b < 0) break; if (got < max) buf[got++] = (uint8_t)b; }
     return got;
   }
-  int writeRaw(const uint8_t* buf, int len);       // one notification, no frame tracking
-  volatile bool _seen_kiss = false;
-  volatile bool _seen_comp = false;
-  tether::KissEdge _in_edge;    // BLE side only
-  tether::KissEdge _out_edge;   // loop side only
+  int writeRaw(Chan c, const uint8_t* buf, int len);   // one notification on c's TX
 
   rbm::ByteRing<RBM_BLE_RX_SIZE> _rx;
   rbm::ByteRing<RBM_BLE_CMD_SIZE> _crx;

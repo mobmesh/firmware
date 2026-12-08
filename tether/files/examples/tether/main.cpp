@@ -83,7 +83,7 @@ static void usbTxKick() {
 static uint32_t usb_unplug_blips = 0;
 static void usbTxKick() {}
 #endif
-static BleNusPort ble_ports[TETHER_BLE_LINKS];   // one per phone connected at once
+static BlePort ble_ports[TETHER_BLE_LINKS];   // one per phone connected at once
 static MuxStream host(mux);
 static KissModem* modem;
 static tether::Prefs prefs;
@@ -216,7 +216,7 @@ static void startWifi() {
 #endif
 
 static void applyPowerMode() {
-  BleNusPort::setTiming(tether::bleTimingFor(prefs.power_mode));
+  BlePort::setTiming(tether::bleTimingFor(prefs.power_mode));
   node_prefs.powersaving_enabled = prefs.power_mode == tether::POWER_BATTERY ? 1 : 0;
 #if defined(ESP32)
   setCpuFrequencyMhz(prefs.power_mode == tether::POWER_BATTERY ? 80 : 240);
@@ -239,7 +239,7 @@ static void radio2Command(uint8_t cmd, const char* text) {
 // Links with a host actually attached: USB always reports ready, so it counts only while a host has the port open.
 static bool linkAttached(int li) { return mux.isReady(li) && mux.hostPresent(li); }
 
-// ---- companion clients (MeshMapper): BLE links whose first write was a MeshCore companion command
+// ---- companion clients (MeshMapper): MeshCore companion commands on each connection's NUS service
 
 static tether::CompanionState comp_state;
 static tether::CompanionIdentity comp_ident;   // the owner app's key and name (SetCompanionId), 2 hours, RAM only
@@ -252,7 +252,8 @@ struct CompanionOutbox {
 };
 static CompanionOutbox comp_out[TETHER_BLE_LINKS];
 
-static bool companionLive(int i) { return ble_ports[i].companion() && ble_ports[i].isConnected(); }
+// Live: subscribed to NUS TX, so it gets received-packet pushes.
+static bool companionLive(int i) { return ble_ports[i].companion(); }
 
 static int companionCount() {
   int n = 0;
@@ -295,7 +296,7 @@ static void companionLoop() {
   for (int i = 0; i < TETHER_BLE_LINKS; i++) {
     CompanionOutbox& o = comp_out[i];
     uint8_t cmd[tether::COMPANION_MAX_FRAME], reply[tether::COMPANION_MAX_FRAME];
-    if (!companionLive(i)) { o.count = 0; while (ble_ports[i].readFrame(cmd, sizeof(cmd)) > 0) {} continue; }   // a dropped phone's commands go nowhere
+    if (!ble_ports[i].isConnected()) { o.count = 0; while (ble_ports[i].readFrame(cmd, sizeof(cmd)) > 0) {} continue; }   // a dropped phone's commands go nowhere
     int n;
     while (o.count < 4 && (n = ble_ports[i].readFrame(cmd, sizeof(cmd))) > 0) {
       tether::CompanionInfo info;
@@ -590,10 +591,10 @@ static bool tetherCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       size_t used;
 #if defined(ESP32)
       used = strlen(text);
-      snprintf(text + used, sizeof(text) - used, " ble_cycles=%lu heap=%lu", (unsigned long)BleNusPort::powerCycles(), (unsigned long)ESP.getFreeHeap());
+      snprintf(text + used, sizeof(text) - used, " ble_cycles=%lu heap=%lu", (unsigned long)BlePort::powerCycles(), (unsigned long)ESP.getFreeHeap());
 #endif
       used = strlen(text);
-      snprintf(text + used, sizeof(text) - used, " ble_slots=%d ble_conns=%d", BleNusPort::slots(), BleNusPort::connectedCount());
+      snprintf(text + used, sizeof(text) - used, " ble_slots=%d ble_conns=%d", BlePort::slots(), BlePort::connectedCount());
       memset(&dbg, 0, sizeof(dbg));
       answer(sub, (const uint8_t*)text, (uint16_t)strlen(text));
       return true;
@@ -662,7 +663,7 @@ static void bleQuietLoop() {
   if (!present) session = false;
   bool usb_in_use = session || (seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS);
   if (!usb_in_use) usb_claimed = false;   // the claim ends with the USB session
-  BleNusPort::setQuiet(tether::bleQuiet(usb_claimed, usb_in_use, prefs.power_mode == tether::POWER_MAINS));
+  BlePort::setQuiet(tether::bleQuiet(usb_claimed, usb_in_use, prefs.power_mode == tether::POWER_MAINS));
 }
 
 // A link that connects or drops starts locked; a dropped link's transmits are discarded.
@@ -683,7 +684,7 @@ static void battLoop() {
   uint16_t mv = board.getBattMilliVolts();
   if (mv == 0) return;
   int pct = ((int)mv - 3000) / 12;   // 3.0 V = 0 %, 4.2 V = 100 %
-  BleNusPort::setBattery((uint8_t)(pct < 0 ? 0 : pct > 100 ? 100 : pct));
+  BlePort::setBattery((uint8_t)(pct < 0 ? 0 : pct > 100 ? 100 : pct));
 }
 
 // Battery mode on nRF52: WFE sleep between passes, which the SoftDevice keeps BLE alive through. ESP32 does not rest.
@@ -748,7 +749,7 @@ void setup() {
   for (char* c = host_name; *c; c++) *c = (char)tolower(*c);
   uint8_t mark[5];
   int mark_len = rbm::classMark(TETHER_BOARD_KIND, (int8_t)MAX_LORA_TX_POWER, mark, sizeof(mark));
-  BleNusPort::beginAll(ble_ports, TETHER_BLE_LINKS, ble_name, mark, (uint8_t)mark_len, tether::bleTimingFor(prefs.power_mode));
+  BlePort::beginAll(ble_ports, TETHER_BLE_LINKS, ble_name, mark, (uint8_t)mark_len, tether::bleTimingFor(prefs.power_mode));
   companionBegin(device_id, ble_name);
 
   modem = new KissModem(host, no_identity, rng, radio_driver, board, sensors);
@@ -797,7 +798,7 @@ void loop() {
     dbg.dio_since = 0;
   }
   modLoop();   // core and media-mesh: channel switching, timers
-  BleNusPort::loopAll();
+  BlePort::loopAll();
   bleQuietLoop();
   companionLoop();
 #if defined(ESP32)

@@ -1,6 +1,6 @@
 #if defined(ESP32)
 /*
- * Nordic UART Service for the MobMesh tether on ESP32 (Arduino Bluedroid BLE).
+ * BLE for the MobMesh tether on ESP32 (Arduino Bluedroid): KISS service plus NUS for companion clients.
  * Based on Ratatosk Modem's BleNusEsp32.cpp.
  *
  * Up to TETHER_BLE_LINKS phones at once: the prebuilt Bluedroid allows 4 ACL links
@@ -24,9 +24,6 @@
 #include "esp_gatt_common_api.h"
 #include "esp_gap_ble_api.h"
 
-#define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
-#define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"   // phone writes here
-#define NUS_TX      "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"   // we notify here
 #define ADV_RESTART_MS 1000
 
 // Refuses every pairing request; the library would accept them with no callbacks set.
@@ -52,7 +49,7 @@ static void clearBonds() {
 // One connection per slot; slot i is mux link 1 + i. Written in the BLE task, read in loop.
 struct Slot {
   volatile bool connected;
-  volatile bool notify;           // this phone enabled TX notifications (its own CCCD write)
+  volatile bool notify[2];        // this phone enabled TX notifications per BlePort::Chan (its own CCCD writes)
   volatile bool params_pending;
   volatile uint32_t fast_until;   // setup timing until this millis(); 0 = the mode's timing
   volatile uint16_t conn_id;
@@ -60,12 +57,13 @@ struct Slot {
 };
 
 static portMUX_TYPE g_rx_mux = portMUX_INITIALIZER_UNLOCKED;
-static BleNusPort* g_ports = nullptr;
+static BlePort* g_ports = nullptr;
 static int g_nslots = 0;
 static Slot g_slots[TETHER_BLE_LINKS];
 static BLEServer* g_server = nullptr;
-static BLECharacteristic* g_tx = nullptr;
-static BLE2902* g_cccd = nullptr;
+static BLECharacteristic* g_tx[2] = { nullptr, nullptr };   // per BlePort::Chan
+static BLECharacteristic* g_rx_comp = nullptr;
+static BLE2902* g_cccd[2] = { nullptr, nullptr };
 static volatile esp_gatt_if_t g_gatts_if = ESP_GATT_IF_NONE;   // from the raw events (BLEServer keeps it private)
 static volatile uint32_t g_adv_restart_at = 0;   // 0 = no restart pending
 static BleTiming g_timing;
@@ -84,13 +82,13 @@ static int slotOf(uint16_t conn_id) {
   return -1;
 }
 
-int BleNusPort::connectedCount() {
+int BlePort::connectedCount() {
   int n = 0;
   for (int i = 0; i < g_nslots; i++) if (g_slots[i].connected) n++;
   return n;
 }
 
-int BleNusPort::slots() { return g_nslots; }
+int BlePort::slots() { return g_nslots; }
 
 static void kickAdvertising() {
   uint32_t t = millis() + ADV_RESTART_MS;
@@ -119,12 +117,11 @@ public:
       if (sl.connected) continue;
       memcpy(sl.peer, param->connect.remote_bda, sizeof(esp_bd_addr_t));
       sl.conn_id = param->connect.conn_id;
-      sl.notify = false;
+      sl.notify[0] = sl.notify[1] = false;
       uint32_t until = millis() + BLE_SETUP_FAST_MS;
       sl.fast_until = until ? until : 1;
       sl.params_pending = true;
       sl.connected = true;
-      if (g_ports) g_ports[i].resetProtocol();   // the new phone's first write picks KISS or companion
       kickAdvertising();   // keep advertising while a slot is free
       return;
     }
@@ -135,16 +132,16 @@ public:
     int i = slotOf(param->disconnect.conn_id);
     if (i >= 0) {
       g_slots[i].connected = false;
-      g_slots[i].notify = false;
+      g_slots[i].notify[0] = g_slots[i].notify[1] = false;
       g_slots[i].fast_until = 0;
     }
     kickAdvertising();
   }
   void onWrite(BLECharacteristic* c, esp_ble_gatts_cb_param_t* param) override {
-    (void)c;
     int i = slotOf(param->write.conn_id);
     if (!g_ports || i < 0) return;
-    g_ports[i].onRx(param->write.value, param->write.len);   // this write's bytes, not the shared value
+    BlePort::Chan ch = c == g_rx_comp ? BlePort::COMP : BlePort::KISS;
+    g_ports[i].onRx(ch, param->write.value, param->write.len);   // this write's bytes, not the shared value
   }
 };
 
@@ -153,16 +150,31 @@ static TetherBleCallbacks g_cb;
 // Raw GATT events: each phone's own CCCD write (BLE2902 keeps one value for every peer).
 static void gattsEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t* param) {
   if (event == ESP_GATTS_REG_EVT || (event == ESP_GATTS_CONNECT_EVT && gatts_if != ESP_GATT_IF_NONE)) g_gatts_if = gatts_if;
-  if (event != ESP_GATTS_WRITE_EVT || !g_cccd || param->write.handle != g_cccd->getHandle() || param->write.len < 1) return;
-  int i = slotOf(param->write.conn_id);
-  if (i >= 0) g_slots[i].notify = (param->write.value[0] & 0x01) != 0;
+  if (event != ESP_GATTS_WRITE_EVT || param->write.len < 1) return;
+  for (int c = 0; c < 2; c++) {
+    if (!g_cccd[c] || param->write.handle != g_cccd[c]->getHandle()) continue;
+    int i = slotOf(param->write.conn_id);
+    if (i >= 0) g_slots[i].notify[c] = (param->write.value[0] & 0x01) != 0;
+  }
 }
 
-int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing) {
+// One service with a notify TX (own CCCD) and a write RX; returns the RX characteristic.
+static BLECharacteristic* addService(BlePort::Chan c, const char* svc_uuid, const char* tx_uuid, const char* rx_uuid) {
+  BLEService* svc = g_server->createService(svc_uuid);
+  g_tx[c] = svc->createCharacteristic(tx_uuid, BLECharacteristic::PROPERTY_NOTIFY);
+  g_cccd[c] = new BLE2902();
+  g_tx[c]->addDescriptor(g_cccd[c]);
+  BLECharacteristic* rx = svc->createCharacteristic(rx_uuid, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+  rx->setCallbacks(&g_cb);
+  svc->start();
+  return rx;
+}
+
+int BlePort::beginAll(BlePort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing) {
   if (ports == nullptr || n < 1) return 0;
   if (n > TETHER_BLE_LINKS) n = TETHER_BLE_LINKS;
   for (int i = 0; i < n; i++) ports[i]._slot = (uint8_t)i;
-  for (int i = 0; i < TETHER_BLE_LINKS; i++) { g_slots[i].connected = false; g_slots[i].notify = false; g_slots[i].params_pending = false; }
+  for (int i = 0; i < TETHER_BLE_LINKS; i++) { g_slots[i].connected = false; g_slots[i].notify[0] = g_slots[i].notify[1] = false; g_slots[i].params_pending = false; }
   g_ports = ports;
   g_nslots = n;
   g_timing = timing;
@@ -178,17 +190,12 @@ int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8
   g_server = BLEDevice::createServer();
   g_server->setCallbacks(&g_cb);
 
-  BLEService* svc = g_server->createService(NUS_SERVICE);
-  g_tx = svc->createCharacteristic(NUS_TX, BLECharacteristic::PROPERTY_NOTIFY);
-  g_cccd = new BLE2902();
-  g_tx->addDescriptor(g_cccd);
-  BLECharacteristic* rx = svc->createCharacteristic(NUS_RX,
-      BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
-  rx->setCallbacks(&g_cb);
-  svc->start();
+  addService(BlePort::KISS, RBM_KISS_SERVICE_UUID, RBM_KISS_TX_UUID, RBM_KISS_RX_UUID);
+  g_rx_comp = addService(BlePort::COMP, RBM_NUS_SERVICE_UUID, RBM_NUS_TX_UUID, RBM_NUS_RX_UUID);
 
+  // NUS only: the KISS UUID does not fit beside it and the name, and apps find it by discovery.
   BLEAdvertising* adv = g_server->getAdvertising();
-  adv->addServiceUUID(NUS_SERVICE);
+  adv->addServiceUUID(RBM_NUS_SERVICE_UUID);
   adv->setScanResponse(true);
   BLEAdvertisementData sr;
   sr.setName(name);
@@ -198,14 +205,14 @@ int BleNusPort::beginAll(BleNusPort* ports, int n, const char* name, const uint8
   return n;
 }
 
-void BleNusPort::setTiming(const BleTiming& timing) {
+void BlePort::setTiming(const BleTiming& timing) {
   g_timing = timing;
   if (g_adv_running) startAdvertising(false);
   for (int i = 0; i < g_nslots; i++) if (g_slots[i].connected) g_slots[i].params_pending = true;
 }
 
 // Quiet drops connected phones (USB has priority), then powers the controller and Bluedroid down once they are gone.
-void BleNusPort::setQuiet(bool quiet) {
+void BlePort::setQuiet(bool quiet) {
   if (!quiet) g_dropping = false;
   if (quiet && g_server && connectedCount() > 0 && !g_dropping) {
     g_dropping = true;
@@ -216,8 +223,9 @@ void BleNusPort::setQuiet(bool quiet) {
     g_dropping = false;
     g_server->getAdvertising()->stop();
     g_server = nullptr;   // the old server objects stay allocated: the library cannot free them
-    g_tx = nullptr;
-    g_cccd = nullptr;
+    g_tx[0] = g_tx[1] = nullptr;
+    g_cccd[0] = g_cccd[1] = nullptr;
+    g_rx_comp = nullptr;
     g_adv_restart_at = 0;
     g_adv_running = false;
     BLEDevice::deinit(false);
@@ -229,11 +237,11 @@ void BleNusPort::setQuiet(bool quiet) {
   }
 }
 
-uint32_t BleNusPort::powerCycles() { return g_power_cycles; }
+uint32_t BlePort::powerCycles() { return g_power_cycles; }
 
-void BleNusPort::setBattery(uint8_t pct) { (void)pct; }
+void BlePort::setBattery(uint8_t pct) { (void)pct; }
 
-void BleNusPort::loopAll() {
+void BlePort::loopAll() {
   uint32_t now = millis();
   bool slot_free = connectedCount() < g_nslots;
   uint32_t t = g_adv_restart_at;
@@ -265,21 +273,21 @@ void BleNusPort::loopAll() {
   }
 }
 
-void BleNusPort::onRx(const uint8_t* data, uint16_t len) {
+void BlePort::onRx(Chan c, const uint8_t* data, uint16_t len) {
   portENTER_CRITICAL(&g_rx_mux);
-  bool ok = rxAccept(data, len);
+  bool ok = rxAccept(c, data, len);
   portEXIT_CRITICAL(&g_rx_mux);
   if (!ok) _rx_dropped += len;
 }
 
-int BleNusPort::readFrame(uint8_t* buf, int max) {
+int BlePort::readFrame(uint8_t* buf, int max) {
   portENTER_CRITICAL(&g_rx_mux);
   int n = popFrame(buf, max);
   portEXIT_CRITICAL(&g_rx_mux);
   return n;
 }
 
-int BleNusPort::readSome(uint8_t* buf, int max) {
+int BlePort::readSome(uint8_t* buf, int max) {
   int n = 0;
   portENTER_CRITICAL(&g_rx_mux);
   while (n < max) {
@@ -291,23 +299,22 @@ int BleNusPort::readSome(uint8_t* buf, int max) {
   return n;
 }
 
-bool BleNusPort::isConnected() const { return _slot < g_nslots && g_slots[_slot].connected; }
+bool BlePort::isConnected() const { return _slot < g_nslots && g_slots[_slot].connected; }
 
-uint16_t BleNusPort::mtu() const {
+uint16_t BlePort::mtu() const {
   if (!isConnected() || !g_server) return 0;
   return g_server->getPeerMTU(g_slots[_slot].conn_id);
 }
 
-bool BleNusPort::notifyOn() { return g_server && isConnected() && g_slots[_slot].notify; }
-bool BleNusPort::isReady() { return (_seen_kiss || !_seen_comp) && notifyOn(); }
+bool BlePort::notifyOn(Chan c) { return g_server && isConnected() && g_slots[_slot].notify[c]; }
 
-int BleNusPort::writeRaw(const uint8_t* buf, int len) {
-  if (!notifyOn() || !g_tx || g_gatts_if == ESP_GATT_IF_NONE || len <= 0) return 0;
+int BlePort::writeRaw(Chan c, const uint8_t* buf, int len) {
+  if (!notifyOn(c) || !g_tx[c] || g_gatts_if == ESP_GATT_IF_NONE || len <= 0) return 0;
   uint16_t conn_id = g_slots[_slot].conn_id;
   if (esp_ble_get_cur_sendable_packets_num(conn_id) == 0) return 0;   // stack busy, try next loop
   uint16_t n = rbm::notifyChunk(mtu(), (uint16_t)(len > 0xFFFF ? 0xFFFF : len));
   if (n == 0) return 0;
-  if (esp_ble_gatts_send_indicate(g_gatts_if, conn_id, g_tx->getHandle(), n, (uint8_t*)buf, false) != ESP_OK) return 0;
+  if (esp_ble_gatts_send_indicate(g_gatts_if, conn_id, g_tx[c]->getHandle(), n, (uint8_t*)buf, false) != ESP_OK) return 0;
   return n;
 }
 
