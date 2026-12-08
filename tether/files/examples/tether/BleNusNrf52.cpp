@@ -245,10 +245,9 @@ void BleNusPort::onRx(const uint8_t* data, uint16_t len) {
   if (!rxAccept(data, len)) _rx_dropped += len;
 }
 
-int BleNusPort::readFrame(uint8_t* buf, int max) { return companion() ? popFrame(buf, max) : 0; }
+int BleNusPort::readFrame(uint8_t* buf, int max) { return popFrame(buf, max); }
 
 int BleNusPort::readSome(uint8_t* buf, int max) {
-  if (companion()) return 0;
   int n = 0;
   while (n < max) {
     int b = _rx.popByte();
@@ -268,7 +267,7 @@ uint16_t BleNusPort::mtu() const {
   return c ? c->getMtu() : 0;
 }
 
-bool BleNusPort::isReady() { return !companion() && notifyOn(); }
+bool BleNusPort::isReady() { return (_seen_kiss || !_seen_comp) && notifyOn(); }
 
 bool BleNusPort::notifyOn() {
   if (_slot >= g_nslots) return false;
@@ -277,7 +276,7 @@ bool BleNusPort::notifyOn() {
   return nus_tx.notifyEnabled(conn);
 }
 
-int BleNusPort::writeSome(const uint8_t* buf, int len) {
+int BleNusPort::writeRaw(const uint8_t* buf, int len) {
   if (_slot >= g_nslots || len <= 0) return 0;
   uint16_t conn = g_conn[_slot];
   if (conn == BLE_CONN_HANDLE_INVALID) return 0;

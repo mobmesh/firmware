@@ -306,8 +306,30 @@ static void testScan() {
 static uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 
 static void testCompanion() {
-  CHECK(companionPick(0xC0) == false);   // KISS
-  CHECK(companionPick(0x16) && companionPick(0x01));
+  {
+    KissEdge e;
+    const uint8_t q[] = { 0x16, 0x03 }, kiss[] = { 0xC0, 0x00, 0x01, 0x02, 0xC0 };
+    CHECK(companionWrite(e, q, sizeof(q)));              // DEVICE_QUERY on an idle link
+    CHECK(!companionWrite(e, kiss, sizeof(kiss)));       // KISS frame
+    e.feed(kiss, sizeof(kiss));
+    CHECK(!e.open);                                      // whole frame closes
+    CHECK(companionWrite(e, q, sizeof(q)));              // companion between KISS frames
+    const uint8_t head[] = { 0xC0, 0x00, 0x16, 0x03 }, tail[] = { 0x05, 0xC0 };
+    e.feed(head, sizeof(head));
+    CHECK(e.open);
+    CHECK(!companionWrite(e, tail, sizeof(tail)));       // continuation of a split KISS frame
+    e.feed(tail, sizeof(tail));
+    CHECK(!e.open);
+    const uint8_t sync[] = { 0xC0, 0xC0, 0x00, 0x07, 0xC0 };
+    e.feed(sync, sizeof(sync));
+    CHECK(!e.open);                                      // leading double FEND still one frame
+    const uint8_t lone[] = { 0xC0 };
+    e.feed(lone, 1);
+    CHECK(e.open);
+    CHECK(!companionWrite(e, q, sizeof(q)));             // open frame: bytes stay KISS
+    uint8_t none[1] = { 0 };
+    CHECK(!companionWrite(e, none, 0));
+  }
   CompanionInfo info;
   memset(&info, 0, sizeof(info));
   for (int i = 0; i < 32; i++) info.pub_key[i] = (uint8_t)i;

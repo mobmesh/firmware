@@ -294,8 +294,8 @@ static void companionFill(tether::CompanionInfo& info) {
 static void companionLoop() {
   for (int i = 0; i < TETHER_BLE_LINKS; i++) {
     CompanionOutbox& o = comp_out[i];
-    if (!companionLive(i)) { o.count = 0; continue; }
     uint8_t cmd[tether::COMPANION_MAX_FRAME], reply[tether::COMPANION_MAX_FRAME];
+    if (!companionLive(i)) { o.count = 0; while (ble_ports[i].readFrame(cmd, sizeof(cmd)) > 0) {} continue; }   // a dropped phone's commands go nowhere
     int n;
     while (o.count < 4 && (n = ble_ports[i].readFrame(cmd, sizeof(cmd))) > 0) {
       tether::CompanionInfo info;

@@ -11,6 +11,9 @@
 #ifndef RBM_BLE_RX_SIZE
 #define RBM_BLE_RX_SIZE 1024
 #endif
+#ifndef RBM_BLE_CMD_SIZE
+#define RBM_BLE_CMD_SIZE 512
+#endif
 #ifndef RBM_BLE_MTU
 #define RBM_BLE_MTU 247
 #endif
@@ -88,21 +91,26 @@ public:
   static int slots();            // slots granted at begin
   static int connectedCount();
 
-  int readSome(uint8_t* buf, int max) override;   // KISS links only
-  int writeSome(const uint8_t* buf, int len) override;
-  bool isReady() override;                         // false for a companion link, so the mux leaves it alone
+  int readSome(uint8_t* buf, int max) override;   // KISS bytes only
+  // KISS output: tracks frame edges so a companion reply never lands inside a KISS frame.
+  int writeSome(const uint8_t* buf, int len) override {
+    int w = writeRaw(buf, len);
+    if (w > 0) _out_edge.feed(buf, (uint16_t)w);
+    return w;
+  }
+  bool isReady() override;                         // false for a link that has only spoken companion
 
-  // Each connection picks its protocol from its first write: KISS, or MeshCore companion (TetherCompanion.h).
-  enum : uint8_t { PROTO_UNKNOWN = 0, PROTO_KISS = 1, PROTO_COMPANION = 2 };
-  bool companion() const { return _proto == PROTO_COMPANION; }
-  void resetProtocol() { _proto = PROTO_UNKNOWN; }
+  // Each write picks its protocol: KISS, or a MeshCore companion command (TetherCompanion.h). Android shares one
+  // link between apps on the same phone, so one connection can carry both.
+  bool companion() const { return _seen_comp; }
+  void resetProtocol() { _seen_kiss = false; _seen_comp = false; _in_edge.reset(); _out_edge.reset(); }
   bool notifyOn();                                 // connected and this phone enabled TX notifications
-  int readFrame(uint8_t* buf, int max);            // companion: next whole command (one write), 0 when none
-  // Companion: one frame in one notification. 1 sent, 0 busy (try later), -1 never fits this link's MTU.
+  int readFrame(uint8_t* buf, int max);            // next whole companion command (one write), 0 when none
+  // Companion: one frame in one notification, never inside a KISS frame. 1 sent, 0 busy (try later), -1 never fits.
   int writeFrame(const uint8_t* d, uint16_t len) {
-    if (!notifyOn()) return 0;
+    if (!notifyOn() || _out_edge.open) return 0;
     if (rbm::notifyChunk(mtu(), len) < len) return -1;
-    return writeSome(d, len) == len ? 1 : 0;
+    return writeRaw(d, len) == len ? 1 : 0;
   }
 
   bool isConnected() const;
@@ -116,23 +124,32 @@ public:
   // BLE stack side of onRx: KISS bytes go in as they come; a companion command goes in whole as [len lo][len hi][bytes].
   bool rxAccept(const uint8_t* d, uint16_t len) {
     if (len == 0) return true;
-    if (_proto == PROTO_UNKNOWN) _proto = tether::companionPick(d[0]) ? PROTO_COMPANION : PROTO_KISS;
-    if (_proto == PROTO_KISS) return _rx.pushSome(d, len) == len;
-    if (_rx.freeSpace() < (uint16_t)(len + 2)) return false;
+    if (!tether::companionWrite(_in_edge, d, len)) {
+      _seen_kiss = true;
+      _in_edge.feed(d, len);
+      return _rx.pushSome(d, len) == len;
+    }
+    _seen_comp = true;
+    if (_crx.freeSpace() < (uint16_t)(len + 2)) return false;
     uint8_t h[2] = { (uint8_t)len, (uint8_t)(len >> 8) };
-    return _rx.push(h, 2) && _rx.push(d, len);
+    return _crx.push(h, 2) && _crx.push(d, len);
   }
   // Loop side: pops one length-prefixed companion command.
   int popFrame(uint8_t* buf, int max) {
-    if (_rx.used() < 2) return 0;
-    int lo = _rx.popByte(), hi = _rx.popByte();
+    if (_crx.used() < 2) return 0;
+    int lo = _crx.popByte(), hi = _crx.popByte();
     int n = lo | (hi << 8), got = 0;
-    for (int k = 0; k < n; k++) { int b = _rx.popByte(); if (b < 0) break; if (got < max) buf[got++] = (uint8_t)b; }
+    for (int k = 0; k < n; k++) { int b = _crx.popByte(); if (b < 0) break; if (got < max) buf[got++] = (uint8_t)b; }
     return got;
   }
-  volatile uint8_t _proto = PROTO_UNKNOWN;
+  int writeRaw(const uint8_t* buf, int len);       // one notification, no frame tracking
+  volatile bool _seen_kiss = false;
+  volatile bool _seen_comp = false;
+  tether::KissEdge _in_edge;    // BLE side only
+  tether::KissEdge _out_edge;   // loop side only
 
   rbm::ByteRing<RBM_BLE_RX_SIZE> _rx;
+  rbm::ByteRing<RBM_BLE_CMD_SIZE> _crx;
   volatile uint32_t _rx_dropped = 0;
   uint8_t _slot = 0;
 };

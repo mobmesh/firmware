@@ -273,7 +273,6 @@ void BleNusPort::onRx(const uint8_t* data, uint16_t len) {
 }
 
 int BleNusPort::readFrame(uint8_t* buf, int max) {
-  if (!companion()) return 0;
   portENTER_CRITICAL(&g_rx_mux);
   int n = popFrame(buf, max);
   portEXIT_CRITICAL(&g_rx_mux);
@@ -281,7 +280,6 @@ int BleNusPort::readFrame(uint8_t* buf, int max) {
 }
 
 int BleNusPort::readSome(uint8_t* buf, int max) {
-  if (companion()) return 0;
   int n = 0;
   portENTER_CRITICAL(&g_rx_mux);
   while (n < max) {
@@ -301,9 +299,9 @@ uint16_t BleNusPort::mtu() const {
 }
 
 bool BleNusPort::notifyOn() { return g_server && isConnected() && g_slots[_slot].notify; }
-bool BleNusPort::isReady() { return !companion() && notifyOn(); }
+bool BleNusPort::isReady() { return (_seen_kiss || !_seen_comp) && notifyOn(); }
 
-int BleNusPort::writeSome(const uint8_t* buf, int len) {
+int BleNusPort::writeRaw(const uint8_t* buf, int len) {
   if (!notifyOn() || !g_tx || g_gatts_if == ESP_GATT_IF_NONE || len <= 0) return 0;
   uint16_t conn_id = g_slots[_slot].conn_id;
   if (esp_ble_get_cur_sendable_packets_num(conn_id) == 0) return 0;   // stack busy, try next loop

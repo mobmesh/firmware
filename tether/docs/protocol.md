@@ -101,7 +101,7 @@ Unsolicited frames (sent to every link):
 
 ## Companion clients (Bluetooth)
 
-Apps written for a MeshCore companion radio (MeshMapper) can connect to a tether over Bluetooth with no setup. Each Bluetooth connection picks its protocol from its first write: `0xC0` (KISS FEND) is this protocol; anything else is the MeshCore companion protocol, one command per write and one reply per notification (upstream `examples/companion_radio` layouts).
+Apps written for a MeshCore companion radio (MeshMapper) can connect to a tether over Bluetooth with no setup. Each Bluetooth write picks its protocol: a write that starts with `0xC0` (KISS FEND), or arrives while a KISS frame is half-received, is this protocol; any other write is one MeshCore companion command, answered in one notification (upstream `examples/companion_radio` layouts). Android shares one link between apps on the same phone, so mobmesh_one and MeshMapper can use one connection together; a companion reply is never sent inside a KISS frame, and each app skips the other's notifications.
 
 | Command | Reply |
 |---|---|
@@ -165,7 +165,7 @@ Apps written for a MeshCore companion radio (MeshMapper) can connect to a tether
 
 | Setting | Battery (default) | Mains |
 | --- | --- | --- |
-| BLE advertising | 50 ms for 30 s after boot or disconnect, then 1 s | 50 ms |
+| BLE advertising | 50 ms for 2 min after boot or disconnect, then 250 ms | 50 ms |
 | BLE connection interval requested | 90–150 ms, latency 2 | 15–30 ms, latency 0 |
 | First 10 s of each connection | 15–30 ms, latency 0 (quick setup), then the row above | same |
 | Status light | Short blink every 4 s (two while connected) | On while connected |

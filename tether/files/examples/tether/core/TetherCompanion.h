@@ -71,8 +71,28 @@ bool companionIdLive(CompanionIdentity& id, uint32_t now_ms);
 // GetCompanionId answer: [seconds left u32][key 32][path hash mode][name], or [0,0,0,0] when none. Returns its length.
 uint16_t companionIdGet(CompanionIdentity& id, uint32_t now_ms, uint8_t* out);
 
-// True when a connection's first byte means companion (KISS frames start with FEND 0xC0).
-inline bool companionPick(uint8_t first) { return first != 0xC0; }
+// Tracks whether a byte stream is inside a KISS frame (FEND 0xC0 opens; the next FEND after content closes).
+struct KissEdge {
+  bool open = false;
+  bool content = false;
+  void reset() { open = false; content = false; }
+  void feed(const uint8_t* d, uint16_t len) {
+    for (uint16_t i = 0; i < len; i++) {
+      if (d[i] == 0xC0) {
+        if (open && content) open = false;
+        else open = true;
+        content = false;
+      } else if (open) {
+        content = true;
+      }
+    }
+  }
+};
+
+// One BLE write is a companion command when no KISS frame is half-received and it does not start with FEND.
+inline bool companionWrite(const KissEdge& in, const uint8_t* d, uint16_t len) {
+  return len > 0 && !in.open && d[0] != 0xC0;
+}
 
 // Answers one command frame into out (COMPANION_MAX_FRAME bytes). Returns the reply length.
 uint16_t companionHandle(const uint8_t* cmd, uint16_t len, const CompanionInfo& info, CompanionState& st,

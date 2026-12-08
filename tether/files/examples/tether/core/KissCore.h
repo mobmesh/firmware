@@ -291,7 +291,8 @@ int bleName(const uint8_t* chip_id, int id_len, char* out, int out_size);
 // nibble = format version 1, low nibble = board kind) and the board's highest
 // LoRa TX power in dBm (signed). The app finds tethers by it. out must hold
 // 5 bytes. Returns 5, or 0 on bad arguments.
-enum : uint8_t { TETHER_BOARD_OTHER = 0, TETHER_BOARD_HELTEC_V4 = 1, TETHER_BOARD_T096 = 2, TETHER_BOARD_V4_R8 = 3, TETHER_BOARD_TRACKER_V2 = 4 };
+enum : uint8_t { TETHER_BOARD_OTHER = 0, TETHER_BOARD_HELTEC_V4 = 1, TETHER_BOARD_T096 = 2, TETHER_BOARD_V4_R8 = 3, TETHER_BOARD_TRACKER_V2 = 4,
+                 TETHER_BOARD_T1000E = 5, TETHER_BOARD_WISMESH_TAG = 6, TETHER_BOARD_HELTEC_T1 = 7 };
 int classMark(uint8_t board, int8_t max_dbm, uint8_t* out, int out_size);
 
 }  // namespace rbm
