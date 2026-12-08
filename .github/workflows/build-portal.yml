@@ -1,0 +1,45 @@
+name: build-portal
+run-name: build-portal on ${{ github.ref_name }}
+
+# MobMesh portal firmware: upstream kiss_modem plus portal/ (see portal/README.md).
+# Runs on demand until a schedule is chosen, and when anything the portal reads changes,
+# including the shared radio pieces it takes from mods/, so a repeater-side change that
+# breaks the portal shows up the same day.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'portal/**'
+      - 'mods/core/files/**'
+      - 'mods/media-mesh/files/**'
+      - 'mods/shim/patches/**'
+      - '.github/workflows/build-portal.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: host tests and firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        run: pip install --quiet pyyaml==6.0.3 platformio==6.1.19
+
+      - name: Host tests
+        run: python3 portal/build.py test
+
+      - name: Build every portal target
+        run: python3 portal/build.py build --work "$RUNNER_TEMP/portal" --out portal-out --reference ""
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: portal-firmware
+          path: portal-out/
+          if-no-files-found: error

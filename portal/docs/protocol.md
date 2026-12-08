@@ -1,0 +1,184 @@
+# Portal host protocol
+
+[↩ Back to portal readme](../README.md)
+
+A portal speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, protocol version 2) over every host link at once, with the changes below. Multi-byte values are little-endian.
+
+## Host links
+
+| Link | Index in GetPortalInfo | Notes |
+| --- | --- | --- |
+| USB serial | 0 | Always present |
+| BLE KISS service | 1–3 (one per phone) | Service `E8700001-2EA8-4ACD-B7EB-B50DC56FF1FA`: write to RX `E8700002-…`, notifications on TX `E8700003-…`. Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with the Nordic UART Service UUID and manufacturer data `FF FF 'T' <0x10 \| board kind> <max dBm>`; the KISS service is found by service discovery |
+| Wi-Fi TCP (ESP32) | 2, 3 | Port 5055; see Wi-Fi below |
+
+- USB hosts open the port with DTR on and RTS off: an ESP32-S3 resets on some RTS changes.
+- Replies go to the link that sent the request.
+- Received radio packets (DATA, then RX_META) go to every connected link.
+
+## Removed upstream commands
+
+Answer `ERROR 0x08` (unsupported). The user's identity and keys live only in the app; the portal stores none.
+
+| Code | Command |
+| --- | --- |
+| 0x01 | GetIdentity |
+| 0x03–0x08 | VerifySignature, SignData, EncryptData, DecryptData, KeyExchange, Hash |
+
+0x02 GetRandom stays.
+
+## Locked commands
+
+Once the portal is claimed (an owner key is set), these answer `ERROR 0x09` (locked) until the link has unlocked:
+
+- 0x09 SetRadio, 0x0A SetTxPower, 0x18 Reboot, 0x1C SetAgcResetInterval, 0x1E SetFemState, 0x20 SetRxBoostedGain
+- 0x60 SetNetworks, 0x63 SetWifi, 0x6B SetPowerMode
+
+DATA, every Get command and the KISS parameter frames stay open.
+
+## Capabilities
+
+GetCapabilities (0x1B) adds:
+
+| Bit | Meaning |
+| --- | --- |
+| 16 | Portal |
+| 17 | BLE link |
+| 18 | Wi-Fi link |
+| 19 | MediaMesh second network |
+| 20 | ULP channel switching |
+| 21 | Frequency scanner |
+
+## MobMesh commands (0x60–0x6F)
+
+Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <code>`.
+
+| Code | Name | Request | Answer |
+| --- | --- | --- | --- |
+| 0x68 | GetChallenge | – | 0xE8: nonce (16 bytes) |
+| 0x69 | Unlock | proof (16 bytes) | OK, or ERROR 0x09 (wrong), 0x0B (wait), 0x02 (no challenge) |
+| 0x6A | SetOwner | owner key (32 bytes), or empty to clear | OK, or ERROR 0x0A (USB only) |
+| 0x6B | SetPowerMode | u8: 0 battery, 1 mains | OK |
+| 0x6C | GetPowerMode | – | 0xEC: u8 mode |
+| 0x6D | GetPortalInfo | – | 0xED: protocol version u8, device id (6 bytes), power mode u8, claimed u8, this link unlocked u8, this link's index u8, connected links u8 (bit per link index) |
+| 0x6F | FactoryReset | – | OK, then the portal formats its filesystem and reboots; ERROR 0x0A (USB only). Used by the app's Device Flasher after a flash. |
+
+| 0x60 | SetNetworks | MediaMesh setting as text: `off`, `mediamesh`, `mediamesh-range`, or `<freq>,<bw>,<sf>,<cr>,<rx\|rxtx>[,<preamble>]` | 0xE0: media-mesh's reply text (`OK…` or `Error…`) |
+| 0x61 | GetNetworks | – | 0xE1: text, as `get radio2` |
+| 0x62 | GetNetworkStats | – | 0xE2: text, as `get radio2.status` |
+| 0x65 | GetBufferInfo | – | 0xE5: oldest seq, next seq, count, bytes used, capacity, dropped (6 × u32) |
+| 0x66 | ReadBuffer | since seq u32, optional max bytes u16 (≤ 400) | 0xE6: count u8, next seq u32, then records: len u8, seq u32, rx epoch u32 (0 = clock unknown), age s u32 (0xFFFFFFFF = unknown), port u8, SNR×4 i8, RSSI i8, packet |
+| 0x67 | SetTime | epoch seconds u32 | OK |
+| 0x6E | GetDebug | – | 0xEE: loop health text since the last read (passes, longest pass, received per channel) |
+
+The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/docs/cli-additions.md). MediaMesh is off until set; the setting is saved.
+
+| 0x63 | SetWifi | SSID, 0x00, password; empty turns Wi-Fi off (ESP32 only) | OK |
+| 0x64 | GetWifi | – | 0xE4: state u8 (0 off, 1 joining, 2 joined), IPv4 (4 bytes), RSSI i8, SSID length u8, SSID. Never the password. |
+
+## Frequency scanner (0x50–0x51)
+
+Receive only: the scanner never transmits. While it runs the radio is out of service: no packets are received, DATA frames are refused, and SetRadio, SetTxPower, SetAgcResetInterval, SetFemState, SetRxBoostedGain and SetNetworks answer `ERROR 0x0B` (retry later). It ends at its time limit, on StopScan, or when the link count changes, and the radio, MediaMesh and channel switching return exactly as they were.
+
+| Code | Name | Request | Answer |
+| --- | --- | --- | --- |
+| 0x50 | StartScan | start kHz u32, stop kHz u32, step kHz u16, bandwidth u16 (10 Hz units: 6250, 12500 or 25000), duration s u16 (0 = 30, at most 120), mode u8 (0 sweep, 1 zero-span on start), settle µs u16 (0 = 1000, 200–5000) | 0xD0: bins per sweep u16, step kHz u16, duration s u16; or ERROR 0x01 (length), 0x02 (out of range), 0x08 (main channel outside a covered band), 0x09 (locked), 0x0B (another link is connected, a send is in progress, or a scan is running) |
+| 0x51 | StopScan | – | OK, then ScanEnded |
+
+- Only with exactly one host link connected. Locked like SetRadio while claimed.
+- Range: the band holding the main channel (902–928, 863–876 or 433.05–434.79 MHz). Sweeps hold 2–512 bins.
+- Readings are signal strength in whole dBm (−128 to 0), averaged from four samples after the settle time.
+
+Unsolicited frames (sent to every link):
+
+| Code | Name | Payload |
+| --- | --- | --- |
+| 0xFC | ScanData | sweep seq u16, first bin u16, bins per sweep u16 (0 in zero-span), start kHz u32, step kHz u16 (0 in zero-span), count u8, then count readings i8 dBm |
+| 0xFD | ScanEnded | reason u8: 0 stopped, 1 time limit, 2 link change, 3 error |
+
+- A sweep arrives as one or more ScanData frames in bin order; seq increases with each sweep. In zero-span, each frame holds the next readings in time, one per settle interval.
+- The scanner waits while the host link is backed up, so no reading is dropped; a slow link gives slower sweeps.
+
+## Companion clients (Bluetooth)
+
+Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal over Bluetooth with no setup. They use the Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`): each write is one MeshCore companion command, answered in one notification (upstream `examples/companion_radio` layouts). This protocol never uses NUS, so an app on the KISS service and a companion app can share one connection (Android shares one link between apps on the same phone). A companion client gets received-packet pushes while it has NUS notifications on.
+
+| Command | Reply |
+|---|---|
+| APP_START (1) | SELF_INFO: the owner's key and name from SetCompanionId while it lasts, else a stand-in id (SHA-256 of the BLE MAC) and the Bluetooth name; main radio, TX power |
+| DEVICE_QUERY (22) | DEVICE_INFO: board name as upstream reports it, version `v<MeshCore>-portal`, path hash mode from SetCompanionId (else 1-byte) |
+| SET_DEVICE_TIME (6) / GET_DEVICE_TIME (5) | OK / CURR_TIME |
+| GET_STATS (56), radio | noise floor, last RSSI and SNR; airtime counters 0 |
+| GET_CHANNEL (31) / SET_CHANNEL (32) | 8 slots in RAM; past the last slot: ERR not found |
+| GET_BATTERY (20) | battery mV |
+| SYNC_NEXT_MESSAGE (10) | NO_MORE_MESSAGES |
+| anything else, sends included | ERR unsupported |
+
+- **0x52 SetCompanionId** `[public key 32][path hash mode: 0 = 1-byte, 1 = 2-byte, 2 = 3-byte][name 0–31 bytes]`, or empty to clear; open to every link, one slot, the last write wins. Each user's app writes its own identity's key and name when it connects; companion clients are shown them for 2 hours from the write, then the stand-in id again. RAM only: a reboot, a new owner or the owner-reset button clears it.
+- **0x53 GetCompanionId** → `[seconds left u32][key 32][path hash mode][name]`, or `[0 0 0 0]` when none.
+- **0x54 UsbClaim** `[1]` claim / `[0]` release, USB only (`0x0A` on Bluetooth): the phone app on USB asks for Bluetooth off. In battery mode the portal drops Bluetooth phones and stops advertising until the claim is released or the USB session ends (unplugged, or 15 s without USB frames); other USB hosts leave Bluetooth on. Mains mode ignores the claim.
+- Every packet received on the main channel is pushed as LOG_RX_DATA (0x88): SNR x4, RSSI, raw bytes.
+- Nothing is transmitted, decrypted or stored for a companion client; the radio settings are never changed.
+- A companion client counts as a connected link: the frequency scanner refuses while one is connected.
+
+## Networks and ports
+
+| KISS port | Network |
+| --- | --- |
+| 0 | Main (MeshCore), set with 0x09 |
+| 1 | MediaMesh second channel, set with 0x60 |
+
+- A received packet comes up on the port of the channel it was heard on.
+- DATA on port 1 is sent on the MediaMesh channel; TX_DONE is 0x00 when MediaMesh is off or `rx` only.
+
+## Reserved for Ratatosk
+
+Ratatosk's portal build adds Reticulum as a third radio network. MobMesh never uses these, and its portals answer the commands with ERROR 0x08.
+
+| Item | Reserved |
+| --- | --- |
+| KISS port | 2: Reticulum (Radio3) |
+| Commands | 0x30–0x3F, replies 0xB0–0xBF |
+| GetCapabilities bits | 22: Radio3 / Reticulum; 23: future Ratatosk extension |
+
+## Owner key
+
+- The app keeps one random user token T for all of its user's portals.
+- Device key: `K = HMAC-SHA256(T, "mobmesh-portal" || device id)`, where the device id is the 6 bytes from GetPortalInfo. The app sends K with SetOwner over USB; the portal never sees T.
+- Unlock: GetChallenge, then Unlock with the first 16 bytes of `HMAC-SHA256(K, nonce)`. Each nonce allows one try. The unlock lasts until the link disconnects.
+- A wrong proof doubles a per-link wait, from 0.5 s up to 30 s.
+- Recovery: an empty SetOwner over USB, or a 10 s hold of the board's button.
+
+## Rolling buffer
+
+- Every packet heard is kept, on any port, oldest dropped first. Nothing is removed when read.
+- A client reads with ReadBuffer from the last seq it saw, repeating with `next` until count is 0. The portal keeps no per-client state.
+- RAM ring: 1 MB in PSRAM where present, else up to 96 KB (ESP32) or 32 KB (nRF52).
+- Unsaved records go to flash in batches: every minute on mains, every 10 minutes on battery, or once 64 records wait. After a reboot they come back with their seq and rx epoch; ages need SetTime.
+
+## Wi-Fi (ESP32)
+
+- KISS over TCP port 5055, up to 2 clients, each its own link (index 2 and 3).
+- mDNS: `<portal-xxxx>.local`, service `_mobmesh-portal._tcp`.
+- Modem sleep stays on (ESP32 Wi-Fi with BLE requires it): light on mains, deep on battery.
+
+## Error codes
+
+| Code | Meaning |
+| --- | --- |
+| 0x01–0x08 | Upstream |
+| 0x09 | Locked |
+| 0x0A | USB only |
+| 0x0B | Retry later |
+
+## Power mode
+
+| Setting | Battery (default) | Mains |
+| --- | --- | --- |
+| BLE advertising | 50 ms for 2 min after boot or disconnect, then 250 ms | 50 ms |
+| BLE connection interval requested | 90–150 ms, latency 2 | 15–30 ms, latency 0 |
+| First 10 s of each connection | 15–30 ms, latency 0 (quick setup), then the row above | same |
+| Status light | Short blink every 4 s (two while connected) | On while connected |
+| CPU | nRF52: WFE sleep between passes. ESP32: 80 MHz with 1 ms rests (light sleep would drop BLE) | Full speed |
+| Wi-Fi power save | Maximum modem sleep | Minimum modem sleep |
+| Buffer flush | Every 10 minutes | Every minute |

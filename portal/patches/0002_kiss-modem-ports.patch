@@ -1,0 +1,93 @@
+diff --git a/examples/kiss_modem/KissModem.cpp b/examples/kiss_modem/KissModem.cpp
+index d7fc911c..aa188f71 100644
+--- a/examples/kiss_modem/KissModem.cpp
++++ b/examples/kiss_modem/KissModem.cpp
+@@ -26,6 +26,9 @@ KissModem::KissModem(Stream& serial, mesh::LocalIdentity& identity, mesh::RNG& r
+   _pollRxCallback = nullptr;
+   _hardwareHook = nullptr;
+   _extra_caps = 0;
++  _selectPortCallback = nullptr;
++  _data_ports = 1;
++  _pending_tx_port = 0;
+   _config = {0, 0, 0, 0, 0};
+   _signal_report_enabled = true;
+   _agc_reset_interval_sec = KISS_AGC_RESET_DEFAULT_SEC;
+@@ -281,7 +284,7 @@ void KissModem::processFrame() {
+   uint8_t port = (type_byte >> 4) & 0x0F;
+   uint8_t cmd = type_byte & 0x0F;
+ 
+-  if (port != 0) return;
++  if (port != 0 && !(cmd == KISS_CMD_DATA && (_data_ports & (1u << port)))) return;
+ 
+   const uint8_t* data = &_rx_buf[1];
+   uint16_t data_len = _rx_len - 1;
+@@ -291,6 +294,7 @@ void KissModem::processFrame() {
+       if (data_len > 0 && data_len <= KISS_MAX_PACKET_SIZE && !_has_pending_tx) {
+         memcpy(_pending_tx, data, data_len);
+         _pending_tx_len = data_len;
++        _pending_tx_port = port;
+         _has_pending_tx = true;
+       } else if (_has_pending_tx) {
+         writeHardwareError(HW_ERR_TX_BUSY);
+@@ -476,7 +480,9 @@ void KissModem::processTx() {
+ 
+     case TX_DELAY:
+       if (millis() - _tx_timer >= (uint32_t)_txdelay * 10) {
+-        if (_radio.startSendRaw(_pending_tx, _pending_tx_len)) {
++        if (_selectPortCallback && !_selectPortCallback(_pending_tx_port)) {
++          setTxDonePending(0x00);
++        } else if (_radio.startSendRaw(_pending_tx, _pending_tx_len)) {
+           _tx_timer = millis();
+           _tx_state = TX_SENDING;
+         } else {
+@@ -504,8 +510,8 @@ void KissModem::processTx() {
+   }
+ }
+ 
+-void KissModem::onPacketReceived(int8_t snr, int8_t rssi, const uint8_t* packet, uint16_t len) {
+-  if (queueFrame(KISS_CMD_DATA, packet, len) && _signal_report_enabled) {
++void KissModem::onPacketReceived(int8_t snr, int8_t rssi, const uint8_t* packet, uint16_t len, uint8_t port) {
++  if (queueFrame((uint8_t)((port << 4) | KISS_CMD_DATA), packet, len) && _signal_report_enabled) {
+     uint8_t meta[2] = { (uint8_t)snr, (uint8_t)rssi };
+     writeHardwareFrame(HW_RESP_RX_META, meta, 2);
+   }
+diff --git a/examples/kiss_modem/KissModem.h b/examples/kiss_modem/KissModem.h
+index f296ad2e..cf43f330 100644
+--- a/examples/kiss_modem/KissModem.h
++++ b/examples/kiss_modem/KissModem.h
+@@ -121,6 +121,8 @@ typedef bool (*GetRxBoostedGainCallback)();
+ typedef void (*PollRxCallback)();
+ // Sees every SetHardware command first; returns true when it answered (MobMesh portal).
+ typedef bool (*HardwareHook)(uint8_t sub_cmd, const uint8_t* data, uint16_t len);
++// Puts the radio on a KISS port's network right before a send; false refuses the send.
++typedef bool (*SelectPortCallback)(uint8_t port);
+ 
+ struct RadioConfig {
+   uint32_t freq_hz;
+@@ -187,6 +189,9 @@ class KissModem {
+   PollRxCallback _pollRxCallback;
+   HardwareHook _hardwareHook;
+   uint32_t _extra_caps;
++  SelectPortCallback _selectPortCallback;
++  uint16_t _data_ports;
++  uint8_t _pending_tx_port;
+ 
+   RadioConfig _config;
+   bool _signal_report_enabled;
+@@ -285,12 +290,15 @@ public:
+ 
+   void setHardwareHook(HardwareHook cb) { _hardwareHook = cb; }
+   void addCapabilities(uint32_t bits) { _extra_caps |= bits; }
++  // KISS ports whose DATA frames are sent (bit per port; port 0 only by default).
++  void setDataPorts(uint16_t mask) { _data_ports = mask | 1; }
++  void setSelectPortCallback(SelectPortCallback cb) { _selectPortCallback = cb; }
+   // Radio settings applied before begin(), so GetRadio/GetTxPower report them.
+   void setRadioConfig(const RadioConfig& config) { _config = config; }
+   bool sendHardwareFrame(uint8_t sub_cmd, const uint8_t* data, uint16_t len) { return writeHardwareFrame(sub_cmd, data, len); }
+   void sendHardwareError(uint8_t error_code) { writeHardwareError(error_code); }
+ 
+-  void onPacketReceived(int8_t snr, int8_t rssi, const uint8_t* packet, uint16_t len);
++  void onPacketReceived(int8_t snr, int8_t rssi, const uint8_t* packet, uint16_t len, uint8_t port = 0);
+   bool isTxBusy() const { return _tx_state != TX_IDLE; }
+   /** True only when radio is actually transmitting; use to skip recvRaw in main loop. */
+   bool isActuallyTransmitting() const { return _tx_state == TX_SENDING; }
