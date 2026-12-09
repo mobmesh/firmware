@@ -546,6 +546,44 @@ bool modRadioRawRxAgain() {{
                                radio.invertIQEnabled) == RADIOLIB_ERR_NONE
       && radio.setRx(RADIOLIB_SX126X_RX_TIMEOUT_INF) == RADIOLIB_ERR_NONE;
 }}
+#if defined(ESP32) && defined(P_LORA_NSS) && defined(P_LORA_BUSY)
+#include <soc/gpio_struct.h>
+#ifndef MOD_RAW_SPI_HZ
+#define MOD_RAW_SPI_HZ 8000000
+#endif
+#if P_LORA_NSS < 32
+#define MOD_NSS_LOW()  (GPIO.out_w1tc = 1UL << P_LORA_NSS)
+#define MOD_NSS_HIGH() (GPIO.out_w1ts = 1UL << P_LORA_NSS)
+#else
+#define MOD_NSS_LOW()  (GPIO.out1_w1tc.val = 1UL << (P_LORA_NSS - 32))
+#define MOD_NSS_HIGH() (GPIO.out1_w1ts.val = 1UL << (P_LORA_NSS - 32))
+#endif
+#if P_LORA_BUSY < 32
+#define MOD_BUSY_HIGH() ((GPIO.in >> P_LORA_BUSY) & 1)
+#else
+#define MOD_BUSY_HIGH() ((GPIO.in1.val >> (P_LORA_BUSY - 32)) & 1)
+#endif
+// One SPI pass from instruction RAM for a [count, bytes...] script: one transaction, whole-buffer transfers, direct pin writes.
+bool IRAM_ATTR modRadioRawRunScript(const uint8_t* s, size_t len) {{
+  SPIClass* bus = static_cast<ArduinoHal*>(radio.getMod()->hal)->spi;   // public under RADIOLIB_GODMODE, like the members above
+  uint8_t in[8];
+  bool ok = true;
+  bus->beginTransaction(SPISettings(MOD_RAW_SPI_HZ, MSBFIRST, SPI_MODE0));
+  for (size_t i = 0; ok && i < len && s[i] && s[i] <= sizeof(in); i += s[i] + 1) {{
+    uint32_t started = micros();
+    while (MOD_BUSY_HIGH()) if (micros() - started > 3000) {{ ok = false; break; }}
+    if (!ok) break;
+    MOD_NSS_LOW();
+    bus->transferBytes(&s[i + 1], in, s[i]);
+    MOD_NSS_HIGH();
+    delayMicroseconds(1);   // BUSY rises within 600 ns of NSS going high
+  }}
+  bus->endTransaction();
+  return ok;
+}}
+#else
+bool     modRadioRawRunScript(const uint8_t*, size_t) {{ return false; }}
+#endif
 // IRQ map adding preamble detected so the ULP can hold; DIO1 stays RX done. Set once per hand-over, not on every hop.
 bool modRadioRawUlpMask() {{
   const uint8_t d[8] = {{0x02, 0x76, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00}};
@@ -571,6 +609,7 @@ void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint
 void     modRadioRawHold(uint32_t, uint32_t) {{ }}
 bool     modRadioRawRxAgain()               {{ return false; }}
 bool     modRadioRawUlpMask()               {{ return false; }}
+bool     modRadioRawRunScript(const uint8_t*, size_t) {{ return false; }}
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) {{ return 0; }}
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) {{ }}
 bool     modRadioRawGuardRestore()          {{ return false; }}
@@ -616,6 +655,7 @@ void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint
 void     modRadioRawHold(uint32_t, uint32_t) {{ }}
 bool     modRadioRawRxAgain()               {{ return false; }}
 bool     modRadioRawUlpMask()               {{ return false; }}
+bool     modRadioRawRunScript(const uint8_t*, size_t) {{ return false; }}
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) {{ return 0; }}
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) {{ }}
 bool     modRadioRawGuardRestore()          {{ return false; }}

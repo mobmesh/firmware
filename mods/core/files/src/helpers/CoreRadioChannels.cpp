@@ -7,6 +7,8 @@ static bool second_on, second_tx;
 static uint32_t recv_on[2], sent_on[2];
 static uint32_t hold_preamble_ms[2], hold_payload_ms[2];
 static bool hold_known[2];
+static uint8_t cpu_script[2][40];   // the ULP's retune bytes per channel, run by the CPU in one SPI pass
+static uint8_t cpu_script_len[2];
 static bool rx_setup_valid;   // cleared by a send, a settings change or an AGC reset, which rewrite the IRQ map and buffer bases
 static uint8_t holds;
 static uint32_t settings_gen;
@@ -66,17 +68,34 @@ bool modRadioCanRetune() {
 static bool last_tune_full;
 bool modRadioTuneWasFull() { return last_tune_full; }
 
+static void buildCpuScript(uint8_t channel) {
+  const ModRadioChannel& c = channels[channel];
+  uint32_t words[sizeof(cpu_script[0])];
+  size_t n = modRadioRawRxScript(c.freq, c.bw, c.sf, c.cr, c.tx_preamble, words, sizeof(cpu_script[0]));
+  for (size_t i = 0; i < n; i++) cpu_script[channel][i] = (uint8_t)words[i];
+  cpu_script_len[channel] = (uint8_t)n;
+}
+
 bool modRadioTune(uint8_t channel) {
   const ModRadioChannel& c = channels[channel];
   leaveChannel(true);
+  if (!hold_known[channel]) {
+    modRadioRawHoldFor(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
+    hold_known[channel] = true;
+    buildCpuScript(channel);
+  }
+  // RX to RX with the IRQ map and buffer bases intact: one SPI pass, then RadioLib's cached settings follow.
+  if (rx_setup_valid && cpu_script_len[channel] && modRadioRawRunScript(cpu_script[channel], cpu_script_len[channel])) {
+    modRadioRawAdopt(c.freq, c.bw, c.sf, c.cr, c.tx_preamble);
+    modRadioRawHold(hold_preamble_ms[channel], hold_payload_ms[channel]);
+    enterChannel(channel);
+    last_tune_full = false;
+    return true;
+  }
   modRadioRawStandbyXosc();
   modRadioRawTune(c.freq);
   modRadioRawModem(c.bw, c.sf, c.cr);
   modRadioRawPreamble(c.tx_preamble);
-  if (!hold_known[channel]) {
-    modRadioRawHoldFor(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
-    hold_known[channel] = true;
-  }
   modRadioRawHold(hold_preamble_ms[channel], hold_payload_ms[channel]);
   enterChannel(channel);
   last_tune_full = !rx_setup_valid;
@@ -106,6 +125,7 @@ void modRadioChannelsAdopt(uint8_t channel) {
   if (!hold_known[channel]) {
     modRadioRawHoldFor(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
     hold_known[channel] = true;
+    buildCpuScript(channel);
   }
   modRadioRawHold(hold_preamble_ms[channel], hold_payload_ms[channel]);
   enterChannel(channel);

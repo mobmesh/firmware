@@ -23,6 +23,25 @@ void     modRadioRawPreamble(uint16_t symbols) { preamble = symbols; }
 void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint32_t* b) { *a = 10; *b = 100; }
 void     modRadioRawHold(uint32_t, uint32_t) { }
 bool     modRadioRawRxAgain() { fast_rx++; irq = 0; return true; }
+// The retune script carries its frequency, so a run shows which channel's bytes were cached.
+static bool script_ok;
+static int script_runs;
+size_t   modRadioRawRxScript(float mhz, float, uint8_t, uint8_t, uint16_t, uint32_t* out, size_t cap) {
+  if (cap < 6) return 0;
+  uint8_t b[4];
+  memcpy(b, &mhz, 4);
+  out[0] = 4;
+  for (int i = 0; i < 4; i++) out[1 + i] = b[i];
+  out[5] = 0;
+  return 6;
+}
+bool     modRadioRawRunScript(const uint8_t* s, size_t len) {
+  if (!script_ok || len < 5 || s[0] != 4) return false;
+  memcpy(&freq, &s[1], 4);
+  script_runs++;
+  irq = 0;
+  return true;
+}
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) { }
 bool     modRadioRawStartReceive() { full_rx++; irq = 0; return true; }
 uint16_t modRadioRawIrqFlags() { return irq; }
@@ -121,6 +140,34 @@ int main() {
   modRadioTune(1);
   coreBeforeDeepSleep();
   CHECK(modRadioChannelNow() == 0 && !xosc && !modRadioChannelsOn());
+
+  // With the one-pass script: RX-to-RX hops run the cached bytes instead of RadioLib's sequence.
+  modRadioChannelsSet(main_ch, second, true, true);
+  script_ok = true;
+  full = full_rx;
+  int fast = fast_rx;
+  CHECK(modRadioTune(1) && full_rx == full + 1 && script_runs == 0);
+  CHECK(modRadioTune(0) && freq == 910.525f && script_runs == 1 && fast_rx == fast && !modRadioTuneWasFull());
+  CHECK(modRadioTune(1) && freq == 911.150f && script_runs == 2);
+
+  // A send rebuilds receive in full; the script waits for the next RX-to-RX hop.
+  CHECK(modRadioPrepareTx(0) && freq == 910.525f && script_runs == 3);
+  full = full_rx;
+  CHECK(modRadioTune(1) && full_rx == full + 1 && script_runs == 3);
+  CHECK(modRadioTune(0) && script_runs == 4);
+
+  // New settings rebuild the cached bytes, including after a ULP hand-back marks the channel known.
+  ModRadioChannel moved = {911.250f, 250.0f, 7, 5, 40, 128};
+  modRadioChannelsSet(main_ch, moved, true, true);
+  modRadioChannelsAdopt(1);
+  modRadioTune(0);
+  CHECK(modRadioTune(1) && freq == 911.250f);
+
+  // A pass that fails (BUSY stuck) falls back to RadioLib's sequence.
+  script_ok = false;
+  fast = fast_rx;
+  CHECK(modRadioTune(0) && freq == 910.525f && fast_rx == fast + 1);
+  script_ok = false;
 
   if (failures) printf("%d failure(s)\n", failures);
   return failures ? 1 : 0;

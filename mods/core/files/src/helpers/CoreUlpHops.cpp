@@ -43,6 +43,8 @@ enum { D_RUN, D_BUSY, D_CH, D_LEFT, D_HOLD, D_SWAPS, D_WOKE, D_VIS0, D_VIS1, D_H
 #define D_S1     (D_BASE + 72)
 #define SCRIPT_WORDS 48
 #define D_HOLDMAX1 120   // after the second channel's script, below the FEM gate's words
+#define D_SB     22      // the swap's script base
+#define D_RET    23      // where the per-channel byte loop returns
 
 extern int _rtc_force_slow_end;
 static bool loaded;
@@ -62,7 +64,12 @@ bool coreUlpAvailable() {
 }
 
 enum { L_HALT = 1, L_WAKE, L_DONE, L_CMD, L_BUSY, L_BYTE, L_RUNEND, L_AFTERIRQ, L_AFTERSWAP, L_SWAP, L_TO1, L_LEFT0, L_LEFTSET,
-       L_HOLDHDR, L_HOLDSET, L_CMDGO, L_RE1, L_BYTEEND, L_WBYTE, L_WEND };
+       L_HOLDHDR, L_HOLDSET, L_CMDGO, L_RE1, L_BYTEEND, L_WBYTE, L_WEND, L_FAST, L_VAR, L_VARBYTE };
+
+// Retune script layout: [count, bytes...] per command; the per-channel bytes are frequency, modulation and preamble.
+static const uint8_t SCRIPT_LAYOUT[] = {2, 5, 5, 3, 7, 4};
+static bool scriptVaries(size_t i) { return (i >= 5 && i <= 8) || (i >= 11 && i <= 14) || i == 21 || i == 22; }
+static uint8_t baked[33];   // the constant bytes compiled into the swap's straight-line code
 
 // The SDK reserves no RTC memory for the ULP, so its loader refuses any address: labels are resolved and the words copied here.
 static int place(const ulp_insn_t* in, size_t count, uint32_t base, size_t* placed) {
@@ -104,10 +111,10 @@ static int place(const ulp_insn_t* in, size_t count, uint32_t base, size_t* plac
 }
 
 // One tick: wake the CPU on a finished packet, else count down the visit; at its end hold while a packet is arriving, then retune.
-static bool load() {
+static bool load(const volatile uint32_t* script) {
   const uint32_t nss = rtc_io_number_get(pins_out[0]), sck = rtc_io_number_get(pins_out[1]), mosi = rtc_io_number_get(pins_out[2]);
   const uint32_t miso = rtc_io_number_get(pins_in[0]), busy = rtc_io_number_get(pins_in[1]), dio1 = rtc_io_number_get(pins_in[2]);
-  static ulp_insn_t p[400];
+  static ulp_insn_t p[900];
   size_t n = 0;
   bool over = false;   // more entries (macros included) than p holds
 #define ADD(i) do { const ulp_insn_t t_ = i; if (n < sizeof(p) / sizeof(p[0])) p[n++] = t_; else over = true; } while (0)
@@ -165,12 +172,14 @@ static bool load() {
     I_MOVI(R0, 0),
     I_ST(R0, R2, D_CH),
     I_MOVI(R1, D_S0),
-    M_BX(L_CMD),
+    I_ST(R1, R2, D_SB),
+    M_BX(L_FAST),
     M_LABEL(L_TO1),
     I_MOVI(R0, 1),
     I_ST(R0, R2, D_CH),
     I_MOVI(R1, D_S1),
-    M_BX(L_CMD),
+    I_ST(R1, R2, D_SB),
+    M_BX(L_FAST),
 
     M_LABEL(L_AFTERSWAP),
     I_MOVI(R2, D_BASE),
@@ -290,6 +299,68 @@ static bool load() {
     M_BX(L_CMD),
   };
   for (const ulp_insn_t& i : wtail) ADD(i);
+  // The swap as straight-line code: constant bytes become bare pin writes, the per-channel bytes go through one shared loop.
+  for (size_t i = 0, at = 0; i < sizeof(SCRIPT_LAYOUT); at += SCRIPT_LAYOUT[i++] + 1) if (script[at] != SCRIPT_LAYOUT[i]) { stats.load_err = 6; return false; }
+  for (size_t i = 0; i < sizeof(baked); i++) baked[i] = (uint8_t)script[i];
+  auto real = [&]() { size_t r = 0; for (size_t i = 0; i < n; i++) if (p[i].macro.opcode != OPCODE_MACRO) r++; return r; };
+  int mosi_now = -1;
+  ADD(M_LABEL(L_FAST));
+  for (size_t c = 0, at = 0; c < sizeof(SCRIPT_LAYOUT); at += SCRIPT_LAYOUT[c++] + 1) {
+    ADD(I_RD_REG(RTC_GPIO_IN_REG, RTC_GPIO_IN_NEXT_S + busy, RTC_GPIO_IN_NEXT_S + busy));
+    ADD(I_BG(-1, 0));
+    ADD(CLR(nss));
+    mosi_now = -1;
+    for (size_t i = at + 1; i <= at + SCRIPT_LAYOUT[c]; ) {
+      if (scriptVaries(i)) {
+        size_t run = 0;
+        while (i + run <= at + SCRIPT_LAYOUT[c] && scriptVaries(i + run)) run++;
+        ADD(I_MOVI(R2, D_BASE));
+        ADD(I_LD(R1, R2, D_SB));
+        ADD(I_ADDI(R1, R1, (uint16_t)i));
+        ADD(I_MOVI(R3, (uint16_t)run));
+        ADD(I_MOVI(R0, (uint16_t)(ULP_PROG + real() + 3)));
+        ADD(I_ST(R0, R2, D_RET));
+        ADD(M_BRANCH(L_VAR));
+        ADD(I_BXI(0));
+        mosi_now = -1;
+        i += run;
+        continue;
+      }
+      for (int bit = 7; bit >= 0; bit--) {
+        int v = (script[i] >> bit) & 1;
+        if (v != mosi_now) { if (v) ADD(SET(mosi)); else ADD(CLR(mosi)); mosi_now = v; }
+        ADD(SET(sck));
+        ADD(CLR(sck));
+      }
+      i++;
+    }
+    ADD(SET(nss));
+  }
+  ADD(M_BRANCH(L_AFTERSWAP));
+  ADD(I_BXI(0));
+  // Per-channel bytes: R1 points at them, R3 counts them, D_RET holds the way back.
+  ADD(M_LABEL(L_VAR));
+  ADD(M_LABEL(L_VARBYTE));
+  ADD(I_LD(R2, R1, 0));
+  ADD(I_ADDI(R1, R1, 1));
+  for (int bit = 0; bit < 8; bit++) {
+    ADD(I_ANDI(R0, R2, 0x80));
+    ADD(I_BL(3, 1));
+    ADD(SET(mosi));
+    ADD(I_BG(2, 0));
+    ADD(CLR(mosi));
+    ADD(SET(sck));
+    ADD(CLR(sck));
+    ADD(I_LSHI(R2, R2, 1));
+  }
+  ADD(I_SUBI(R3, R3, 1));
+  ADD(I_MOVR(R0, R3));
+  ADD(I_BL(2, 1));   // done: skip the jump back
+  ADD(M_BRANCH(L_VARBYTE));
+  ADD(I_BXI(0));
+  ADD(I_MOVI(R2, D_BASE));
+  ADD(I_LD(R0, R2, D_RET));
+  ADD(I_BXR(R0));
 #undef SET
 #undef ADD
 #undef CLR
@@ -336,8 +407,11 @@ static bool waitIdle(uint32_t us) {
 
 static bool ulpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks1, uint8_t left_ticks, uint8_t hold_ticks0, uint8_t hold_ticks1, uint32_t max_us) {
   if (!coreUlpAvailable()) return false;
-  if (!loaded && !(loaded = load())) { stats.fail = 1; return false; }
   if (!writeScript(0, D_S0) || !writeScript(1, D_S1)) { stats.fail = 2; return false; }
+  // The straight-line swap carries constant bytes from the scripts; new ones mean recompiling it.
+  for (size_t i = 0; loaded && i < sizeof(baked); i++)
+    if (!scriptVaries(i) && (baked[i] != (uint8_t)*rtcWord(D_S0 + i) || baked[i] != (uint8_t)*rtcWord(D_S1 + i))) loaded = false;
+  if (!loaded && !(loaded = load(rtcWord(D_S0)))) { stats.fail = 1; return false; }
   if (gpio_get_level(pins_in[2])) { stats.fail = 3; return false; }
   if (!coreUlpTake(CORE_ULP_HOPS)) { stats.fail = 5; return false; }
   if (!modRadioRawUlpMask()) { coreUlpGive(CORE_ULP_HOPS); stats.fail = 6; return false; }   // the scripts leave the IRQ map alone, so it is set here once

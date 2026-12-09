@@ -241,6 +241,18 @@ jobs:
             /^  - / { print >> dest; next }
           ' "$CONTRACTS"
 
+          # --- 6b. do the RadioLib members the raw radio hooks reach still exist? --
+          # GODMODE exposes them, so a rename at a new pin shows only at compile time.
+          if [ -d probe-src ]; then
+            rc=0
+            out=$(python3 scripts/check_radiolib_contracts.py --tree probe-src) || rc=$?
+            case $rc in
+              0) echo "$out" >> ok.md ;;
+              2) echo "$out" >> actions.md ;;
+              *) note "the RadioLib member check crashed (exit $rc); see the run log" ;;
+            esac
+          fi
+
           # --- 7. did the ESP32 platform change its descriptor's reserved tail? ---
           # Metadata layout 1 uses 252-287; recheck esp_app_desc_t on an unknown platform pin.
           if [ -d probe-src ]; then
