@@ -28,6 +28,7 @@ python3 portal/build.py test                       # host tests
 python3 portal/build.py build                      # every board
 python3 portal/build.py build heltec_t096          # one board
 python3 portal/build.py build --default-freq 907.525   # bench: test frequency until a host sets the radio
+python3 portal/build.py catalog --out DIR           # catalog.json for the images in DIR (CI joins the per-board jobs)
 ```
 
 Firmware lands in `~/.cache/mobmesh/portal-build/out/` as `<board>_portal_mobmesh.*` (`--out` to change).

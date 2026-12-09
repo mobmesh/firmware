@@ -254,16 +254,26 @@ def collect(cfg, up, out, boards, framework=None):
             if os.path.exists(src):
                 shutil.copy2(src, os.path.join(out, stem + ext))
                 print(f"  {stem}{ext}")
-        label = t.get("label", t["board"])
         if t.get("esp32_framework") and framework:
             merge_factory(build, framework, os.path.join(out, stem + ".factory.bin"))
             print(f"  {stem}.factory.bin")
-            entries.append({"key": t["board"], "label": label, "chip": "esp32s3", "engine": "esptool",
-                            "file": stem + ".factory.bin", "address": 0})
-        elif os.path.exists(os.path.join(out, stem + ".zip")):
-            entries.append({"key": t["board"], "label": label, "chip": "nrf52840", "engine": "dfu",
-                            "file": stem + ".zip"})
+        e = catalog_entry(t, out)
+        if e:
+            entries.append(e)
     write_catalog(cfg, out, entries)
+
+
+def catalog_entry(t, out):
+    """The catalog entry for one target when its flashable image is in out, else None."""
+    stem = f"{t['board']}_portal_mobmesh"
+    label = t.get("label", t["board"])
+    if t.get("esp32_framework"):
+        if os.path.exists(os.path.join(out, stem + ".factory.bin")):
+            return {"key": t["board"], "label": label, "chip": "esp32s3", "engine": "esptool",
+                    "file": stem + ".factory.bin", "address": 0}
+    elif os.path.exists(os.path.join(out, stem + ".zip")):
+        return {"key": t["board"], "label": label, "chip": "nrf52840", "engine": "dfu", "file": stem + ".zip"}
+    return None
 
 
 def pio_bin():
@@ -286,7 +296,7 @@ def host_tests():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["prepare", "build", "test"])
+    ap.add_argument("command", choices=["prepare", "build", "test", "matrix", "catalog"])
     ap.add_argument("boards", nargs="*", help="board names from targets.yaml (default: all)")
     ap.add_argument("--work", default=os.environ.get("PORTAL_WORK", os.path.expanduser("~/.cache/mobmesh/portal-build")))
     ap.add_argument("--out", default=None, help="output folder (default: <work>/out)")
@@ -301,6 +311,16 @@ def main():
         return
     cfg = load_targets()
     names = [t["board"] for t in cfg["targets"]]
+    if args.command == "matrix":
+        print(json.dumps(names))   # CI: one build job per board
+        return
+    if args.command == "catalog":
+        out = args.out or os.path.join(args.work, "out")
+        entries = [e for e in (catalog_entry(t, out) for t in cfg["targets"]) if e]
+        if len(entries) != len(names):
+            sys.exit(f"catalog: {len(entries)} of {len(names)} board images found in {out}")
+        write_catalog(cfg, out, entries)
+        return
     unknown = [b for b in args.boards if b not in names]
     if unknown:
         sys.exit(f"unknown board(s): {', '.join(unknown)}; known: {', '.join(names)}")

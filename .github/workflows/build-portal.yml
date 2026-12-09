@@ -20,9 +20,37 @@ permissions:
   actions: write    # and starts publish-pages
 
 jobs:
-  build:
-    name: host tests and firmware
+  matrix:
+    name: board list
     runs-on: ubuntu-latest
+    outputs:
+      boards: ${{ steps.list.outputs.boards }}
+      framework: ${{ steps.list.outputs.framework }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install --quiet pyyaml==6.0.3
+      - id: list
+        run: |
+          echo "boards=$(python3 portal/build.py matrix)" >> "$GITHUB_OUTPUT"
+          echo "framework=$(python3 -c "import yaml; print(yaml.safe_load(open('portal/targets.yaml'))['esp32_framework']['sha256'][:12])")" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Host tests
+        run: python3 portal/build.py test
+
+  build:
+    # One job per board, all in parallel; a failing board does not cancel the others.
+    name: ${{ matrix.board }}
+    needs: matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: ${{ fromJson(needs.matrix.outputs.boards) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -33,11 +61,41 @@ jobs:
       - name: Install build tools
         run: pip install --quiet pyyaml==6.0.3 platformio==6.1.19
 
-      - name: Host tests
-        run: python3 portal/build.py test
+      - name: Cache the pinned ESP32 framework (BLE modem sleep build)
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/portal/framework
+          key: portal-esp32-framework-${{ needs.matrix.outputs.framework }}
 
-      - name: Build every portal target
-        run: python3 portal/build.py build --work "$RUNNER_TEMP/portal" --out portal-out --reference ""
+      - name: Build ${{ matrix.board }}
+        run: python3 portal/build.py build ${{ matrix.board }} --work "$RUNNER_TEMP/portal" --out portal-out --reference ""
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: portal-${{ matrix.board }}
+          path: |
+            portal-out/
+            !portal-out/catalog.json
+          if-no-files-found: error
+
+  catalog:
+    # Every board's images in one folder with one catalog.json, as the publish job and the app expect.
+    name: catalog
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: pip install --quiet pyyaml==6.0.3
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: portal-*
+          path: portal-out
+          merge-multiple: true
+
+      - name: Write catalog.json for every board
+        run: python3 portal/build.py catalog --out portal-out
 
       - uses: actions/upload-artifact@v7
         with:
@@ -48,7 +106,7 @@ jobs:
   publish:
     # Main only: a new portal version in targets.yaml goes to pages/flasher/bin/portal, where the app's Device Flasher reads catalog.json.
     name: publish to the flasher
-    needs: build
+    needs: catalog
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
