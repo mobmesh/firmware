@@ -148,7 +148,7 @@ Ratatosk's portal build adds Reticulum as a third radio network. MobMesh never u
 - Device key: `K = HMAC-SHA256(T, "mobmesh-portal" || device id)`, where the device id is the 6 bytes from GetPortalInfo. The app sends K with SetOwner over USB; the portal never sees T.
 - Unlock: GetChallenge, then Unlock with the first 16 bytes of `HMAC-SHA256(K, nonce)`. Each nonce allows one try. The unlock lasts until the link disconnects.
 - A wrong proof doubles a per-link wait, from 0.5 s up to 30 s.
-- Recovery: an empty SetOwner over USB, or a 10 s hold of the board's button.
+- Recovery: an empty SetOwner over USB, or press the board's button 3 times quickly and hold the third press 10 s. On boards without a power switch (T1000-E, WisMesh Tag) a 3 s hold powers the portal off; the next press turns it on.
 
 ## Rolling buffer
 

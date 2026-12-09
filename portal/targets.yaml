@@ -1,7 +1,7 @@
 # MobMesh portal builds. Read by portal/build.py; built by .github/workflows/build-portal.yml.
 upstream_repo: https://github.com/meshcore-dev/MeshCore.git
 upstream_ref: repeater-v1.19.0
-version: 0.2.15
+version: 0.2.16
 
 # Read-only from mods/: the repeater's radio switching (core) and MediaMesh profile, the shim's
 # radiolib hook hunks only, and the hook glue the repo's own generator writes for them.
@@ -56,13 +56,13 @@ targets:
     # LR1110 radio: no second channel or scanner (those hooks are SX126x only).
     base_env: t1000e_kiss_modem
     nrf52: true
-    build_flags: [-D PORTAL_BOARD_KIND=5]
+    build_flags: [-D PORTAL_BOARD_KIND=5, -D PORTAL_BTN_POWER_OFF]
 
   - board: rak_wismesh_tag
     label: RAK WisMesh Tag
     base_env: RAK_WisMesh_Tag_kiss_modem
     nrf52: true
-    build_flags: [-D PORTAL_BOARD_KIND=6]
+    build_flags: [-D PORTAL_BOARD_KIND=6, -D PORTAL_BTN_POWER_OFF]
 
   - board: heltec_t1
     label: Heltec T1

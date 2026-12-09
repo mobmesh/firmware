@@ -12,6 +12,7 @@
 #include "TxQueue.h"
 #include "PortalScan.h"
 #include "PortalCompanion.h"
+#include "ButtonGesture.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -479,6 +480,48 @@ static void testCompanion() {
   CHECK(companionIdSet(idb, sizeof(idb), 0xFFFFF000u, id) == 0 && companionIdLive(id, 0x00100000u));   // millis wrap
 }
 
+// Feeds a button level from t0 to t1 in 10 ms steps; returns the first action seen.
+static portal::ButtonAction feed(portal::ButtonGesture& g, bool pressed, uint32_t t0, uint32_t t1) {
+  portal::ButtonAction got = portal::ButtonAction::None;
+  for (uint32_t t = t0; t < t1; t += 10) {
+    portal::ButtonAction a = g.update(pressed, t);
+    if (a != portal::ButtonAction::None && got == portal::ButtonAction::None) got = a;
+  }
+  return got;
+}
+
+static void testButtonGesture() {
+  using A = portal::ButtonAction;
+  portal::ButtonGesture g;
+  g.power_off_enabled = true;
+  CHECK(feed(g, true, 0, 5000) == A::None);   // held from boot: not armed
+  CHECK(feed(g, false, 5000, 6000) == A::None);
+  CHECK(feed(g, true, 6000, 8900) == A::None);   // 2.9 s: nothing yet
+  CHECK(feed(g, true, 8900, 9100) == A::PowerOff);   // 3 s hold powers off
+  CHECK(feed(g, true, 9100, 20000) == A::None);   // once per press
+  CHECK(feed(g, false, 20000, 21000) == A::None);
+  portal::ButtonGesture r;
+  r.power_off_enabled = true;
+  feed(r, false, 0, 100);
+  feed(r, true, 100, 200); feed(r, false, 200, 400);
+  feed(r, true, 400, 500); feed(r, false, 500, 700);
+  CHECK(feed(r, true, 700, 10650) == A::None);   // third press: power off suppressed, 9.95 s
+  CHECK(feed(r, true, 10650, 10800) == A::OwnerReset);   // 10 s on the third press
+  portal::ButtonGesture slow;
+  slow.power_off_enabled = true;
+  feed(slow, false, 0, 100);
+  feed(slow, true, 100, 200); feed(slow, false, 200, 1000);   // 800 ms gap breaks the series
+  feed(slow, true, 1000, 1100); feed(slow, false, 1100, 1300);
+  CHECK(feed(slow, true, 1300, 4400) == A::PowerOff);   // only 2 in the series: a hold powers off
+  portal::ButtonGesture off;
+  feed(off, false, 0, 100);
+  CHECK(feed(off, true, 100, 9000) == A::None);   // power off disabled on this board
+  feed(off, false, 9000, 9100);
+  feed(off, true, 9100, 9200); feed(off, false, 9200, 9300);
+  feed(off, true, 9300, 9400); feed(off, false, 9400, 9500);
+  CHECK(feed(off, true, 9500, 19600) == A::OwnerReset);   // owner reset still works
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
@@ -492,6 +535,7 @@ int main() {
   testOwnerAuth();
   testHmacVector();
   testNames();
+  testButtonGesture();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

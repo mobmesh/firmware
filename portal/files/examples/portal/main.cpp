@@ -915,8 +915,13 @@ void loop() {
 #endif
   trackLinks();
   bool connected = anyHost();
-  if (portal_status::loop(connected, prefs.power_mode == portal::POWER_MAINS)) {
-    prefs.claimed = 0;   // 10 s button hold: owner key cleared
+  portal::ButtonAction button = portal_status::loop(connected, prefs.power_mode == portal::POWER_MAINS);
+  if (button == portal::ButtonAction::PowerOff) {
+    radio_driver.powerOff();   // radio to sleep before the board cuts power
+    board.powerOff();   // waits for the button release; the next press wakes the board
+  }
+  if (button == portal::ButtonAction::OwnerReset) {
+    prefs.claimed = 0;   // 3 presses then a 10 s hold: owner key cleared
     memset(&comp_ident, 0, sizeof(comp_ident));
     memset(prefs.owner_key, 0, sizeof(prefs.owner_key));
     portal::prefsSave(prefs);
