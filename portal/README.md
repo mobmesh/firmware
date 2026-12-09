@@ -35,12 +35,15 @@ Firmware lands in `~/.cache/mobmesh/portal-build/out/` as `<board>_portal_mobmes
 
 ## Boards
 
-| Board | Upstream env | Status light |
-| --- | --- | --- |
-| Heltec V4 | `heltec_v4_kiss_modem` | GPIO 35 (shared with the TX light) |
-| Heltec Mesh Node T096 | `Heltec_t096_kiss_modem` | – |
-| Heltec V4.3 R8 | `heltec_v4_r8_kiss_modem` | GPIO 46 (shared with the TX light) |
-| Heltec Wireless Tracker V2 | `heltec_tracker_v2_kiss_modem` | – |
+| Board | Status light |
+| --- | --- |
+| Heltec V4 | GPIO 35 (shared with the TX light) |
+| Heltec Mesh Node T096 | – |
+| Heltec V4.3 R8 | GPIO 46 (shared with the TX light) |
+| Heltec Wireless Tracker V2 | – |
+| Seeed T1000-E | – |
+| RAK WisMesh Tag | – |
+| Heltec T1 | – |
 
 ## Credits
 
