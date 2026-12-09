@@ -59,7 +59,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install build tools
-        run: pip install --quiet pyyaml==6.0.3 platformio==6.1.19
+        run: pip install --quiet pyyaml==6.0.3 platformio==6.1.19 esptool==5.4.0   # esptool merges the ESP32 factory images
 
       - name: Cache the pinned ESP32 framework (BLE modem sleep build)
         uses: actions/cache@v6
