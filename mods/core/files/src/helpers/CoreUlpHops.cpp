@@ -9,6 +9,9 @@
 static CoreUlpStats stats;
 static bool hops_off;   // `set radio2.ulp off`, until the next boot
 static uint8_t ulp_owner;
+static CoreUlpWaiter ulp_waiter;
+static uint32_t ulp_waiter_max_us = ULP_MAX_SLEEP_US;
+void coreUlpSetWaiter(CoreUlpWaiter waiter, uint32_t max_us) { ulp_waiter = waiter; ulp_waiter_max_us = max_us ? max_us : ULP_MAX_SLEEP_US; }
 const CoreUlpStats& coreUlpStats() { return stats; }
 bool coreUlpHopsOn() { return !hops_off && coreUlpAvailable(); }
 
@@ -50,6 +53,7 @@ static const gpio_num_t pins_in[] = {(gpio_num_t)P_LORA_MISO, (gpio_num_t)P_LORA
 static inline volatile uint32_t* rtcWord(uint32_t w) { return RTC_SLOW_MEM + w; }
 static inline uint32_t data(int i) { return *rtcWord(D_BASE + i) & 0xFFFF; }
 static inline void setData(int i, uint32_t v) { *rtcWord(D_BASE + i) = v; }
+bool coreUlpHopStopped() { return data(D_RUN) == 0; }
 
 bool coreUlpAvailable() {
   for (gpio_num_t p : pins_out) if (!rtc_gpio_is_valid_gpio(p)) return false;
@@ -103,9 +107,10 @@ static int place(const ulp_insn_t* in, size_t count, uint32_t base, size_t* plac
 static bool load() {
   const uint32_t nss = rtc_io_number_get(pins_out[0]), sck = rtc_io_number_get(pins_out[1]), mosi = rtc_io_number_get(pins_out[2]);
   const uint32_t miso = rtc_io_number_get(pins_in[0]), busy = rtc_io_number_get(pins_in[1]), dio1 = rtc_io_number_get(pins_in[2]);
-  static ulp_insn_t p[320];
+  static ulp_insn_t p[400];
   size_t n = 0;
-#define ADD(i) do { const ulp_insn_t t_ = i; p[n++] = t_; } while (0)
+  bool over = false;   // more entries (macros included) than p holds
+#define ADD(i) do { const ulp_insn_t t_ = i; if (n < sizeof(p) / sizeof(p[0])) p[n++] = t_; else over = true; } while (0)
 #define SET(x) I_WR_REG(RTC_GPIO_OUT_W1TS_REG, RTC_GPIO_OUT_DATA_W1TS_S + (x), RTC_GPIO_OUT_DATA_W1TS_S + (x), 1)
 #define CLR(x) I_WR_REG(RTC_GPIO_OUT_W1TC_REG, RTC_GPIO_OUT_DATA_W1TC_S + (x), RTC_GPIO_OUT_DATA_W1TC_S + (x), 1)
   const ulp_insn_t head[] = {
@@ -133,6 +138,9 @@ static bool load() {
     I_LD(R0, R2, D_RX1),
     I_ANDI(R0, R0, 0x10),   // header valid: stay until RX done wakes the CPU
     M_BG(L_HOLDHDR, 0),
+    I_LD(R0, R2, D_RX1),
+    I_ANDI(R0, R0, 0x20),   // header error: the detection was noise, so move on as the CPU path does
+    M_BG(L_SWAP, 0),
     I_LD(R0, R2, D_RX1),
     I_ANDI(R0, R0, 0x04),   // preamble detected: stay a few ticks for its header
     M_BE(L_SWAP, 0),
@@ -220,7 +228,7 @@ static bool load() {
     I_ADDI(R1, R1, 1),
     I_MOVI(R3, 0),
   };
-  for (const ulp_insn_t& i : head) p[n++] = i;
+  for (const ulp_insn_t& i : head) ADD(i);
   // SPI mode 0, MSB first: MOSI set while SCK is low, MISO sampled while it is high.
   for (int bit = 0; bit < 8; bit++) {
     ADD(I_ANDI(R0, R2, 0x80));
@@ -260,7 +268,7 @@ static bool load() {
     I_LD(R2, R1, 0),
     I_ADDI(R1, R1, 1),
   };
-  for (const ulp_insn_t& i : tail) p[n++] = i;
+  for (const ulp_insn_t& i : tail) ADD(i);
   // Send-only: MOSI then an SCK pulse, no MISO sample; the byte count stays in R3.
   for (int bit = 0; bit < 8; bit++) {
     ADD(I_ANDI(R0, R2, 0x80));
@@ -281,10 +289,11 @@ static bool load() {
     SET(nss),
     M_BX(L_CMD),
   };
-  for (const ulp_insn_t& i : wtail) p[n++] = i;
+  for (const ulp_insn_t& i : wtail) ADD(i);
 #undef SET
 #undef ADD
 #undef CLR
+  if (over) { stats.load_err = 5; return false; }
   size_t size = n;
   int err = place(p, n, ULP_PROG, &size);
   stats.load_err = err;
@@ -350,8 +359,10 @@ static bool ulpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks
   pinsToUlp();
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_ON);
-  esp_sleep_enable_ext1_wakeup(1ULL << pins_in[2], ESP_EXT1_WAKEUP_ANY_HIGH);   // a finished packet wakes the CPU
-  esp_sleep_enable_timer_wakeup(max_us);
+  if (!ulp_waiter) {
+    esp_sleep_enable_ext1_wakeup(1ULL << pins_in[2], ESP_EXT1_WAKEUP_ANY_HIGH);   // a finished packet wakes the CPU
+    esp_sleep_enable_timer_wakeup(max_us);
+  }
   uint32_t period = tick_us > overhead_us + 200 ? tick_us - overhead_us : 200;
   ulp_set_wakeup_period(0, period);
   uint32_t slept_from = micros();
@@ -367,7 +378,8 @@ static bool ulpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks
       while (data(D_BUSY) != 0 && micros() - started < 20000) {}
       if (data(D_SWAPS) == 1) stats.swap_us = micros() - started;
     }
-    esp_light_sleep_start();
+    if (ulp_waiter) ulp_waiter(max_us);
+    else esp_light_sleep_start();
   }
 
   setData(D_RUN, 0);
@@ -376,7 +388,7 @@ static bool ulpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks
   waitIdle(2000);
   pinsToCpu();
   coreUlpGive(CORE_ULP_HOPS);
-  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
+  if (!ulp_waiter) esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_AUTO);
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_AUTO);
   uint32_t slept = micros() - slept_from, ticks = data(D_TICKS);
@@ -409,11 +421,12 @@ bool coreUlpHopSleep(const uint32_t visit_us[2], uint32_t left_us) {
   if (!coreUlpHopsOn()) return false;
   const uint32_t hold_ms[2] = {modRadioChannelHoldMs(0), modRadioChannelHoldMs(1)};
   const CoreUlpPlan p = coreUlpPlan(visit_us, stats.swap_us ? stats.swap_us : 1500, hold_ms, left_us, ULP_MIN_TICK_US);
-  return ulpSleep(p.tick_us, p.ticks[0], p.ticks[1], p.left, p.hold[0], p.hold[1], ULP_MAX_SLEEP_US);
+  return ulpSleep(p.tick_us, p.ticks[0], p.ticks[1], p.left, p.hold[0], p.hold[1], ulp_waiter ? ulp_waiter_max_us : ULP_MAX_SLEEP_US);
 }
 
 static int resetReason() { return (int)esp_reset_reason(); }
 #else
+bool coreUlpHopStopped() { return true; }
 bool coreUlpAvailable() { return false; }
 bool coreUlpHopSleep(const uint32_t*, uint32_t) { return false; }
 static int resetReason() { return 0; }

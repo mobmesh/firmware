@@ -98,6 +98,23 @@ static void testPolicy() {
   CHECK(wifiWanted(true, true, false));            // mains: on
   CHECK(!wifiWanted(true, false, false));          // battery: off by default
   CHECK(wifiWanted(true, false, true));            // battery with Wi-Fi on battery: on
+  {
+    size_t sl, pl;
+    const uint8_t off[] = {1}, on[] = {2}, join[] = {'h','o','m','e',0,'p','w'}, nossid[] = {0,'p'};
+    CHECK(wifiAction(nullptr, 0, sl, pl) == WIFI_FORGET);
+    CHECK(wifiAction(off, 1, sl, pl) == WIFI_OFF_KEEP);
+    CHECK(wifiAction(on, 1, sl, pl) == WIFI_ON_SAVED);
+    CHECK(wifiAction(join, sizeof(join), sl, pl) == WIFI_JOIN && sl == 4 && pl == 2);
+    CHECK(wifiAction(join, 4, sl, pl) == WIFI_JOIN && sl == 4 && pl == 0);   // open network
+    CHECK(wifiAction(nossid, sizeof(nossid), sl, pl) == WIFI_BAD);
+    uint8_t longssid[33]; memset(longssid, 'a', sizeof(longssid));
+    CHECK(wifiAction(longssid, sizeof(longssid), sl, pl) == WIFI_BAD);
+    CHECK(wifiState(false, false, true, true) == 0);
+    CHECK(wifiState(true, true, true, true) == 4);    // turned off, network kept
+    CHECK(wifiState(true, false, false, false) == 3);
+    CHECK(wifiState(true, false, true, false) == 1);
+    CHECK(wifiState(true, false, true, true) == 2);
+  }
   CHECK(commandPolicy(0x1B, true, false) == POLICY_UPSTREAM);
   CHECK(commandPolicy(CMD_FACTORY_RESET, true, false) == POLICY_PORTAL);   // the USB check is factoryResetAllowed
   CHECK(factoryResetAllowed(true));
@@ -305,6 +322,62 @@ static void testScan() {
 
 static uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 
+// Fake cipher: records the key, writes MAC EE EE then the plaintext, so the layout can be checked.
+static uint8_t fake_key[16];
+static void fakeSha(uint8_t out[32], const uint8_t* d, size_t n) { sha256Ref(d, n, out); }
+static int fakeEtm(const uint8_t key[16], uint8_t* dest, const uint8_t* src, int len) {
+  memcpy(fake_key, key, 16);
+  dest[0] = dest[1] = 0xEE;
+  memcpy(dest + 2, src, len);
+  return 2 + len;
+}
+
+// Channel sends: '#' slots key from the name, private slots use their secret; flood GRP_TXT, upstream plaintext.
+static void testCompanionSend(const CompanionInfo& base, CompanionState& st) {
+  const CompanionCrypto crypto = { fakeSha, fakeEtm };
+  CompanionInfo info = base;
+  info.name = "Base Mobile";
+  info.path_hash_mode = 1;
+  uint8_t out[COMPANION_MAX_FRAME];
+  CompanionTx tx;
+  uint8_t send[] = { CC_SEND_CHANNEL_TXT, 0, 2, 0x10, 0x20, 0x30, 0x40, 'M', 'M', ':', 'x' };
+  tx.len = 0;
+  CHECK(companionHandle(send, sizeof(send), info, st, 0, out, &crypto, &tx) == 1 && out[0] == CR_OK);
+  uint8_t want[32], ch[32];
+  sha256Ref((const uint8_t*)"#wardriving", 11, want);
+  CHECK(memcmp(fake_key, want, 16) == 0);                  // derived, not the stored AB..CD secret
+  sha256Ref(want, 16, ch);
+  CHECK(tx.pkt[0] == 0x15 && tx.pkt[1] == 0x40 && tx.pkt[2] == ch[0]);   // GRP_TXT flood, 2-byte hops, channel hash
+  CHECK(tx.pkt[3] == 0xEE && tx.pkt[4] == 0xEE);
+  const uint8_t* p = tx.pkt + 5;
+  CHECK(p[0] == 0x10 && p[3] == 0x40 && p[4] == 0);       // timestamp as given, plain text
+  CHECK(memcmp(p + 5, "Base Mobile: MM:x", 17) == 0 && tx.len == 5 + 5 + 17);
+  // Private slot: the stored secret is the key.
+  uint8_t sc[2 + 32 + 16];
+  memset(sc, 0, sizeof(sc));
+  sc[0] = CC_SET_CHANNEL; sc[1] = 3; memcpy(sc + 2, "ops", 3);
+  for (int k = 0; k < 16; k++) sc[34 + k] = (uint8_t)(k + 1);
+  CHECK(companionHandle(sc, sizeof(sc), info, st, 0, out) == 1);
+  send[2] = 3; tx.len = 0;
+  CHECK(companionHandle(send, sizeof(send), info, st, 0, out, &crypto, &tx) == 1 && tx.len > 0);
+  CHECK(fake_key[0] == 1 && fake_key[15] == 16);
+  // Long text is clipped so name and text fit upstream MAX_TEXT_LEN.
+  uint8_t big[7 + 200];
+  memset(big, 'a', sizeof(big));
+  big[0] = CC_SEND_CHANNEL_TXT; big[1] = 0; big[2] = 2;
+  tx.len = 0;
+  CHECK(companionHandle(big, sizeof(big), info, st, 0, out, &crypto, &tx) == 1 && tx.len == 5 + 5 + COMPANION_MAX_TEXT);
+  // Errors: empty slot, past the end, non-plain text type, short frame; nothing queued.
+  send[2] = 5; tx.len = 0;
+  CHECK(companionHandle(send, sizeof(send), info, st, 0, out, &crypto, &tx) == 2 && out[1] == CE_NOT_FOUND && tx.len == 0);
+  send[2] = COMPANION_CHANNELS;
+  CHECK(companionHandle(send, sizeof(send), info, st, 0, out, &crypto, &tx) == 2 && out[1] == CE_NOT_FOUND);
+  send[2] = 2; send[1] = 1;
+  CHECK(companionHandle(send, sizeof(send), info, st, 0, out, &crypto, &tx) == 2 && out[1] == CE_UNSUPPORTED && tx.len == 0);
+  send[1] = 0;
+  CHECK(companionHandle(send, 6, info, st, 0, out, &crypto, &tx) == 2 && out[1] == CE_ILLEGAL_ARG && tx.len == 0);
+}
+
 static void testCompanion() {
   CompanionInfo info;
   memset(&info, 0, sizeof(info));
@@ -352,9 +425,10 @@ static void testCompanion() {
   CHECK(strcmp((const char*)out + 2, "#wardriving") == 0 && out[34] == 0xAB && out[49] == 0xCD);
   gc[1] = COMPANION_CHANNELS; CHECK(companionHandle(gc, 2, info, st, 0, out) == 2 && out[1] == CE_NOT_FOUND);
   sc[1] = COMPANION_CHANNELS; CHECK(companionHandle(sc, sizeof(sc), info, st, 0, out) == 2 && out[1] == CE_NOT_FOUND);
-  // Sends and anything else unknown are refused, never silent.
-  uint8_t send[] = { CC_SEND_CHANNEL_TXT, 0, 2, 0, 0, 0, 0, 'h', 'i' };
+  // Without crypto a send is refused, never silent.
+  uint8_t send[] = { CC_SEND_CHANNEL_TXT, 0, 2, 0x10, 0x20, 0x30, 0x40, 'h', 'i' };
   CHECK(companionHandle(send, sizeof(send), info, st, 0, out) == 2 && out[0] == CR_ERR && out[1] == CE_UNSUPPORTED);
+  testCompanionSend(info, st);
   uint8_t sync[] = { CC_SYNC_NEXT };
   CHECK(companionHandle(sync, 1, info, st, 0, out) == 1 && out[0] == CR_NO_MORE_MSGS);
   uint8_t batt[] = { CC_GET_BATTERY };

@@ -1,0 +1,55 @@
+diff --git a/examples/kiss_modem/KissModem.cpp b/examples/kiss_modem/KissModem.cpp
+index aa188f71..ce689119 100644
+--- a/examples/kiss_modem/KissModem.cpp
++++ b/examples/kiss_modem/KissModem.cpp
+@@ -29,6 +29,7 @@ KissModem::KissModem(Stream& serial, mesh::LocalIdentity& identity, mesh::RNG& r
+   _selectPortCallback = nullptr;
+   _data_ports = 1;
+   _pending_tx_port = 0;
++  _pending_tx_local = false;
+   _config = {0, 0, 0, 0, 0};
+   _signal_report_enabled = true;
+   _agc_reset_interval_sec = KISS_AGC_RESET_DEFAULT_SEC;
+@@ -502,7 +503,12 @@ void KissModem::processTx() {
+       break;
+ 
+     case TX_DONE_PENDING:
+-      if (queuePendingTxDone()) {
++      if (_pending_tx_local) {
++        _pending_tx_local = false;
++        _tx_done_pending = false;
++        _has_pending_tx = false;
++        _tx_state = TX_IDLE;
++      } else if (queuePendingTxDone()) {
+         _has_pending_tx = false;
+         _tx_state = TX_IDLE;
+       }
+diff --git a/examples/kiss_modem/KissModem.h b/examples/kiss_modem/KissModem.h
+index 8265a049..1756832c 100644
+--- a/examples/kiss_modem/KissModem.h
++++ b/examples/kiss_modem/KissModem.h
+@@ -192,6 +192,7 @@ class KissModem {
+   SelectPortCallback _selectPortCallback;
+   uint16_t _data_ports;
+   uint8_t _pending_tx_port;
++  bool _pending_tx_local;   // queued by the firmware itself: no TX_DONE to the host
+ 
+   RadioConfig _config;
+   bool _signal_report_enabled;
+@@ -300,6 +301,16 @@ public:
+ 
+   void onPacketReceived(int8_t snr, int8_t rssi, const uint8_t* packet, uint16_t len, uint8_t port = 0);
+   bool isTxBusy() const { return _tx_state != TX_IDLE; }
++  // Queues a packet the firmware originates; false while another transmit is pending.
++  bool queueLocalTx(const uint8_t* pkt, uint16_t len, uint8_t port) {
++    if (_has_pending_tx || len == 0 || len > KISS_MAX_PACKET_SIZE) return false;
++    memcpy(_pending_tx, pkt, len);
++    _pending_tx_len = len;
++    _pending_tx_port = port;
++    _pending_tx_local = true;
++    _has_pending_tx = true;
++    return true;
++  }
+   /** True only when radio is actually transmitting; use to skip recvRaw in main loop. */
+   bool isActuallyTransmitting() const { return _tx_state == TX_SENDING; }
+   bool isHostOutputBackedUp() const { return _tx_frame_count > 0 || _tx_busy_error_pending || _tx_done_pending; }

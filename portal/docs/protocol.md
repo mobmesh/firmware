@@ -9,7 +9,7 @@ A portal speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, 
 | Link | Index in GetPortalInfo | Notes |
 | --- | --- | --- |
 | USB serial | 0 | Always present |
-| BLE KISS service | 1–3 (one per phone) | Service `E8700001-2EA8-4ACD-B7EB-B50DC56FF1FA`: write to RX `E8700002-…`, notifications on TX `E8700003-…`. Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with the Nordic UART Service UUID and manufacturer data `FF FF 'T' <0x10 \| board kind> <max dBm>`; the KISS service is found by service discovery |
+| BLE KISS service | 1–3 (one per phone) | Service `E8700001-2EA8-4ACD-B7EB-B50DC56FF1FA`: write to RX `E8700002-…`, notifications on TX `E8700003-…`. Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with the Nordic UART Service UUID and manufacturer data `FF FF 'P' <0x10 \| board kind> <max dBm>`; the KISS service is found by service discovery |
 | Wi-Fi TCP (ESP32) | 2, 3 | Port 5055; see Wi-Fi below |
 
 - USB hosts open the port with DTR on and RTS off: an ESP32-S3 resets on some RTS changes.
@@ -60,7 +60,7 @@ Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <c
 | 0x6A | SetOwner | owner key (32 bytes), or empty to clear | OK, or ERROR 0x0A (USB only) |
 | 0x6B | SetPowerMode | u8: 0 battery, 1 mains | OK |
 | 0x6C | GetPowerMode | – | 0xEC: u8 mode |
-| 0x6D | GetPortalInfo | – | 0xED: protocol version u8, device id (6 bytes), power mode u8, claimed u8, this link unlocked u8, this link's index u8, connected links u8 (bit per link index) |
+| 0x6D | GetPortalInfo | – | 0xED: protocol version u8, device id (6 bytes), power mode u8, claimed u8, this link unlocked u8, this link's index u8, connected links u8 (bit per link index), firmware version length u8, firmware version text (ASCII, e.g. `0.2.13`; absent before 0.2.13) |
 | 0x6F | FactoryReset | – | OK, then the portal formats its filesystem and reboots; ERROR 0x0A (USB only). Used by the app's Device Flasher after a flash. |
 
 | 0x60 | SetNetworks | MediaMesh setting as text: `off`, `mediamesh`, `mediamesh-range`, or `<freq>,<bw>,<sf>,<cr>,<rx\|rxtx>[,<preamble>]` | 0xE0: media-mesh's reply text (`OK…` or `Error…`) |
@@ -73,8 +73,8 @@ Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <c
 
 The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/docs/cli-additions.md). MediaMesh is off until set; the setting is saved.
 
-| 0x63 | SetWifi | SSID, 0x00, password; empty turns Wi-Fi off (ESP32 only) | OK |
-| 0x64 | GetWifi | – | 0xE4: state u8 (0 off, 1 joining, 2 joined), IPv4 (4 bytes), RSSI i8, SSID length u8, SSID. Never the password. |
+| 0x63 | SetWifi | SSID, 0x00, password: join and save. `01`: turn off, keep the network (0.2.14+). `02`: rejoin the saved network (0.2.14+; ERROR 0x02 if none). Empty: forget the network and turn off. ESP32 only | OK |
+| 0x64 | GetWifi | – | 0xE4: state u8 (0 no network, 1 joining, 2 joined, 3 saved but off in battery mode, 4 saved but turned off (0.2.14+)), IPv4 (4 bytes), RSSI i8, SSID length u8, SSID. Never the password. |
 
 ## Frequency scanner (0x50–0x51)
 
@@ -111,8 +111,9 @@ Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal
 | GET_STATS (56), radio | noise floor, last RSSI and SNR; airtime counters 0 |
 | GET_CHANNEL (31) / SET_CHANNEL (32) | 8 slots in RAM; past the last slot: ERR not found |
 | GET_BATTERY (20) | battery mV |
+| SEND_CHANNEL_TXT_MSG (3) | OK once queued: a flood channel message on the main radio, `<name>: <text>`, with the SetCompanionId name and hop hash width. A `#` slot's key comes from its name; any other slot uses its stored secret. One send waits at a time (ERR table full); an empty or unknown slot: ERR not found |
 | SYNC_NEXT_MESSAGE (10) | NO_MORE_MESSAGES |
-| anything else, sends included | ERR unsupported |
+| anything else | ERR unsupported |
 
 - **0x52 SetCompanionId** `[public key 32][path hash mode: 0 = 1-byte, 1 = 2-byte, 2 = 3-byte][name 0–31 bytes]`, or empty to clear; open to every link, one slot, the last write wins. Each user's app writes its own identity's key and name when it connects; companion clients are shown them for 2 hours from the write, then the stand-in id again. RAM only: a reboot, a new owner or the owner-reset button clears it.
 - **0x53 GetCompanionId** → `[seconds left u32][key 32][path hash mode][name]`, or `[0 0 0 0]` when none.

@@ -1,7 +1,7 @@
 #pragma once
 /*
  * MobMesh portal: the MeshCore companion commands a read-only client (MeshMapper) needs, answered by the portal itself.
- * No keys: channel slots are stored, nothing is decrypted or sent. Layouts follow upstream examples/companion_radio.
+ * No identity keys: channel slots are stored; channel sends are encrypted with the slot's channel key. Layouts follow upstream examples/companion_radio.
  */
 #include <stdint.h>
 #include <stddef.h>
@@ -19,7 +19,7 @@ enum : uint8_t {
   CR_OK = 0, CR_ERR = 1, CR_SELF_INFO = 5, CR_CURR_TIME = 9,
   CR_NO_MORE_MSGS = 10, CR_BATTERY = 12, CR_DEVICE_INFO = 13, CR_CHANNEL_INFO = 18, CR_STATS = 24,
   CP_LOG_RX_DATA = 0x88,
-  CE_UNSUPPORTED = 1, CE_NOT_FOUND = 2, CE_ILLEGAL_ARG = 6,
+  CE_UNSUPPORTED = 1, CE_NOT_FOUND = 2, CE_TABLE_FULL = 3, CE_ILLEGAL_ARG = 6,
 };
 
 // What the portal reports about itself; filled by the firmware on each command.
@@ -43,6 +43,19 @@ struct CompanionInfo {
 struct CompanionChannel {
   char name[32];
   uint8_t secret[16];
+};
+
+// Crypto the firmware supplies, so this file stays host-testable.
+struct CompanionCrypto {
+  void (*sha256)(uint8_t out[32], const uint8_t* data, size_t len);
+  int (*encrypt_then_mac)(const uint8_t key[16], uint8_t* dest, const uint8_t* src, int len);   // upstream Utils::encryptThenMAC output
+};
+
+// A channel message a companion client asked the portal to send, as raw packet bytes.
+static const uint8_t COMPANION_MAX_TEXT = 160;   // upstream MAX_TEXT_LEN
+struct CompanionTx {
+  uint16_t len;                 // 0 = nothing to send
+  uint8_t pkt[255];
 };
 
 // Per-portal state shared by every companion link.
@@ -72,8 +85,12 @@ bool companionIdLive(CompanionIdentity& id, uint32_t now_ms);
 uint16_t companionIdGet(CompanionIdentity& id, uint32_t now_ms, uint8_t* out);
 
 // Answers one command frame into out (COMPANION_MAX_FRAME bytes). Returns the reply length.
+// A channel send fills tx when crypto and tx are given; without them sends stay unsupported.
 uint16_t companionHandle(const uint8_t* cmd, uint16_t len, const CompanionInfo& info, CompanionState& st,
-                         uint32_t now_ms, uint8_t* out);
+                         uint32_t now_ms, uint8_t* out, const CompanionCrypto* crypto = nullptr, CompanionTx* tx = nullptr);
+
+// The key a channel slot sends with: derived from the name for '#' channels, the stored secret otherwise.
+void companionChannelKey(const CompanionChannel& c, const CompanionCrypto& crypto, uint8_t key[16]);
 
 // PUSH_CODE_LOG_RX_DATA for one received packet; 0 when it does not fit a frame.
 uint16_t companionLogRx(int8_t snr4, int8_t rssi, const uint8_t* raw, uint16_t len, uint8_t* out);

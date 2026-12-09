@@ -113,6 +113,7 @@ bool wifiLoad(WifiPrefs& w) {
   if (n != sizeof(tmp) || tmp.magic != WIFI_MAGIC) return false;
   tmp.ssid[32] = 0;
   tmp.pass[64] = 0;
+  tmp.off = tmp.off == 1 ? 1 : 0;
   w = tmp;
   return true;
 }

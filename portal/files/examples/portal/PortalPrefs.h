@@ -26,11 +26,12 @@ struct Prefs {
 static const uint32_t PREFS_MAGIC = 0x5052544C;   // "PRTL"
 static const uint8_t PREFS_VERSION = 1;
 
-// Wi-Fi network, kept in its own file (/portal-wifi.cfg). ssid empty = Wi-Fi off.
+// Wi-Fi network, kept in its own file (/portal-wifi.cfg). ssid empty = no network; off = 1 keeps it saved but not joined.
 struct WifiPrefs {
   uint32_t magic;
   char ssid[33];
   char pass[65];
+  uint8_t off;   // was struct padding before 0.2.14; only 1 means off
 };
 
 void prefsDefaults(Prefs& p);

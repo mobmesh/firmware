@@ -278,6 +278,7 @@ void BlePort::onRx(Chan c, const uint8_t* data, uint16_t len) {
   bool ok = rxAccept(c, data, len);
   portEXIT_CRITICAL(&g_rx_mux);
   if (!ok) _rx_dropped += len;
+  portalWake();
 }
 
 int BlePort::readFrame(uint8_t* buf, int max) {

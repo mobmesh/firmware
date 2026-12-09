@@ -75,6 +75,9 @@ static const uint32_t BLE_SETUP_FAST_MS = 10000;
 static const uint16_t BLE_SETUP_MIN_MS = 15, BLE_SETUP_MAX_MS = 30;
 inline bool bleSetupIsFast(const BleTiming& t) { return t.conn_min_ms <= BLE_SETUP_MIN_MS && t.conn_latency == 0; }
 
+// Wakes the main loop early from its idle wait (ESP32 battery mode); defined in main.cpp.
+void portalWake();
+
 class BlePort : public rbm::HostPort {
 public:
   enum Chan : uint8_t { KISS = 0, COMP = 1 };   // which service a write arrived on or a notification goes to

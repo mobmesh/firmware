@@ -13,10 +13,12 @@
 #include <target.h>
 #include <helpers/ArduinoHelpers.h>
 #include <SHA256.h>
+#include <Utils.h>
 #include <helpers/CommonCLI.h>
 #include <helpers/CoreIntegration.h>
 #include <helpers/ModHooks.h>
 #include <helpers/media_mesh/MediaMeshIntegration.h>
+#include <helpers/media_mesh/MediaMeshProfile.h>
 #include "../kiss_modem/KissModem.h"
 #include "HostPorts.h"
 #include "MuxStream.h"
@@ -28,6 +30,10 @@
 #include "core/PortalCompanion.h"
 #include "WifiPort.h"
 #include "core/PortalProtocol.h"
+#if defined(ESP32)
+#include <esp_pm.h>
+#include <driver/gpio.h>
+#endif
 
 #if defined(ESP32)
   #if __has_include(<esp_mac.h>)
@@ -210,7 +216,7 @@ static void answer(uint8_t cmd, const uint8_t* data, uint16_t len) { modem->send
 #if defined(ESP32)
 // Joins the saved network when the power mode allows it; otherwise Wi-Fi is off and the network stays saved.
 static void startWifi() {
-  bool on = portal::wifiWanted(wifi_prefs.ssid[0] != 0, prefs.power_mode == portal::POWER_MAINS, prefs.wifi_on_battery != 0);
+  bool on = portal::wifiWanted(wifi_prefs.ssid[0] != 0 && !wifi_prefs.off, prefs.power_mode == portal::POWER_MAINS, prefs.wifi_on_battery != 0);
   wifi.begin(host_name, on ? wifi_prefs.ssid : "", on ? wifi_prefs.pass : "", prefs.power_mode == portal::POWER_BATTERY);
 }
 #endif
@@ -219,7 +225,12 @@ static void applyPowerMode() {
   BlePort::setTiming(portal::bleTimingFor(prefs.power_mode));
   node_prefs.powersaving_enabled = prefs.power_mode == portal::POWER_BATTERY ? 1 : 0;
 #if defined(ESP32)
-  setCpuFrequencyMhz(prefs.power_mode == portal::POWER_BATTERY ? 80 : 240);
+  // Battery: automatic light sleep between loop passes (the BLE controller keeps the link); mains: full speed, no sleep.
+  esp_pm_config_esp32s3_t pm = {};
+  pm.max_freq_mhz = prefs.power_mode == portal::POWER_BATTERY ? 80 : 240;
+  pm.min_freq_mhz = prefs.power_mode == portal::POWER_BATTERY ? 40 : 240;
+  pm.light_sleep_enable = prefs.power_mode == portal::POWER_BATTERY;
+  if (esp_pm_configure(&pm) != ESP_OK) setCpuFrequencyMhz(pm.max_freq_mhz);
   startWifi();
 #endif
 }
@@ -291,8 +302,27 @@ static void companionFill(portal::CompanionInfo& info) {
   info.battery_mv = board.getBattMilliVolts();
 }
 
+static void compSha256(uint8_t out[32], const uint8_t* data, size_t len) { mesh::Utils::sha256(out, 32, data, (int)len); }
+static int compEncrypt(const uint8_t key[16], uint8_t* dest, const uint8_t* src, int len) {
+  uint8_t secret[32] = {0};   // channel secrets are 128-bit, zero-padded like upstream GroupChannel
+  memcpy(secret, key, 16);
+  return mesh::Utils::encryptThenMAC(secret, dest, src, len);
+}
+static const portal::CompanionCrypto comp_crypto = { compSha256, compEncrypt };
+static portal::CompanionTx comp_tx;          // a companion client's channel send waiting for the radio
+static uint32_t comp_tx_ms;
+static const uint32_t COMP_TX_WAIT_MS = 10000;   // dropped if the radio stays busy this long
+
+// Hands a waiting companion channel send to the radio on the main channel.
+static void companionTxLoop() {
+  if (comp_tx.len == 0) return;
+  if (modem->queueLocalTx(comp_tx.pkt, comp_tx.len, 0)) comp_tx.len = 0;
+  else if (millis() - comp_tx_ms > COMP_TX_WAIT_MS) comp_tx.len = 0;
+}
+
 // Answers queued commands and sends what is waiting, one notification per frame.
 static void companionLoop() {
+  companionTxLoop();
   for (int i = 0; i < PORTAL_BLE_LINKS; i++) {
     CompanionOutbox& o = comp_out[i];
     uint8_t cmd[portal::COMPANION_MAX_FRAME], reply[portal::COMPANION_MAX_FRAME];
@@ -301,7 +331,12 @@ static void companionLoop() {
     while (o.count < 4 && (n = ble_ports[i].readFrame(cmd, sizeof(cmd))) > 0) {
       portal::CompanionInfo info;
       companionFill(info);
-      companionQueue(i, reply, portal::companionHandle(cmd, (uint16_t)n, info, comp_state, millis(), reply));
+      portal::CompanionTx tx;
+      tx.len = 0;
+      uint16_t r = portal::companionHandle(cmd, (uint16_t)n, info, comp_state, millis(), reply, &comp_crypto, &tx);
+      if (tx.len && comp_tx.len) { reply[0] = portal::CR_ERR; reply[1] = portal::CE_TABLE_FULL; r = 2; }   // one send at a time
+      else if (tx.len) { comp_tx = tx; comp_tx_ms = millis(); }
+      companionQueue(i, reply, r);
     }
     while (o.count > 0) {
       int r = ble_ports[i].writeFrame(o.data[o.head], o.len[o.head]);
@@ -498,7 +533,8 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case portal::CMD_GET_PORTAL_INFO: {
-      uint8_t buf[12];
+      static const char ver[] = PORTAL_VERSION;
+      uint8_t buf[13 + sizeof(ver) - 1];
       buf[0] = portal::PORTAL_PROTOCOL_VERSION;
       memcpy(buf + 1, device_id, 6);
       buf[7] = prefs.power_mode;
@@ -507,6 +543,8 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       buf[10] = (uint8_t)link;   // 0 USB, 1-3 BLE, 4-5 TCP
       buf[11] = 0;               // bit per connected link
       for (int li = 0; li < mux.count() && li < 8; li++) if (mux.isReady(li)) buf[11] |= (uint8_t)(1 << li);
+      buf[12] = (uint8_t)(sizeof(ver) - 1);   // firmware version text, length-prefixed
+      memcpy(buf + 13, ver, sizeof(ver) - 1);
       answer(sub, buf, sizeof(buf));
       return true;
     }
@@ -601,17 +639,17 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
     }
 #if defined(ESP32)
     case portal::CMD_SET_WIFI: {
-      // ssid, then a 0 byte, then the password; empty turns Wi-Fi off.
-      portal::WifiPrefs w;
-      memset(&w, 0, sizeof(w));
-      if (len > 0) {
-        const uint8_t* sep = (const uint8_t*)memchr(data, 0, len);
-        size_t ssid_len = sep ? (size_t)(sep - data) : len;
-        size_t pass_len = sep ? len - ssid_len - 1 : 0;
-        if (ssid_len == 0 || ssid_len > 32 || pass_len > 64) { fail(portal::ERR_INVALID_PARAM); return true; }
+      size_t ssid_len, pass_len;
+      portal::WifiAction act = portal::wifiAction(data, len, ssid_len, pass_len);
+      if (act == portal::WIFI_BAD) { fail(portal::ERR_INVALID_PARAM); return true; }
+      if (act == portal::WIFI_ON_SAVED && wifi_prefs.ssid[0] == 0) { fail(portal::ERR_INVALID_PARAM); return true; }
+      portal::WifiPrefs w = wifi_prefs;
+      if (act == portal::WIFI_FORGET || act == portal::WIFI_JOIN) memset(&w, 0, sizeof(w));
+      if (act == portal::WIFI_JOIN) {
         memcpy(w.ssid, data, ssid_len);
-        if (pass_len) memcpy(w.pass, sep + 1, pass_len);
+        if (pass_len) memcpy(w.pass, data + ssid_len + 1, pass_len);
       }
+      w.off = act == portal::WIFI_OFF_KEEP ? 1 : 0;
       wifi_prefs = w;
       if (!portal::wifiSave(wifi_prefs)) { fail(portal::ERR_INVALID_PARAM); return true; }
       ok();
@@ -621,9 +659,8 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
     case portal::CMD_GET_WIFI: {
       // state (0 off, 1 joining, 2 joined), IPv4 (4 bytes), RSSI i8, then the SSID; never the password.
       uint8_t buf[7 + 32];
-      // 3 = network saved but off in battery mode.
       bool wanted = portal::wifiWanted(wifi_prefs.ssid[0] != 0, prefs.power_mode == portal::POWER_MAINS, prefs.wifi_on_battery != 0);
-      buf[0] = wifi_prefs.ssid[0] == 0 ? 0 : !wanted ? 3 : wifi.joined() ? 2 : 1;
+      buf[0] = portal::wifiState(wifi_prefs.ssid[0] != 0, wifi_prefs.off, wanted, wifi.joined());
       uint32_t ip = wifi.ip();
       memcpy(buf + 1, &ip, 4);
       buf[5] = (uint8_t)wifi.rssi();
@@ -654,6 +691,16 @@ static bool anyHost() {
 
 // Battery mode: a phone app that claimed USB (UsbClaim) drops BLE phones until it leaves; other USB hosts leave BLE on. Mains mode keeps BLE on.
 #define USB_IN_USE_MS 15000UL
+static bool usb_busy = false;
+
+// A USB host is on the cable (start-of-frame packets seen): stay out of light sleep, which the USB peripheral does not survive, so flashers can connect.
+static bool usbCableHost() {
+#if defined(ESP32) && ARDUINO_USB_MODE == 1 && ARDUINO_USB_CDC_ON_BOOT
+  return HWCDC::isPlugged();
+#else
+  return false;
+#endif
+}   // a USB host has the port open or sent recently: native USB does not survive light sleep
 static void bleQuietLoop() {
   static uint32_t last_frames = 0, last_seen_ms = 0;
   static bool seen = false, session = false;
@@ -662,6 +709,7 @@ static void bleQuietLoop() {
   if (frames != last_frames) { last_frames = frames; last_seen_ms = millis(); seen = true; if (present) session = true; }
   if (!present) session = false;
   bool usb_in_use = session || (seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS);
+  usb_busy = usb_in_use || present || usbCableHost();
   if (!usb_in_use) usb_claimed = false;   // the claim ends with the USB session
   BlePort::setQuiet(portal::bleQuiet(usb_claimed, usb_in_use, prefs.power_mode == portal::POWER_MAINS));
 }
@@ -687,8 +735,69 @@ static void battLoop() {
   BlePort::setBattery((uint8_t)(pct < 0 ? 0 : pct > 100 ? 100 : pct));
 }
 
-// Battery mode on nRF52: WFE sleep between passes, which the SoftDevice keeps BLE alive through. ESP32 does not rest.
+#if defined(ESP32)
+static TaskHandle_t loop_task = nullptr;
+#define IDLE_WAIT_MS 20           // longest block per pass: a packet finished during sleep waits at most this long to be read
+#define IDLE_BOOT_GRACE_MS 60000
+#ifndef PORTAL_ULP_SESSION_US
+#define PORTAL_ULP_SESSION_US 1000000UL   // longest ULP session; a packet, a host write or BLE traffic ends it sooner
+#endif  // no sleep right after boot, so a flasher can still reach the USB port
+
+// Wakes the loop early (BLE writes); safe from any task.
+void portalWake() { if (loop_task) xTaskNotifyGive(loop_task); }
+
+static bool radio2On() {
+  uint8_t t[MM_TRAILER_LEN];
+  return mediaMeshDiscoverTrailer(0x02, t) != 0;
+}
+
+// The ULP's wait: block so the power manager can light-sleep while the ULP hops; return on a packet, a host write or the session end.
+static void ulpWait(uint32_t max_us) {
+  uint32_t t0 = micros();
+  while (!coreUlpHopStopped() && micros() - t0 < max_us) {
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS)) != 0) break;
+  }
+}
+
+// Whether anything needs the loop to keep spinning; otherwise it blocks and the power manager can light-sleep.
+static bool espBusy() {
+  if (prefs.power_mode != portal::POWER_BATTERY || millis() < IDLE_BOOT_GRACE_MS) return true;
+  if (usb_busy || wifi.joined() || scan.active) return true;
+  if (modem->isTxBusy() || modem->isHostOutputBackedUp() || mux.anyOutputPending() || mux.backedUp()) return true;
+  if (modSleepBusy() || modRxMode(MOD_RX_BUSY, nullptr)) return true;
+  if (modRadioRawPacketWaiting() || modRadioRawIsReceiving()) return true;
+  if (radio2On() && !coreUlpHopsOn()) return true;   // Radio2 on without the ULP: hops need the loop's timing
+  for (int i = 0; i < PORTAL_BLE_LINKS; i++) if (comp_out[i].count) return true;
+  return false;
+}
+
+// A packet that finished while asleep raised DIO1 with no edge interrupt: latch the driver's interrupt from the level.
+static void espRearmDio1() {
+#if defined(P_LORA_DIO_1)
+  static portMUX_TYPE m = portMUX_INITIALIZER_UNLOCKED;
+  portENTER_CRITICAL(&m);
+  if (gpio_get_level((gpio_num_t)P_LORA_DIO_1)) {
+    gpio_set_intr_type((gpio_num_t)P_LORA_DIO_1, GPIO_INTR_HIGH_LEVEL);
+    gpio_set_intr_type((gpio_num_t)P_LORA_DIO_1, GPIO_INTR_POSEDGE);
+  }
+  portEXIT_CRITICAL(&m);
+#endif
+}
+#endif
+
+// Battery mode on nRF52: WFE sleep between passes, which the SoftDevice keeps BLE alive through.
+// Battery mode on ESP32: the loop blocks for up to IDLE_WAIT_MS and the power manager light-sleeps (BLE kept by its controller).
 static void idle() {
+#if defined(ESP32)
+  if (!loop_task) { loop_task = xTaskGetCurrentTaskHandle(); coreUlpSetWaiter(ulpWait, PORTAL_ULP_SESSION_US); }
+  if (espBusy()) return;
+  if (radio2On()) {
+    mediaMeshUlpHop();   // the ULP hops while the loop waits; it rearms DIO1 itself
+    return;
+  }
+  ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
+  espRearmDio1();
+#endif
 #if defined(NRF52_PLATFORM)
   if (prefs.power_mode != portal::POWER_BATTERY) return;
   if (modem->isTxBusy() || modem->isHostOutputBackedUp() || mux.anyOutputPending()) return;

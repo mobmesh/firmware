@@ -80,6 +80,10 @@ bool coreUlpAvailable();
 bool coreUlpHopsOn();                  // available and not turned off with `set radio2.ulp off`
 // Sleeps until a finished packet, the timer or 1 s, the ULP hopping meanwhile; false when the ULP could not take over.
 bool coreUlpHopSleep(const uint32_t visit_us[2], uint32_t left_us);
+// Replaces the forced light sleep with a caller's wait (portal: the power manager sleeps, BLE stays up); null restores it.
+typedef void (*CoreUlpWaiter)(uint32_t max_us);
+void coreUlpSetWaiter(CoreUlpWaiter waiter, uint32_t max_us);   // max_us: longest session (0: 1 s)
+bool coreUlpHopStopped();              // the ULP halted on a finished packet, so the waiter should return
 const CoreUlpStats& coreUlpStats();
 bool coreUlpCli(char* command, char* reply);
 // One ULP: its user for the coming sleep takes it and gives it back on waking.

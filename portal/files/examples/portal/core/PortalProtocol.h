@@ -65,6 +65,13 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked);
 // Wi-Fi runs only with a saved network, and in battery mode only when the owner allowed it.
 bool wifiWanted(bool has_network, bool mains, bool on_battery);
 
+// SetWifi payload forms: empty forgets the network; [1] turns Wi-Fi off and keeps it; [2] rejoins it; else SSID, 0x00, password.
+enum WifiAction : uint8_t { WIFI_FORGET, WIFI_OFF_KEEP, WIFI_ON_SAVED, WIFI_JOIN, WIFI_BAD };
+WifiAction wifiAction(const uint8_t* data, uint16_t len, size_t& ssid_len, size_t& pass_len);
+
+// GetWifi state: 0 no network, 1 joining, 2 joined, 3 saved but off in battery mode, 4 saved but turned off.
+uint8_t wifiState(bool has_network, bool user_off, bool wanted, bool joined);
+
 // SetOwner: any link while unclaimed or unlocked; USB also while claimed (holding the portal proves ownership).
 bool setOwnerAllowed(bool claimed, bool unlocked, bool usb);
 

@@ -20,8 +20,49 @@ static void field(uint8_t* p, const char* s, size_t n) {
 static uint16_t err(uint8_t* out, uint8_t code) { out[0] = CR_ERR; out[1] = code; return 2; }
 static uint16_t ok(uint8_t* out) { out[0] = CR_OK; return 1; }
 
+void companionChannelKey(const CompanionChannel& c, const CompanionCrypto& crypto, uint8_t key[16]) {
+  if (c.name[0] == '#') {
+    uint8_t h[32];
+    crypto.sha256(h, (const uint8_t*)c.name, strnlen(c.name, sizeof(c.name)));
+    memcpy(key, h, 16);
+  } else {
+    memcpy(key, c.secret, 16);
+  }
+}
+
+static bool slotEmpty(const CompanionChannel& c) {
+  if (c.name[0]) return false;
+  for (uint8_t b : c.secret) if (b) return false;
+  return true;
+}
+
+// Builds a flood GRP_TXT packet the way upstream BaseChatMesh::sendGroupMessage does.
+static uint16_t buildChannelText(const uint8_t* cmd, uint16_t len, const CompanionInfo& info, const CompanionChannel& c,
+                                 const CompanionCrypto& crypto, CompanionTx& tx) {
+  uint8_t key[16], h[32], plain[5 + COMPANION_MAX_TEXT + 1];
+  companionChannelKey(c, crypto, key);
+  crypto.sha256(h, key, 16);
+  memcpy(plain, cmd + 3, 4);                       // sender timestamp, as given
+  plain[4] = 0;                                    // TXT_TYPE_PLAIN
+  const char* name = info.name ? info.name : "";
+  size_t prefix = strnlen(name, 31);
+  memcpy(plain + 5, name, prefix);
+  plain[5 + prefix] = ':'; plain[6 + prefix] = ' ';
+  prefix += 2;
+  size_t text = len - 7;
+  if (text + prefix > COMPANION_MAX_TEXT) text = COMPANION_MAX_TEXT - prefix;
+  memcpy(plain + 5 + prefix, cmd + 7, text);
+  uint8_t sz = (uint8_t)(info.path_hash_mode + 1);
+  tx.pkt[0] = (0x05 << 2) | 0x01;                  // PAYLOAD_TYPE_GRP_TXT, ROUTE_TYPE_FLOOD
+  tx.pkt[1] = (uint8_t)((sz - 1) << 6);            // no hops yet, owner's hash width
+  tx.pkt[2] = h[0];                                // channel hash
+  int n = crypto.encrypt_then_mac(key, tx.pkt + 3, plain, (int)(5 + prefix + text));
+  tx.len = (uint16_t)(3 + n);
+  return tx.len;
+}
+
 uint16_t companionHandle(const uint8_t* cmd, uint16_t len, const CompanionInfo& info, CompanionState& st,
-                         uint32_t now_ms, uint8_t* out) {
+                         uint32_t now_ms, uint8_t* out, const CompanionCrypto* crypto, CompanionTx* tx) {
   if (len == 0) return err(out, CE_ILLEGAL_ARG);
   uint16_t i = 0;
   switch (cmd[0]) {
@@ -108,11 +149,19 @@ uint16_t companionHandle(const uint8_t* cmd, uint16_t len, const CompanionInfo& 
       memcpy(c.secret, cmd + 2 + 32, 16);
       return ok(out);
     }
+    case CC_SEND_CHANNEL_TXT: {
+      if (!crypto || !tx) return err(out, CE_UNSUPPORTED);
+      if (len < 7) return err(out, CE_ILLEGAL_ARG);
+      if (cmd[1] != 0) return err(out, CE_UNSUPPORTED);   // plain text only, as upstream
+      if (cmd[2] >= COMPANION_CHANNELS || slotEmpty(st.channels[cmd[2]])) return err(out, CE_NOT_FOUND);
+      if (buildChannelText(cmd, len, info, st.channels[cmd[2]], *crypto, *tx) == 0) return err(out, CE_ILLEGAL_ARG);
+      return ok(out);
+    }
     case CC_SYNC_NEXT:
       out[i++] = CR_NO_MORE_MSGS;
       return i;
     default:
-      return err(out, CE_UNSUPPORTED);   // sends included: nothing is transmitted for a companion client
+      return err(out, CE_UNSUPPORTED);
   }
 }
 

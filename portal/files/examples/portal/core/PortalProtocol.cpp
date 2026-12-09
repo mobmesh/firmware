@@ -28,6 +28,25 @@ bool wifiWanted(bool has_network, bool mains, bool on_battery) {
   return has_network && (mains || on_battery);
 }
 
+WifiAction wifiAction(const uint8_t* data, uint16_t len, size_t& ssid_len, size_t& pass_len) {
+  ssid_len = pass_len = 0;
+  if (len == 0) return WIFI_FORGET;
+  if (len == 1 && data[0] == 1) return WIFI_OFF_KEEP;
+  if (len == 1 && data[0] == 2) return WIFI_ON_SAVED;
+  const uint8_t* sep = (const uint8_t*)memchr(data, 0, len);
+  ssid_len = sep ? (size_t)(sep - data) : len;
+  pass_len = sep ? len - ssid_len - 1 : 0;
+  if (ssid_len == 0 || ssid_len > 32 || pass_len > 64) return WIFI_BAD;
+  return WIFI_JOIN;
+}
+
+uint8_t wifiState(bool has_network, bool user_off, bool wanted, bool joined) {
+  if (!has_network) return 0;
+  if (user_off) return 4;
+  if (!wanted) return 3;
+  return joined ? 2 : 1;
+}
+
 bool setOwnerAllowed(bool claimed, bool unlocked, bool usb) {
   return !claimed || unlocked || usb;
 }

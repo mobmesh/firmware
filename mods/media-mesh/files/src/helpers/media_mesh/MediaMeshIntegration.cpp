@@ -184,6 +184,21 @@ void mediaMeshLoop() {
   }
 }
 
+// ULP hops only, never the forced light sleep: true when the ULP ran a session (portal, whose BLE does not survive forced sleep).
+bool mediaMeshUlpHop() {
+  if (profile.mode == MM_MODE_OFF || modBoardSleepInhibited()) return false;
+  if (coreRadioChannelsHeld() || !coreUlpHopsOn()) return false;
+  uint32_t visit = timing.visit_us[visit_channel], elapsed = micros() - visit_at_us;
+  if (elapsed + wake_margin_us + SLEEP_MIN_US >= visit) return false;
+  if (!modRadioCanRetune()) return false;
+  if (!coreUlpHopSleep(timing.visit_us, visit - elapsed)) return false;
+  sleep_count++;
+  slept_since_hop = true;
+  visit_channel = modRadioChannelNow();
+  visit_at_us = micros();
+  return true;
+}
+
 // With power saving on: sleep through the visit, since the radio keeps listening; a packet found on waking holds the hop.
 bool mediaMeshIdleSleep() {
   if (profile.mode == MM_MODE_OFF) return false;

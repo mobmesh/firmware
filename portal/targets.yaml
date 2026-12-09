@@ -1,7 +1,7 @@
 # MobMesh portal builds. Read by portal/build.py; built by .github/workflows/build-portal.yml.
 upstream_repo: https://github.com/meshcore-dev/MeshCore.git
 upstream_ref: repeater-v1.19.0
-version: 0.2.1
+version: 0.2.15
 
 # Read-only from mods/: the repeater's radio switching (core) and MediaMesh profile, the shim's
 # radiolib hook hunks only, and the hook glue the repo's own generator writes for them.
@@ -29,7 +29,7 @@ targets:
     label: Heltec V4
     base_env: heltec_v4_kiss_modem
     esp32_framework: true
-    build_flags: [-D PORTAL_BOARD_KIND=1, -D PIN_STATUS_LED=35, -D LED_STATE_ON=HIGH]
+    build_flags: [-D PORTAL_BOARD_KIND=1, -D MOBMESH_HAS_SX1262, -D PIN_STATUS_LED=35, -D LED_STATE_ON=HIGH]
 
   - board: heltec_t096
     label: Heltec T096
@@ -43,13 +43,13 @@ targets:
     label: Heltec V4 R8
     base_env: heltec_v4_r8_kiss_modem
     esp32_framework: true
-    build_flags: [-D PORTAL_BOARD_KIND=3, -D PIN_STATUS_LED=46, -D LED_STATE_ON=HIGH]
+    build_flags: [-D PORTAL_BOARD_KIND=3, -D MOBMESH_HAS_SX1262, -D PIN_STATUS_LED=46, -D LED_STATE_ON=HIGH]
 
   - board: heltec_tracker_v2
     label: Heltec Wireless Tracker V2
     base_env: heltec_tracker_v2_kiss_modem
     esp32_framework: true
-    build_flags: [-D PORTAL_BOARD_KIND=4]
+    build_flags: [-D PORTAL_BOARD_KIND=4, -D MOBMESH_HAS_SX1262]
 
   - board: t1000e
     label: Seeed T1000-E
