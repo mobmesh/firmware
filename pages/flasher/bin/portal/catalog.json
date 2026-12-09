@@ -1,0 +1,94 @@
+{
+ "schema": 1,
+ "kind": "portal",
+ "generated": "2026-12-09T12:27:42Z",
+ "boards": [
+  {
+   "key": "heltec_v4",
+   "label": "Heltec V4",
+   "chip": "esp32s3",
+   "engine": "esptool",
+   "file": "heltec_v4_portal_mobmesh.factory.bin",
+   "address": 0,
+   "size": 1768096,
+   "sha256": "008ef0a34e153dd2d206808f598bfa782fcbf78d68c41ba724bca702a158cf08",
+   "version": "0.2.15",
+   "commit": "4e31d9295a38+dirty",
+   "built": "2026-12-09T12:27:42Z"
+  },
+  {
+   "key": "heltec_t096",
+   "label": "Heltec T096",
+   "chip": "nrf52840",
+   "engine": "dfu",
+   "file": "heltec_t096_portal_mobmesh.zip",
+   "size": 424779,
+   "sha256": "6e85eb3aa863138be25544c0ad8e77a05aa809babf00b8a0cbc06c5f7a5c8421",
+   "version": "0.2.15",
+   "commit": "4e31d9295a38+dirty",
+   "built": "2026-12-09T12:27:42Z"
+  },
+  {
+   "key": "heltec_v4_r8",
+   "label": "Heltec V4 R8",
+   "chip": "esp32s3",
+   "engine": "esptool",
+   "file": "heltec_v4_r8_portal_mobmesh.factory.bin",
+   "address": 0,
+   "size": 1771696,
+   "sha256": "73dbd44c68a6ffc76a0af515c071df4c3ef919b688ae8098e710fe687d0b649e",
+   "version": "0.2.15",
+   "commit": "4e31d9295a38+dirty",
+   "built": "2026-12-09T12:27:42Z"
+  },
+  {
+   "key": "heltec_tracker_v2",
+   "label": "Heltec Wireless Tracker V2",
+   "chip": "esp32s3",
+   "engine": "esptool",
+   "file": "heltec_tracker_v2_portal_mobmesh.factory.bin",
+   "address": 0,
+   "size": 1792352,
+   "sha256": "98f479c326163c9707abe362ea87582bbce71d049f0496b1e34ecf9c7b6989a2",
+   "version": "0.2.15",
+   "commit": "4e31d9295a38+dirty",
+   "built": "2026-12-09T12:27:42Z"
+  },
+  {
+   "key": "t1000e",
+   "label": "Seeed T1000-E",
+   "chip": "nrf52840",
+   "engine": "dfu",
+   "file": "t1000e_portal_mobmesh.zip",
+   "size": 324003,
+   "sha256": "920012e99b88836fed7544a20f52a8929dfb39d866badc0653f50e11d8b9542c",
+   "version": "0.2.15",
+   "commit": "4e31d9295a38+dirty",
+   "built": "2026-12-09T12:27:42Z"
+  },
+  {
+   "key": "rak_wismesh_tag",
+   "label": "RAK WisMesh Tag",
+   "chip": "nrf52840",
+   "engine": "dfu",
+   "file": "rak_wismesh_tag_portal_mobmesh.zip",
+   "size": 400007,
+   "sha256": "580cad3fd9f9ae66fe250a0368a72e4bbd843aab10634be659eade1245aea2dc",
+   "version": "0.2.15",
+   "commit": "4e31d9295a38+dirty",
+   "built": "2026-12-09T12:27:42Z"
+  },
+  {
+   "key": "heltec_t1",
+   "label": "Heltec T1",
+   "chip": "nrf52840",
+   "engine": "dfu",
+   "file": "heltec_t1_portal_mobmesh.zip",
+   "size": 423822,
+   "sha256": "679ea776bc6ce3a5d5ab15bb548a9f2db6b6be161204242a0241c4522a119afb",
+   "version": "0.2.15",
+   "commit": "4e31d9295a38+dirty",
+   "built": "2026-12-09T12:27:42Z"
+  }
+ ]
+}
