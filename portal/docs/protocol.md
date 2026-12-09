@@ -48,6 +48,8 @@ GetCapabilities (0x1B) adds:
 | 19 | MediaMesh second network |
 | 20 | ULP channel switching |
 | 21 | Frequency scanner |
+| 24 | Buzzer (Beep works) (0.2.17+) |
+| 25 | Status light (SetLight has an effect) (0.2.17+) |
 
 ## MobMesh commands (0x60–0x6F)
 
@@ -118,6 +120,9 @@ Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal
 - **0x52 SetCompanionId** `[public key 32][path hash mode: 0 = 1-byte, 1 = 2-byte, 2 = 3-byte][name 0–31 bytes]`, or empty to clear; open to every link, one slot, the last write wins. Each user's app writes its own identity's key and name when it connects; companion clients are shown them for 2 hours from the write, then the stand-in id again. RAM only: a reboot, a new owner or the owner-reset button clears it.
 - **0x53 GetCompanionId** → `[seconds left u32][key 32][path hash mode][name]`, or `[0 0 0 0]` when none.
 - **0x54 UsbClaim** `[1]` claim / `[0]` release, USB only (`0x0A` on Bluetooth): the phone app on USB asks for Bluetooth off. In battery mode the portal drops Bluetooth phones and stops advertising until the claim is released or the USB session ends (unplugged, or 15 s without USB frames); other USB hosts leave Bluetooth on. Mains mode ignores the claim.
+- **0x55 Beep** (0.2.17+) `[]` beeps for 10 s, `[0]` stops, `[n]` beeps n seconds (at most 30); open to every link. ERROR 0x08 on a board without a buzzer (capability bit 24 clear).
+- **0x56 SetLight** (0.2.17+) `[mode]`: 0 quiet (one short blink every 4 s only while no host is connected; the default), 1 normal (blink every 4 s, two while connected, steady with a host on mains), 2 off. Saved. Locked like SetRadio while claimed.
+- **0x57 GetLight** (0.2.17+) → 0xD7: `[mode]`.
 - Every packet received on the main channel is pushed as LOG_RX_DATA (0x88): SNR x4, RSSI, raw bytes.
 - Nothing is transmitted, decrypted or stored for a companion client; the radio settings are never changed.
 - A companion client counts as a connected link: the frequency scanner refuses while one is connected.
@@ -179,7 +184,7 @@ Ratatosk's portal build adds Reticulum as a third radio network. MobMesh never u
 | BLE advertising | 50 ms for 2 min after boot or disconnect, then 250 ms | 50 ms |
 | BLE connection interval requested | 90–150 ms, latency 2 | 15–30 ms, latency 0 |
 | First 10 s of each connection | 15–30 ms, latency 0 (quick setup), then the row above | same |
-| Status light | Short blink every 4 s (two while connected) | On while connected |
+| Status light | Set by SetLight; quiet by default: a short blink every 4 s only while no host is connected | Normal mode: on while connected |
 | CPU | nRF52: WFE sleep between passes. ESP32: 80 MHz with 1 ms rests (light sleep would drop BLE) | Full speed |
 | Wi-Fi power save | Maximum modem sleep | Minimum modem sleep |
 | Buffer flush | Every 10 minutes | Every minute |

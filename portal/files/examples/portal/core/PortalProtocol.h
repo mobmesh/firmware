@@ -8,13 +8,16 @@
 
 namespace portal {
 
-// MobMesh SetHardware blocks 0x50-0x54 and 0x60-0x6F; answers are code | 0x80.
+// MobMesh SetHardware blocks 0x50-0x57 and 0x60-0x6F; answers are code | 0x80.
 enum : uint8_t {
   CMD_START_SCAN       = 0x50,
   CMD_STOP_SCAN        = 0x51,
   CMD_SET_COMPANION_ID = 0x52,
   CMD_GET_COMPANION_ID = 0x53,
   CMD_USB_CLAIM        = 0x54,
+  CMD_BEEP             = 0x55,
+  CMD_SET_LIGHT        = 0x56,
+  CMD_GET_LIGHT        = 0x57,
   CMD_SET_NETWORKS     = 0x60,
   CMD_GET_NETWORKS     = 0x61,
   CMD_GET_NETWORK_STATS = 0x62,
@@ -44,6 +47,8 @@ enum : uint32_t {
   CAP_MEDIAMESH = 1UL << 19,
   CAP_ULP       = 1UL << 20,
   CAP_SCANNER   = 1UL << 21,
+  CAP_BUZZER    = 1UL << 24,   // bits 22-23 are reserved for Ratatosk
+  CAP_LIGHT     = 1UL << 25,
 };
 
 static const uint8_t PORTAL_PROTOCOL_VERSION = 1;
@@ -74,6 +79,12 @@ uint8_t wifiState(bool has_network, bool user_off, bool wanted, bool joined);
 
 // SetOwner: any link while unclaimed or unlocked; USB also while claimed (holding the portal proves ownership).
 bool setOwnerAllowed(bool claimed, bool unlocked, bool usb);
+
+// Status light modes: quiet blinks only while no host is connected; off stays dark.
+enum LightMode : uint8_t { LIGHT_QUIET = 0, LIGHT_NORMAL = 1, LIGHT_OFF = 2 };
+
+// Beep payload: empty = 10 s, [0] = stop, [n] = n seconds (at most 30). Returns seconds, or -1 when invalid.
+int beepSeconds(const uint8_t* data, uint16_t len);
 
 // UsbClaim payload: [1] = the phone app holds USB and wants Bluetooth off, [0] = release. Returns 0 or an error code.
 uint8_t usbClaimSet(const uint8_t* data, uint16_t len, bool usb, bool& claimed);

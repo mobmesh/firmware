@@ -23,6 +23,7 @@
 #include "HostPorts.h"
 #include "MuxStream.h"
 #include "Status.h"
+#include "Buzzer.h"
 #include "PortalPower.h"
 #include "PortalBuffer.h"
 #include "PortalPrefs.h"
@@ -527,6 +528,26 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       ok();
       return true;
     }
+    case portal::CMD_BEEP: {
+      int secs = portal::beepSeconds(data, len);
+      if (!portal_buzzer::available()) { fail(portal::ERR_UNSUPPORTED); return true; }
+      if (secs < 0) { fail(portal::ERR_INVALID_PARAM); return true; }
+      portal_buzzer::find((uint8_t)secs);
+      ok();
+      return true;
+    }
+    case portal::CMD_SET_LIGHT: {
+      if (len != 1) { fail(portal::ERR_INVALID_LENGTH); return true; }
+      if (data[0] > portal::LIGHT_OFF) { fail(portal::ERR_INVALID_PARAM); return true; }
+      prefs.light_mode = data[0];
+      portal::prefsSave(prefs);
+      ok();
+      return true;
+    }
+    case portal::CMD_GET_LIGHT: {
+      answer(sub, &prefs.light_mode, 1);
+      return true;
+    }
     case portal::CMD_GET_POWER_MODE: {
       uint8_t pm[2] = { prefs.power_mode, prefs.wifi_on_battery };
       answer(sub, pm, 2);
@@ -788,6 +809,7 @@ static void espRearmDio1() {
 // Battery mode on nRF52: WFE sleep between passes, which the SoftDevice keeps BLE alive through.
 // Battery mode on ESP32: the loop blocks for up to IDLE_WAIT_MS and the power manager light-sleeps (BLE kept by its controller).
 static void idle() {
+  if (portal_buzzer::busy()) return;   // Find my portal times its beeps from the loop
 #if defined(ESP32)
   if (!loop_task) { loop_task = xTaskGetCurrentTaskHandle(); coreUlpSetWaiter(ulpWait, PORTAL_ULP_SESSION_US); }
   if (espBusy()) return;
@@ -884,12 +906,17 @@ void setup() {
   if (modRadioChannelsAvailable()) caps |= portal::CAP_MEDIAMESH;
   if (coreUlpAvailable()) caps |= portal::CAP_ULP;
   if (modRadioScanAvailable()) caps |= portal::CAP_SCANNER;
+  if (portal_buzzer::available()) caps |= portal::CAP_BUZZER;
+#ifdef PIN_STATUS_LED
+  caps |= portal::CAP_LIGHT;
+#endif
   modem->addCapabilities(caps);
   modem->begin();
   applyPowerMode();
 
   portal::bufferBegin();
   portal_status::begin();
+  portal_buzzer::begin();
   board.onBootComplete();
 }
 
@@ -915,12 +942,15 @@ void loop() {
 #endif
   trackLinks();
   bool connected = anyHost();
-  portal::ButtonAction button = portal_status::loop(connected, prefs.power_mode == portal::POWER_MAINS);
+  portal::ButtonAction button = portal_status::loop(connected, prefs.power_mode == portal::POWER_MAINS, prefs.light_mode);
+  portal_buzzer::loop();
   if (button == portal::ButtonAction::PowerOff) {
+    portal_buzzer::powerOffChirp();
     radio_driver.powerOff();   // radio to sleep before the board cuts power
     board.powerOff();   // waits for the button release; the next press wakes the board
   }
   if (button == portal::ButtonAction::OwnerReset) {
+    portal_buzzer::ownerResetChirp();
     prefs.claimed = 0;   // 3 presses then a 10 s hold: owner key cleared
     memset(&comp_ident, 0, sizeof(comp_ident));
     memset(prefs.owner_key, 0, sizeof(prefs.owner_key));

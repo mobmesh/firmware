@@ -13,6 +13,7 @@
 #include "PortalScan.h"
 #include "PortalCompanion.h"
 #include "ButtonGesture.h"
+#include "StatusLight.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -522,6 +523,28 @@ static void testButtonGesture() {
   CHECK(feed(off, true, 9500, 19600) == A::OwnerReset);   // owner reset still works
 }
 
+static void testLightAndBeep() {
+  using namespace portal;
+  CHECK(ledOnAt(0, false, false, LIGHT_QUIET));   // quiet: alive blink while nobody is connected
+  CHECK(!ledOnAt(0, true, false, LIGHT_QUIET));   // quiet: dark with a host
+  CHECK(!ledOnAt(0, true, true, LIGHT_QUIET));
+  CHECK(!ledOnAt(210, false, false, LIGHT_QUIET));
+  CHECK(ledOnAt(0, true, false, LIGHT_NORMAL) && ledOnAt(210, true, false, LIGHT_NORMAL));   // normal: double blink
+  CHECK(!ledOnAt(210, false, false, LIGHT_NORMAL));
+  CHECK(ledOnAt(1000, true, true, LIGHT_NORMAL));   // normal: steady on mains with a host
+  CHECK(!ledOnAt(0, false, false, LIGHT_OFF) && !ledOnAt(1000, true, true, LIGHT_OFF));
+  uint8_t z = 0, ten = 10, big = 31, two[2] = {1, 2};
+  CHECK(beepSeconds(nullptr, 0) == 10);
+  CHECK(beepSeconds(&z, 1) == 0);
+  CHECK(beepSeconds(&ten, 1) == 10);
+  CHECK(beepSeconds(&big, 1) == -1);
+  CHECK(beepSeconds(two, 2) == -1);
+  CHECK(commandPolicy(CMD_BEEP, true, false) == POLICY_PORTAL);   // anyone connected can beep
+  CHECK(commandPolicy(CMD_GET_LIGHT, true, false) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_SET_LIGHT, true, false) == POLICY_LOCKED);
+  CHECK(commandPolicy(CMD_SET_LIGHT, true, true) == POLICY_PORTAL);
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
@@ -536,6 +559,7 @@ int main() {
   testHmacVector();
   testNames();
   testButtonGesture();
+  testLightAndBeep();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

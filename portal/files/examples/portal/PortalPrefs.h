@@ -20,7 +20,8 @@ struct Prefs {
   uint8_t tx_power;
   uint8_t wifi_on_battery;  // 1 = keep the saved Wi-Fi network joined in battery mode
   uint8_t tx_valid;         // 1 = tx_power was set by a host; otherwise the board default applies
-  uint8_t reserved[59];     // second network settings go here
+  uint8_t light_mode;       // LightMode; 0 (quiet) in files written before 0.2.17
+  uint8_t reserved[58];     // second network settings go here
 };
 
 static const uint32_t PREFS_MAGIC = 0x5052544C;   // "PRTL"
