@@ -16,7 +16,8 @@ on:
       - '.github/workflows/build-portal.yml'
 
 permissions:
-  contents: read
+  contents: write   # the publish job commits images to pages/flasher/bin/portal
+  actions: write    # and starts publish-pages
 
 jobs:
   build:
@@ -43,3 +44,55 @@ jobs:
           name: portal-firmware
           path: portal-out/
           if-no-files-found: error
+
+  publish:
+    # Main only: a new portal version in targets.yaml goes to pages/flasher/bin/portal, where the app's Device Flasher reads catalog.json.
+    name: publish to the flasher
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: portal-firmware
+          path: portal-out
+
+      - name: Copy a new version into pages/flasher/bin/portal
+        id: copy
+        run: |
+          dest=pages/flasher/bin/portal
+          new=$(jq -r '.boards[0].version' portal-out/catalog.json)
+          old=$(jq -r '.boards[0].version // ""' "$dest/catalog.json" 2>/dev/null || true)
+          if [ "$new" = "$old" ]; then
+            echo "Portal $new is already published."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p "$dest"
+          git rm -q --ignore-unmatch "$dest"/*_portal_mobmesh.* || true
+          for f in $(jq -r '.boards[].file' portal-out/catalog.json); do cp "portal-out/$f" "$dest/"; done
+          cp portal-out/catalog.json "$dest/"
+          echo "version=$new" >> "$GITHUB_OUTPUT"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "Publishing portal $new (was ${old:-none})." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit and push
+        if: steps.copy.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add pages/flasher/bin/portal
+          git commit -m "docs: publish portal ${{ steps.copy.outputs.version }} to the flasher"
+          for attempt in 1 2 3 4 5; do
+            git push origin HEAD:main && exit 0
+            [ "$attempt" -eq 5 ] && { echo "::error::failed to push the portal images after 5 attempts"; exit 1; }
+            git pull --rebase origin main
+          done
+
+      - name: Deploy Pages
+        if: steps.copy.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish-pages.yml --ref main
