@@ -12,6 +12,7 @@ static uint32_t cycle_start = 0;
 static portal::ButtonGesture gesture;
 static uint32_t confirm_until = 0;
 static int8_t led_last = -1;
+static int16_t led_state = -1;   // hosts, mains and mode last shown; a change restarts the cycle so the new count shows at once
 
 inline void begin() {
 #ifdef PIN_STATUS_LED
@@ -28,7 +29,7 @@ inline void begin() {
 }
 
 // Returns a button action once per press: power off, or clear the owner key.
-inline portal::ButtonAction loop(bool connected, bool mains, uint8_t light_mode) {
+inline portal::ButtonAction loop(uint8_t hosts, bool mains, uint8_t light_mode) {
   uint32_t now = millis();
   portal::ButtonAction action = portal::ButtonAction::None;
 #ifdef PIN_USER_BTN
@@ -40,14 +41,16 @@ inline portal::ButtonAction loop(bool connected, bool mains, uint8_t light_mode)
 #endif
 #ifdef PIN_STATUS_LED
   bool on;
+  int16_t state = (int16_t)((hosts << 3) | (mains ? 4 : 0) | (light_mode & 3));
+  if (state != led_state) { led_state = state; cycle_start = now; }
   if ((int32_t)(confirm_until - now) > 0) on = ((now / 100) & 1) != 0;
-  else on = portal::ledOnAt((uint32_t)(now - cycle_start) % portal::LED_CYCLE_MS, connected, mains, light_mode);
+  else on = portal::ledOnAt((uint32_t)(now - cycle_start) % portal::ledCycleMs(hosts, light_mode), hosts, mains, light_mode);
   if ((int8_t)on != led_last) {
     digitalWrite(PIN_STATUS_LED, on ? LED_STATE_ON : !LED_STATE_ON);
     led_last = (int8_t)on;
   }
 #else
-  (void)connected; (void)mains; (void)light_mode;
+  (void)hosts; (void)mains; (void)light_mode;
 #endif
   return action;
 }

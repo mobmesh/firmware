@@ -18,6 +18,9 @@ MEMBERS = [
     ("src/Module.h", "hal", "one-pass switch"),
 ] + [("src/modules/SX126x/SX126x.h", m, "ULP scripts and adopt") for m in (
     "freqMHz", "bandwidthKhz", "bandwidth", "spreadingFactor", "codingRate", "ldrOptimize",
+    "preambleLengthLoRa", "headerType", "implicitLen", "crcTypeLoRa", "invertIQEnabled")] + [
+    ("src/modules/LR11x0/LR_common.h", m, "LR1110 retune (subclass access)") for m in (
+    "freqMHz", "bandwidthKhz", "bandwidth", "spreadingFactor", "codingRate", "ldrOptimize",
     "preambleLengthLoRa", "headerType", "implicitLen", "crcTypeLoRa", "invertIQEnabled")]
 
 

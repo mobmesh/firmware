@@ -705,9 +705,12 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
   }
 }
 
-static bool anyHost() {
-  for (int li = 0; li < mux.count(); li++) if (mux.isReady(li)) return true;
-  return companionCount() > 0;
+// Hosts for the status light: each attached link once (USB only with a host on the cable), and a BLE phone once even with both its KISS and companion channels open.
+static uint8_t hostCount() {
+  int n = 0;
+  for (int li = 0; li < mux.count(); li++) if (linkAttached(li)) n++;
+  for (int i = 0; i < PORTAL_BLE_LINKS; i++) if (companionLive(i) && !linkAttached(LINK_BLE + i)) n++;
+  return (uint8_t)(n > 255 ? 255 : n);
 }
 
 // Battery mode: a phone app that claimed USB (UsbClaim) drops BLE phones until it leaves; other USB hosts leave BLE on. Mains mode keeps BLE on.
@@ -941,8 +944,7 @@ void loop() {
   wifi.loop();
 #endif
   trackLinks();
-  bool connected = anyHost();
-  portal::ButtonAction button = portal_status::loop(connected, prefs.power_mode == portal::POWER_MAINS, prefs.light_mode);
+  portal::ButtonAction button = portal_status::loop(hostCount(), prefs.power_mode == portal::POWER_MAINS, prefs.light_mode);
   portal_buzzer::loop();
   if (button == portal::ButtonAction::PowerOff) {
     portal_buzzer::powerOffChirp();

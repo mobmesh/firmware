@@ -525,14 +525,23 @@ static void testButtonGesture() {
 
 static void testLightAndBeep() {
   using namespace portal;
-  CHECK(ledOnAt(0, false, false, LIGHT_QUIET));   // quiet: alive blink while nobody is connected
-  CHECK(!ledOnAt(0, true, false, LIGHT_QUIET));   // quiet: dark with a host
-  CHECK(!ledOnAt(0, true, true, LIGHT_QUIET));
-  CHECK(!ledOnAt(210, false, false, LIGHT_QUIET));
-  CHECK(ledOnAt(0, true, false, LIGHT_NORMAL) && ledOnAt(210, true, false, LIGHT_NORMAL));   // normal: double blink
-  CHECK(!ledOnAt(210, false, false, LIGHT_NORMAL));
-  CHECK(ledOnAt(1000, true, true, LIGHT_NORMAL));   // normal: steady on mains with a host
-  CHECK(!ledOnAt(0, false, false, LIGHT_OFF) && !ledOnAt(1000, true, true, LIGHT_OFF));
+  CHECK(ledOnAt(0, 0, false, LIGHT_QUIET));   // quiet: alive blink while nobody is connected
+  CHECK(!ledOnAt(0, 1, false, LIGHT_QUIET));   // quiet: dark with a host
+  CHECK(!ledOnAt(0, 1, true, LIGHT_QUIET));
+  CHECK(!ledOnAt(210, 0, false, LIGHT_QUIET));
+  CHECK(ledCycleMs(0, LIGHT_QUIET) == 4000);
+  // normal on battery: one 20 ms blink a minute alone, N blinks every 30 s with N hosts
+  CHECK(ledCycleMs(0, LIGHT_NORMAL) == 60000 && ledCycleMs(2, LIGHT_NORMAL) == 30000);
+  CHECK(ledOnAt(0, 0, false, LIGHT_NORMAL) && !ledOnAt(20, 0, false, LIGHT_NORMAL) && !ledOnAt(200, 0, false, LIGHT_NORMAL));
+  CHECK(ledOnAt(0, 2, false, LIGHT_NORMAL) && ledOnAt(200, 2, false, LIGHT_NORMAL) && !ledOnAt(400, 2, false, LIGHT_NORMAL));
+  CHECK(ledOnAt(400, 3, false, LIGHT_NORMAL) && !ledOnAt(600, 3, false, LIGHT_NORMAL));
+  CHECK(!ledOnAt(100, 3, false, LIGHT_NORMAL));   // dark between counted blinks
+  // normal on mains: the inverse, steady with dark pulses (one a minute alone, N every 30 s)
+  CHECK(!ledOnAt(0, 0, true, LIGHT_NORMAL) && ledOnAt(150, 0, true, LIGHT_NORMAL) && ledOnAt(30000, 0, true, LIGHT_NORMAL));
+  CHECK(!ledOnAt(0, 2, true, LIGHT_NORMAL) && ledOnAt(200, 2, true, LIGHT_NORMAL) && !ledOnAt(400, 2, true, LIGHT_NORMAL) && ledOnAt(800, 2, true, LIGHT_NORMAL));
+  CHECK(ledOnAt(7 * 200, 200, false, LIGHT_NORMAL));     // many hosts are capped: the 8th blink still shows
+  CHECK(!ledOnAt(8 * 200, 200, false, LIGHT_NORMAL));     // at most 8 counted blinks
+  CHECK(!ledOnAt(0, 0, false, LIGHT_OFF) && !ledOnAt(1000, 1, true, LIGHT_OFF));
   uint8_t z = 0, ten = 10, big = 31, two[2] = {1, 2};
   CHECK(beepSeconds(nullptr, 0) == 10);
   CHECK(beepSeconds(&z, 1) == 0);

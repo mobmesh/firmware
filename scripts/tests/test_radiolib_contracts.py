@@ -25,6 +25,7 @@ def radiolib(root, drop=None):
         "src/hal/Arduino/ArduinoHal.h": "    SPIClass* spi = NULL;\n",
         "src/Module.h": "    RadioLibHal* hal = NULL;\n",
         "src/modules/SX126x/SX126x.h": SX126X,
+        "src/modules/LR11x0/LR_common.h": SX126X,
     }
     for rel, text in files.items():
         if drop:
@@ -44,7 +45,7 @@ class RadioLibContractsTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             radiolib(tmp, drop="codingRate")
             missing = crc.check(tmp)
-            self.assertEqual(len(missing), 1)
+            self.assertEqual(len(missing), 2)
             self.assertIn("codingRate", missing[0])
 
     def test_renamed_bus_is_reported(self):
