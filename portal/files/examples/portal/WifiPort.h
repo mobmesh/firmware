@@ -19,6 +19,7 @@ public:
   bool connected() { return _client && _client.connected(); }
   void adopt(WiFiClient c) { _client = c; _client.setNoDelay(true); }
   void drop() { if (_client) _client.stop(); }
+  uint32_t peer() { return connected() ? (uint32_t)_client.remoteIP() : 0; }   // the client's IPv4, as WiFi's IPAddress stores it
   int readSome(uint8_t* buf, int max) override {
     if (!connected()) return 0;
     int n = _client.available();

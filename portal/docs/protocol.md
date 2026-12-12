@@ -50,6 +50,7 @@ GetCapabilities (0x1B) adds:
 | 21 | Frequency scanner |
 | 24 | Buzzer (Beep works) (0.2.17+) |
 | 25 | Status light (SetLight has an effect) (0.2.17+) |
+| 26 | Link list: GetLinks, Hello and DropLink (0.2.20+) |
 
 ## MobMesh commands (0x60–0x6F)
 
@@ -62,7 +63,7 @@ Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <c
 | 0x6A | SetOwner | owner key (32 bytes), or empty to clear | OK, or ERROR 0x0A (USB only) |
 | 0x6B | SetPowerMode | u8: 0 battery, 1 mains | OK |
 | 0x6C | GetPowerMode | – | 0xEC: u8 mode |
-| 0x6D | GetPortalInfo | – | 0xED: protocol version u8, device id (6 bytes), power mode u8, claimed u8, this link unlocked u8, this link's index u8, connected links u8 (bit per link index), firmware version length u8, firmware version text (ASCII, e.g. `0.2.13`; absent before 0.2.13) |
+| 0x6D | GetPortalInfo | – | 0xED: protocol version u8, device id (6 bytes), power mode u8, claimed u8, this link unlocked u8, this link's index u8, connected links u8 (bit per link index), firmware version length u8, firmware version text (ASCII, e.g. `0.2.13`; absent before 0.2.13), clients connected u8 (as the status light counts them; absent before 0.2.19) |
 | 0x6F | FactoryReset | – | OK, then the portal formats its filesystem and reboots; ERROR 0x0A (USB only). Used by the app's Device Flasher after a flash. |
 
 | 0x60 | SetNetworks | MediaMesh setting as text: `off`, `mediamesh`, `mediamesh-range`, or `<freq>,<bw>,<sf>,<cr>,<rx\|rxtx>[,<preamble>]` | 0xE0: media-mesh's reply text (`OK…` or `Error…`) |
@@ -71,7 +72,7 @@ Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <c
 | 0x65 | GetBufferInfo | – | 0xE5: oldest seq, next seq, count, bytes used, capacity, dropped (6 × u32) |
 | 0x66 | ReadBuffer | since seq u32, optional max bytes u16 (≤ 400) | 0xE6: count u8, next seq u32, then records: len u8, seq u32, rx epoch u32 (0 = clock unknown), age s u32 (0xFFFFFFFF = unknown), port u8, SNR×4 i8, RSSI i8, packet |
 | 0x67 | SetTime | epoch seconds u32 | OK |
-| 0x6E | GetDebug | – | 0xEE: loop health text since the last read (passes, longest pass, received per channel) |
+| 0x6E | GetDebug | – | 0xEE: loop health text since the last read (passes, longest pass, received per channel), then heap= heap_min= heap_boot= (free heap bytes now, lowest since boot, at boot end), ble_slots=, ble_conns=, comp= (companion clients) |
 
 The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/docs/cli-additions.md). MediaMesh is off until set; the setting is saved.
 
@@ -123,6 +124,9 @@ Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal
 - **0x55 Beep** (0.2.17+) `[]` beeps for 10 s, `[0]` stops, `[n]` beeps n seconds (at most 30); open to every link. ERROR 0x08 on a board without a buzzer (capability bit 24 clear).
 - **0x56 SetLight** (0.2.17+) `[mode]`: 0 quiet (one short blink every 4 s only while no host is connected; the default), 1 normal (blink every 4 s, two while connected, steady with a host on mains), 2 off. Saved. Locked like SetRadio while claimed.
 - **0x57 GetLight** (0.2.17+) → 0xD7: `[mode]`.
+- **0x58 GetLinks** (0.2.20+) → 0xD8: count u8, Bluetooth phones the portal takes at once u8, then per connected link: slot u8 (the link index above), transport u8 (0 USB, 1 Bluetooth, 2 Wi-Fi), kind u8 (bit 0 the MobMesh app on the KISS service, bit 1 a companion client on NUS), flags u8 (bit 0 this link), connected s u32, s since its last frame u32, IPv4 (4 bytes a.b.c.d; Wi-Fi links only, else zero), name length u8, name (the profile name from Hello; for a companion-only link, the companion identity name it is shown, from SetCompanionId or the stand-in). Open to every link. USB is listed only while a host has the port open.
+- **0x59 Hello** (0.2.20+) `[name 0–31 bytes]`: a MobMesh app sends its active profile name right after connecting; kept per link in RAM, cleared when the link goes; empty clears it. Open to every link; ERROR 0x01 past 31 bytes.
+- **0x5A DropLink** (0.2.20+) `[slot]`: disconnects that link at once. Bluetooth drops the phone (both services), Wi-Fi closes the socket, USB ends the session (UsbClaim released, unlock and name cleared; the cable stays attached, so the link stays listed). Locked like SetRadio while claimed (ERROR 0x09); ERROR 0x02 for the caller's own slot or an empty one; ERROR 0x01 for a wrong length.
 - Every packet received on the main channel is pushed as LOG_RX_DATA (0x88): SNR x4, RSSI, raw bytes.
 - Nothing is transmitted, decrypted or stored for a companion client; the radio settings are never changed.
 - A companion client counts as a connected link: the frequency scanner refuses while one is connected.

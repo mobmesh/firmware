@@ -289,7 +289,8 @@ def host_tests():
     out = os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal-host-tests")
     srcs = sorted(glob.glob(os.path.join(tests, "*.cpp"))) + [
         os.path.join(core, "ReplyRouter.cpp"), os.path.join(core, "PortalProtocol.cpp"), os.path.join(core, "PortalScan.cpp"), os.path.join(core, "PortalCompanion.cpp"),
-        os.path.join(core, "KissCore.cpp"), os.path.join(core, "RollingBuffer.cpp"), os.path.join(core, "TxQueue.cpp")]
+        os.path.join(core, "KissCore.cpp"), os.path.join(core, "RollingBuffer.cpp"), os.path.join(core, "TxQueue.cpp"),
+        os.path.join(core, "PortalLinks.cpp")]
     run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", core, "-I", tests, "-o", out] + srcs)
     run([out])
 
@@ -302,6 +303,7 @@ def main():
     ap.add_argument("--out", default=None, help="output folder (default: <work>/out)")
     ap.add_argument("--reference", default=os.path.expanduser("~/git/mobmesh/upstream-repeater-v1.17.1"),
                     help="local upstream clone to borrow objects from")
+    ap.add_argument("--ram-proof", action="store_true", help="bench build: holds per-slot companion state for the RAM proof")
     ap.add_argument("--default-freq", type=float, default=None,
                     help="MHz used until a host sets the radio (bench builds use a test frequency)")
     args = ap.parse_args()
@@ -329,6 +331,7 @@ def main():
     apply_shared(cfg, up)
     apply_portal(up)
     extra = [f"-D PORTAL_DEFAULT_FREQ={args.default_freq}"] if args.default_freq else []
+    if args.ram_proof: extra.append("-D PORTAL_RAM_PROOF")
     targets = [t for t in cfg["targets"] if not args.boards or t["board"] in args.boards]
     framework = fetch_framework(cfg, args.work) if any(t.get("esp32_framework") for t in targets) else None
     write_envs(cfg, up, extra, framework)

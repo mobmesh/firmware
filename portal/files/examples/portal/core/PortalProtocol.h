@@ -8,7 +8,7 @@
 
 namespace portal {
 
-// MobMesh SetHardware blocks 0x50-0x57 and 0x60-0x6F; answers are code | 0x80.
+// MobMesh SetHardware blocks 0x50-0x5A and 0x60-0x6F; answers are code | 0x80. 0x58-0x5A are in PortalLinks.h.
 enum : uint8_t {
   CMD_START_SCAN       = 0x50,
   CMD_STOP_SCAN        = 0x51,
@@ -49,6 +49,7 @@ enum : uint32_t {
   CAP_SCANNER   = 1UL << 21,
   CAP_BUZZER    = 1UL << 24,   // bits 22-23 are reserved for Ratatosk
   CAP_LIGHT     = 1UL << 25,
+  CAP_LINKS     = 1UL << 26,   // GetLinks, Hello and DropLink (0.2.20+)
 };
 
 static const uint8_t PORTAL_PROTOCOL_VERSION = 1;

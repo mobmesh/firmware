@@ -269,6 +269,11 @@ int BlePort::readSome(uint8_t* buf, int max) {
 
 bool BlePort::isConnected() const { return _slot < g_nslots && g_conn[_slot] != BLE_CONN_HANDLE_INVALID; }
 
+void BlePort::disconnect() {
+  BLEConnection* c = isConnected() ? Bluefruit.Connection(g_conn[_slot]) : nullptr;
+  if (c) c->disconnect();
+}
+
 uint16_t BlePort::mtu() const {
   if (_slot >= g_nslots) return 0;
   uint16_t conn = g_conn[_slot];

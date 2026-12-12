@@ -31,6 +31,7 @@
 #include "core/PortalCompanion.h"
 #include "WifiPort.h"
 #include "core/PortalProtocol.h"
+#include "core/PortalLinks.h"
 #if defined(ESP32)
 #include <esp_pm.h>
 #include <driver/gpio.h>
@@ -250,6 +251,39 @@ static void radio2Command(uint8_t cmd, const char* text) {
 
 // Links with a host actually attached: USB always reports ready, so it counts only while a host has the port open.
 static bool linkAttached(int li) { return mux.isReady(li) && mux.hostPresent(li); }
+static uint8_t hostCount();
+
+// ---- link list (GetLinks, Hello, DropLink): what is on each mux slot, since when, last heard, and the app's name
+static portal::LinkTable links;
+
+// ---- heap: free now and the lowest seen since boot, sampled once a second and on every GetDebug
+#if defined(NRF52_PLATFORM)
+#include <malloc.h>
+extern "C" char __HeapLimit[];
+extern "C" void* _sbrk(ptrdiff_t);
+#endif
+static uint32_t heap_min = UINT32_MAX;
+static uint32_t heap_boot = 0;   // free heap at the end of setup()
+static uint32_t heapFree() {
+#if defined(ESP32)
+  uint32_t f = ESP.getFreeHeap();
+#elif defined(NRF52_PLATFORM)
+  // newlib heap: never-claimed room up to the stack, plus freed blocks inside it.
+  uint32_t f = (uint32_t)(__HeapLimit - (char*)_sbrk(0)) + (uint32_t)mallinfo().fordblks;
+#else
+  uint32_t f = 0;
+#endif
+  if (f < heap_min) heap_min = f;
+  return f;
+}
+static uint32_t heapMin() {
+#if defined(ESP32)
+  uint32_t m = ESP.getMinFreeHeap();
+  return m < heap_min ? m : heap_min;
+#else
+  return heap_min;
+#endif
+}
 
 // ---- companion clients (MeshMapper): MeshCore companion commands on each connection's NUS service
 
@@ -263,6 +297,12 @@ struct CompanionOutbox {
   uint8_t head, count;
 };
 static CompanionOutbox comp_out[PORTAL_BLE_LINKS];
+
+#if defined(PORTAL_RAM_PROOF)
+// RAM proof build: the extra per-slot companion state the one-session-per-slot model adds (2 more slots), held live so the heap figures include it.
+static portal::CompanionState comp_state_proof[PORTAL_BLE_LINKS - 1];
+static portal::CompanionIdentity comp_ident_proof[PORTAL_BLE_LINKS - 1];
+#endif
 
 // Live: subscribed to NUS TX, so it gets received-packet pushes.
 static bool companionLive(int i) { return ble_ports[i].companion(); }
@@ -330,6 +370,7 @@ static void companionLoop() {
     if (!ble_ports[i].isConnected()) { o.count = 0; while (ble_ports[i].readFrame(cmd, sizeof(cmd)) > 0) {} continue; }   // a dropped phone's commands go nowhere
     int n;
     while (o.count < 4 && (n = ble_ports[i].readFrame(cmd, sizeof(cmd))) > 0) {
+      links.heard(LINK_BLE + i, millis());
       portal::CompanionInfo info;
       companionFill(info);
       portal::CompanionTx tx;
@@ -455,6 +496,18 @@ static void scanLoop() {
   }
 }
 
+// DropLink: Bluetooth disconnects the phone, Wi-Fi closes the socket, USB ends the session (claim, unlock and name); the cable stays attached.
+static void dropLink(int slot) {
+  if (slot >= LINK_BLE && slot < LINK_BLE + PORTAL_BLE_LINKS) ble_ports[slot - LINK_BLE].disconnect();
+#if defined(ESP32)
+  else if (slot >= LINK_TCP && slot < LINK_TCP + WifiLink::CLIENTS) wifi.ports[slot - LINK_TCP].drop();
+#endif
+  else if (slot == LINK_USB) usb_claimed = false;
+  auth.reset(slot);
+  host.linkGone(slot);
+  links.hello(slot, nullptr, 0);
+}
+
 // Answers the MobMesh block; everything else returns false for KissModem.
 static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
   int link = host.currentLink();
@@ -555,7 +608,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
     }
     case portal::CMD_GET_PORTAL_INFO: {
       static const char ver[] = PORTAL_VERSION;
-      uint8_t buf[13 + sizeof(ver) - 1];
+      uint8_t buf[14 + sizeof(ver) - 1];
       buf[0] = portal::PORTAL_PROTOCOL_VERSION;
       memcpy(buf + 1, device_id, 6);
       buf[7] = prefs.power_mode;
@@ -566,6 +619,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       for (int li = 0; li < mux.count() && li < 8; li++) if (mux.isReady(li)) buf[11] |= (uint8_t)(1 << li);
       buf[12] = (uint8_t)(sizeof(ver) - 1);   // firmware version text, length-prefixed
       memcpy(buf + 13, ver, sizeof(ver) - 1);
+      buf[13 + sizeof(ver) - 1] = hostCount();   // clients connected, counted as the status light counts them
       answer(sub, buf, sizeof(buf));
       return true;
     }
@@ -640,7 +694,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case 0x6E: {   // GetDebug: loop health since the last read, as text
-      char text[320];
+      char text[384];
       const rbm::LinkStats& us = mux.stats(LINK_USB);
       snprintf(text, sizeof(text), "passes=%lu max_pass_us=%lu dio_high=%lu dio_high_max_us=%lu rx=%lu rx_ch1=%lu ch=%u "
                "usb_out=%lu usb_skip=%lu usb_stalls=%lu usb_blips=%lu",
@@ -650,10 +704,18 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       size_t used;
 #if defined(ESP32)
       used = strlen(text);
-      snprintf(text + used, sizeof(text) - used, " ble_cycles=%lu heap=%lu", (unsigned long)BlePort::powerCycles(), (unsigned long)ESP.getFreeHeap());
+      snprintf(text + used, sizeof(text) - used, " ble_cycles=%lu", (unsigned long)BlePort::powerCycles());
 #endif
       used = strlen(text);
-      snprintf(text + used, sizeof(text) - used, " ble_slots=%d ble_conns=%d", BlePort::slots(), BlePort::connectedCount());
+      uint32_t heap_now = heapFree();
+      snprintf(text + used, sizeof(text) - used, " heap=%lu heap_min=%lu heap_boot=%lu ble_slots=%d ble_conns=%d comp=%d", (unsigned long)heap_now,
+               (unsigned long)heapMin(), (unsigned long)heap_boot, BlePort::slots(), BlePort::connectedCount(), companionCount());
+#if defined(PORTAL_RAM_PROOF)
+      // Read here so the build keeps the proof state; it reports the bytes held.
+      used = strlen(text);
+      snprintf(text + used, sizeof(text) - used, " proof_bytes=%u", (unsigned)(sizeof(comp_state_proof) + sizeof(comp_ident_proof)
+               + (comp_ident_proof[0].set ? 1 : 0) - (comp_state_proof[0].channels[0].name[0] ? 1 : 0)));
+#endif
       memset(&dbg, 0, sizeof(dbg));
       answer(sub, (const uint8_t*)text, (uint16_t)strlen(text));
       return true;
@@ -698,6 +760,26 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
     case portal::CMD_GET_NETWORK_STATS:
       radio2Command(sub, "get radio2.status");
       return true;
+    case portal::CMD_GET_LINKS: {
+      uint8_t out[portal::LinkTable::ENCODED_MAX];
+      // Companion clients go by the identity they are shown: the owner app's name while it lasts, else the portal's stand-in.
+      portal::CompanionInfo info;
+      companionFill(info);
+      answer(sub, out, (uint16_t)links.encode(link, millis(), (uint8_t)BlePort::slots(), info.name, out, sizeof(out)));
+      return true;
+    }
+    case portal::CMD_HELLO: {
+      uint8_t e = links.hello(link, data, len);
+      if (e) fail(e); else ok();
+      return true;
+    }
+    case portal::CMD_DROP_LINK: {
+      uint8_t e = portal::dropLinkCheck(data, len, link, claimed, auth.unlocked(link), links);
+      if (e) { fail(e); return true; }
+      ok();
+      dropLink(data[0]);
+      return true;
+    }
     default:
       // Wi-Fi (phase 3) and the rolling buffer are not in this build yet.
       fail(portal::ERR_UNSUPPORTED);
@@ -738,8 +820,24 @@ static void bleQuietLoop() {
   BlePort::setQuiet(portal::bleQuiet(usb_claimed, usb_in_use, prefs.power_mode == portal::POWER_MAINS));
 }
 
-// A link that connects or drops starts locked; a dropped link's transmits are discarded.
+// A link that connects or drops starts locked; a dropped link's transmits are discarded. The link list follows every slot.
 static void trackLinks() {
+  static uint32_t frames_seen[portal::LinkTable::MAX];
+  uint32_t now = millis();
+  for (int li = 0; li < mux.count() && li < portal::LinkTable::MAX; li++) {
+    bool ble = li >= LINK_BLE && li < LINK_BLE + PORTAL_BLE_LINKS;
+    uint8_t kind = (linkAttached(li) ? portal::LINK_KIND_APP : 0) | (ble && companionLive(li - LINK_BLE) ? portal::LINK_KIND_COMPANION : 0);
+    links.observe(li, kind, li == LINK_USB ? portal::TRANSPORT_USB : ble ? portal::TRANSPORT_BLE : portal::TRANSPORT_WIFI, now);
+    uint32_t frames = mux.stats(li).frames_in;
+    if (frames != frames_seen[li]) { frames_seen[li] = frames; links.heard(li, now); }
+#if defined(ESP32)
+    if (li >= LINK_TCP && li < LINK_TCP + WifiLink::CLIENTS && kind) {
+      uint32_t ip = wifi.ports[li - LINK_TCP].peer();
+      const uint8_t a[4] = { (uint8_t)ip, (uint8_t)(ip >> 8), (uint8_t)(ip >> 16), (uint8_t)(ip >> 24) };
+      links.address(li, a);
+    }
+#endif
+  }
   for (int li = 0; li < mux.count() && li < portal::OwnerAuth::MAX_LINKS; li++) {
     bool ready = mux.isReady(li);
     if (ready != link_ready[li]) {
@@ -834,6 +932,10 @@ static void idle() {
 }
 
 void setup() {
+#if defined(PORTAL_RAM_PROOF)
+  memset(comp_state_proof, 0, sizeof(comp_state_proof));
+  memset(comp_ident_proof, 0, sizeof(comp_ident_proof));
+#endif
   board.begin();
   if (!modRadioInit("portal-" PORTAL_VERSION "-" OTA_MOD_SHORT_SHA)) halt();
   radio_driver.begin();
@@ -913,6 +1015,7 @@ void setup() {
 #ifdef PIN_STATUS_LED
   caps |= portal::CAP_LIGHT;
 #endif
+  caps |= portal::CAP_LINKS;
   modem->addCapabilities(caps);
   modem->begin();
   applyPowerMode();
@@ -921,6 +1024,7 @@ void setup() {
   portal_status::begin();
   portal_buzzer::begin();
   board.onBootComplete();
+  heap_boot = heapFree();
 }
 
 void loop() {
@@ -929,6 +1033,8 @@ void loop() {
   pass_start = now_us;
   dbg.passes++;
   if (pass > dbg.max_pass_us) dbg.max_pass_us = pass;
+  static uint32_t heap_at = 0;
+  if (millis() - heap_at >= 1000) { heap_at = millis(); heapFree(); }
   if (modRadioRawPacketWaiting()) {
     dbg.dio_high_passes++;
     if (!dbg.dio_since) dbg.dio_since = now_us | 1;

@@ -14,6 +14,7 @@
 #include "PortalCompanion.h"
 #include "ButtonGesture.h"
 #include "StatusLight.h"
+#include "PortalLinks.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -554,6 +555,88 @@ static void testLightAndBeep() {
   CHECK(commandPolicy(CMD_SET_LIGHT, true, true) == POLICY_PORTAL);
 }
 
+static uint32_t u32At(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static void testLinks() {
+  // Policy: the list and Hello are open to every link; DropLink is locked like SetRadio while claimed.
+  CHECK(commandPolicy(CMD_GET_LINKS, true, false) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_HELLO, true, false) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_DROP_LINK, true, false) == POLICY_LOCKED);
+  CHECK(commandPolicy(CMD_DROP_LINK, true, true) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_DROP_LINK, false, false) == POLICY_PORTAL);
+
+  LinkTable t;
+  uint8_t out[LinkTable::ENCODED_MAX];
+  CHECK(t.encode(0, 1000, 3, nullptr, out, sizeof(out)) == 2 && out[0] == 0 && out[1] == 3);   // nothing connected
+  t.observe(0, LINK_KIND_APP, TRANSPORT_USB, 1000);
+  t.observe(2, LINK_KIND_APP | LINK_KIND_COMPANION, TRANSPORT_BLE, 5000);
+  t.observe(4, LINK_KIND_APP, TRANSPORT_WIFI, 9000);
+  const uint8_t ip[4] = {192, 168, 1, 7};
+  t.address(4, ip);
+  const uint8_t name[] = {'R', 'i', 'd', 'g', 'e'};
+  CHECK(t.hello(2, name, sizeof(name)) == 0);
+  t.heard(2, 20000);
+  t.observe(2, LINK_KIND_APP | LINK_KIND_COMPANION, TRANSPORT_BLE, 21000);   // still connected: since and name kept
+  size_t n = t.encode(2, 65000, 3, nullptr, out, sizeof(out));
+  CHECK(out[0] == 3);
+  CHECK(n == 2 + 3 * 17 + sizeof(name));
+  // USB: slot 0, transport 0, app, not self, 64 s connected, 64 s idle, no name.
+  CHECK(out[2] == 0 && out[3] == TRANSPORT_USB && out[4] == LINK_KIND_APP && out[5] == 0);
+  CHECK(u32At(out + 6) == 64 && u32At(out + 10) == 64 && u32At(out + 14) == 0 && out[18] == 0);
+  // BLE slot 2: both kinds, this link, 60 s connected, 45 s since its last frame, its Hello name.
+  const uint8_t* b = out + 19;
+  CHECK(b[0] == 2 && b[1] == TRANSPORT_BLE && b[2] == (LINK_KIND_APP | LINK_KIND_COMPANION) && b[3] == LINK_FLAG_SELF);
+  CHECK(u32At(b + 4) == 60 && u32At(b + 8) == 45 && b[16] == sizeof(name) && std::memcmp(b + 17, name, sizeof(name)) == 0);
+  const uint8_t* w = out + 19 + 17 + sizeof(name);
+  CHECK(w[0] == 4 && w[12] == 192 && w[15] == 7);   // then Wi-Fi slot 4 with its client's address
+  // Hello: 31 bytes at most; empty clears.
+  uint8_t long_name[32];
+  std::memset(long_name, 'n', sizeof(long_name));
+  CHECK(t.hello(2, long_name, 32) == ERR_INVALID_LENGTH);
+  CHECK(t.hello(2, long_name, 31) == 0);
+  CHECK(t.hello(2, nullptr, 0) == 0);
+  CHECK(t.encode(2, 65000, 3, nullptr, out, sizeof(out)) == 2 + 3 * 17);
+  // A link that goes loses its name; a new connection on the slot starts fresh.
+  CHECK(t.hello(4, name, sizeof(name)) == 0);
+  t.observe(4, 0, TRANSPORT_WIFI, 70000);
+  CHECK(!t.connected(4));
+  t.observe(4, LINK_KIND_APP, TRANSPORT_WIFI, 80000);
+  n = t.encode(0, 81000, 3, nullptr, out, sizeof(out));
+  CHECK(n == 2 + 3 * 17 && u32At(out + n - 17 + 4) == 1 && u32At(out + n - 17 + 12) == 0);   // a new client starts with no address
+  // A full table fits the answer buffer; a short buffer stops at whole entries.
+  for (int i = 0; i < LinkTable::MAX; i++) { t.observe(i, LINK_KIND_APP, TRANSPORT_BLE, 0); CHECK(t.hello(i, long_name, 31) == 0); }
+  CHECK(t.encode(0, 0, 1, nullptr, out, sizeof(out)) == LinkTable::ENCODED_MAX && out[0] == LinkTable::MAX && out[1] == 1);
+  CHECK(t.encode(0, 0, 3, nullptr, out, 2 + 48 + 10) == 2 + 48 && out[0] == 1);
+  // Handles: a companion-only link goes by the companion identity name; a Hello name wins; an app with neither stays nameless.
+  LinkTable h;
+  h.observe(1, LINK_KIND_COMPANION, TRANSPORT_BLE, 0);
+  h.observe(2, LINK_KIND_APP | LINK_KIND_COMPANION, TRANSPORT_BLE, 0);
+  h.observe(3, LINK_KIND_APP, TRANSPORT_BLE, 0);
+  const uint8_t ridge[] = {'R', 'i', 'd', 'g', 'e'};
+  CHECK(h.hello(2, ridge, sizeof(ridge)) == 0);
+  n = h.encode(0, 0, 3, "EGL1", out, sizeof(out));
+  CHECK(out[0] == 3);
+  CHECK(out[2] == 1 && out[2 + 16] == 4 && std::memcmp(out + 2 + 17, "EGL1", 4) == 0);
+  const uint8_t* second = out + 2 + 17 + 4;
+  CHECK(second[0] == 2 && second[16] == 5 && std::memcmp(second + 17, "Ridge", 5) == 0);
+  const uint8_t* third = second + 17 + 5;
+  CHECK(third[0] == 3 && third[16] == 0);
+  CHECK(h.encode(0, 0, 3, nullptr, out, sizeof(out)) == 2 + 3 * 17 + 5);   // no companion identity: the companion link stays nameless
+
+  // DropLink: owner gate, length, own slot refused, empty slot refused.
+  LinkTable d;
+  d.observe(0, LINK_KIND_APP, TRANSPORT_USB, 0);
+  d.observe(1, LINK_KIND_COMPANION, TRANSPORT_BLE, 0);
+  const uint8_t one = 1, zero = 0, five = 5;
+  CHECK(dropLinkCheck(&one, 1, 0, true, false, d) == ERR_LOCKED);
+  CHECK(dropLinkCheck(&one, 1, 0, true, true, d) == 0);
+  CHECK(dropLinkCheck(&one, 1, 0, false, false, d) == 0);
+  CHECK(dropLinkCheck(&zero, 1, 0, true, true, d) == ERR_INVALID_PARAM);   // the caller's own link
+  CHECK(dropLinkCheck(&five, 1, 0, true, true, d) == ERR_INVALID_PARAM);   // nothing there
+  CHECK(dropLinkCheck(&one, 0, 0, true, true, d) == ERR_INVALID_LENGTH);
+  CHECK(dropLinkCheck(nullptr, 0, 0, true, false, d) == ERR_LOCKED);       // the gate comes first
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
@@ -569,6 +652,7 @@ int main() {
   testNames();
   testButtonGesture();
   testLightAndBeep();
+  testLinks();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

@@ -302,6 +302,8 @@ int BlePort::readSome(uint8_t* buf, int max) {
 
 bool BlePort::isConnected() const { return _slot < g_nslots && g_slots[_slot].connected; }
 
+void BlePort::disconnect() { if (g_server && isConnected()) g_server->disconnect(g_slots[_slot].conn_id); }
+
 uint16_t BlePort::mtu() const {
   if (!isConnected() || !g_server) return 0;
   return g_server->getPeerMTU(g_slots[_slot].conn_id);

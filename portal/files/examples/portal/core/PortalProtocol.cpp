@@ -1,4 +1,5 @@
 #include "PortalProtocol.h"
+#include "PortalLinks.h"
 #include <string.h>
 
 namespace portal {
@@ -11,13 +12,13 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked) {
     // Configuration: radio, TX power, reboot, AGC interval, FEM, boosted gain.
     case 0x09: case 0x0A: case 0x18: case 0x1C: case 0x1E: case 0x20:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_UPSTREAM;
-    case CMD_SET_NETWORKS: case CMD_SET_WIFI: case CMD_SET_POWER_MODE: case CMD_START_SCAN: case CMD_SET_LIGHT:
+    case CMD_SET_NETWORKS: case CMD_SET_WIFI: case CMD_SET_POWER_MODE: case CMD_START_SCAN: case CMD_SET_LIGHT: case CMD_DROP_LINK:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_PORTAL;
     case CMD_GET_NETWORKS: case CMD_GET_NETWORK_STATS: case CMD_GET_WIFI:
     case CMD_GET_CHALLENGE: case CMD_UNLOCK: case CMD_SET_OWNER:
     case CMD_GET_POWER_MODE: case CMD_GET_PORTAL_INFO: case 0x6E:
     case CMD_GET_BUFFER_INFO: case CMD_READ_BUFFER: case CMD_SET_TIME: case CMD_FACTORY_RESET: case CMD_STOP_SCAN: case CMD_GET_COMPANION_ID: case CMD_SET_COMPANION_ID:
-    case CMD_USB_CLAIM: case CMD_BEEP: case CMD_GET_LIGHT:
+    case CMD_USB_CLAIM: case CMD_BEEP: case CMD_GET_LIGHT: case CMD_GET_LINKS: case CMD_HELLO:
       return POLICY_PORTAL;
     default:
       return POLICY_UPSTREAM;

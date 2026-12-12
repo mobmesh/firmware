@@ -112,6 +112,7 @@ public:
   }
 
   bool isConnected() const;
+  void disconnect();                               // ends this phone's connection (DropLink); the slot frees on the stack's disconnect event
   bool notifyOn(Chan c);                           // connected and this phone enabled notifications on c's TX
   uint16_t mtu() const;
   uint8_t slot() const { return _slot; }
