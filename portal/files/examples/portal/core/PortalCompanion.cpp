@@ -187,19 +187,43 @@ uint8_t companionIdSet(const uint8_t* data, uint16_t len, uint32_t now_ms, Compa
   return 0;
 }
 
-bool companionIdLive(CompanionIdentity& id, uint32_t now_ms) {
-  if (id.set && (uint32_t)(now_ms - id.written_ms) >= COMPANION_ID_TTL_MS) memset(&id, 0, sizeof(id));
-  return id.set;
-}
+bool companionIdLive(const CompanionIdentity& id) { return id.set; }
 
-uint16_t companionIdGet(CompanionIdentity& id, uint32_t now_ms, uint8_t* out) {
-  if (!companionIdLive(id, now_ms)) { put32(out, 0); return 4; }
-  put32(out, (COMPANION_ID_TTL_MS - (now_ms - id.written_ms)) / 1000);
+uint16_t companionIdGet(const CompanionIdentity& id, uint8_t* out) {
+  if (!id.set) { put32(out, 0); return 4; }
+  put32(out, COMPANION_ID_FOREVER);
   memcpy(out + 4, id.key, 32);
   out[36] = id.path_hash_mode;
   size_t n = strlen(id.name);
   memcpy(out + 37, id.name, n);
   return (uint16_t)(37 + n);
+}
+
+uint16_t companionSessionHandle(const uint8_t* cmd, uint16_t len, CompanionInfo info, CompanionSession& s, const CompanionIdentity& link_id,
+                                const char* fallback_name, uint32_t now_ms, uint8_t* out, const CompanionCrypto* crypto, CompanionTx* tx) {
+  if (len == 0) return err(out, CE_ILLEGAL_ARG);
+  if (cmd[0] == CC_APP_START) {
+    if (len < 8) return err(out, CE_ILLEGAL_ARG);
+    if (!link_id.set) return err(out, CE_BAD_STATE);   // open MobMesh first
+    memset(&s, 0, sizeof(s));                           // a new start replaces the session: the app now in use wins
+    s.id = link_id;
+    if (!s.id.name[0] && fallback_name) { strncpy(s.id.name, fallback_name, sizeof(s.id.name) - 1); }
+    s.active = true;
+  } else if (!s.active && cmd[0] != CC_DEVICE_QUERY) {
+    return err(out, CE_BAD_STATE);
+  }
+  const CompanionIdentity& id = s.active ? s.id : link_id;
+  memcpy(info.pub_key, id.key, 32);
+  info.name = id.name;
+  info.path_hash_mode = id.set ? id.path_hash_mode : 0;
+  return companionHandle(cmd, len, info, s.st, now_ms, out, crypto, tx);
+}
+
+uint8_t endCompanionCheck(const uint8_t* data, uint16_t len, int self, bool claimed, bool unlocked, bool has_session) {
+  if (len != 1) return ERR_INVALID_LENGTH;
+  if (data[0] != self && claimed && !unlocked) return ERR_LOCKED;
+  if (!has_session) return ERR_INVALID_PARAM;
+  return 0;
 }
 
 }  // namespace portal

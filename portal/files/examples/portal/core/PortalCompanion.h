@@ -19,7 +19,7 @@ enum : uint8_t {
   CR_OK = 0, CR_ERR = 1, CR_SELF_INFO = 5, CR_CURR_TIME = 9,
   CR_NO_MORE_MSGS = 10, CR_BATTERY = 12, CR_DEVICE_INFO = 13, CR_CHANNEL_INFO = 18, CR_STATS = 24,
   CP_LOG_RX_DATA = 0x88,
-  CE_UNSUPPORTED = 1, CE_NOT_FOUND = 2, CE_TABLE_FULL = 3, CE_ILLEGAL_ARG = 6,
+  CE_UNSUPPORTED = 1, CE_NOT_FOUND = 2, CE_TABLE_FULL = 3, CE_BAD_STATE = 4, CE_ILLEGAL_ARG = 6,
 };
 
 // What the portal reports about itself; filled by the firmware on each command.
@@ -58,15 +58,15 @@ struct CompanionTx {
   uint8_t pkt[255];
 };
 
-// Per-portal state shared by every companion link.
+// One companion session's channel slots and clock.
 struct CompanionState {
   CompanionChannel channels[COMPANION_CHANNELS];
   uint32_t epoch_base;          // epoch seconds at millis_base; 0 = never set
   uint32_t millis_base;
 };
 
-// The public key and name companion clients are shown, written by the owner's app; RAM only, gone after 2 hours.
-static const uint32_t COMPANION_ID_TTL_MS = 2UL * 60UL * 60UL * 1000UL;
+// The public key and name a MobMesh link asks its phone's companion session to use (SetCompanionId); RAM only, kept until the link goes.
+static const uint32_t COMPANION_ID_FOREVER = 0xFFFFFFFFUL;
 struct CompanionIdentity {
   bool set;
   uint8_t key[32];
@@ -78,11 +78,25 @@ struct CompanionIdentity {
 // SetCompanionId payload: [key 32][path hash mode 0-2][name 0-31 bytes], or empty to clear. Returns 0 or an error code.
 uint8_t companionIdSet(const uint8_t* data, uint16_t len, uint32_t now_ms, CompanionIdentity& id);
 
-// True while the identity is set and younger than COMPANION_ID_TTL_MS; clears it once expired.
-bool companionIdLive(CompanionIdentity& id, uint32_t now_ms);
+// True while the identity is set.
+bool companionIdLive(const CompanionIdentity& id);
 
-// GetCompanionId answer: [seconds left u32][key 32][path hash mode][name], or [0,0,0,0] when none. Returns its length.
-uint16_t companionIdGet(CompanionIdentity& id, uint32_t now_ms, uint8_t* out);
+// GetCompanionId answer: [COMPANION_ID_FOREVER u32][key 32][path hash mode][name], or [0,0,0,0] when none. Returns its length.
+uint16_t companionIdGet(const CompanionIdentity& id, uint8_t* out);
+
+// One Bluetooth slot's companion session: started by APP_START, which copies the identity of the MobMesh link on the same connection; ended by the connection ending or EndCompanion.
+struct CompanionSession {
+  bool active;
+  CompanionIdentity id;         // copied at APP_START; later SetCompanionId writes never touch it
+  CompanionState st;            // this session's own channel slots and clock
+};
+
+// One companion command on a slot: APP_START copies link_id (named fallback_name if unnamed) into a fresh session or fails CE_BAD_STATE without one; other commands but DEVICE_QUERY need a session.
+uint16_t companionSessionHandle(const uint8_t* cmd, uint16_t len, CompanionInfo info, CompanionSession& s, const CompanionIdentity& link_id,
+                                const char* fallback_name, uint32_t now_ms, uint8_t* out, const CompanionCrypto* crypto = nullptr, CompanionTx* tx = nullptr);
+
+// EndCompanion [slot]: 0 when the session may end, else an error code. Any link may end its own slot's session; another slot's needs the owner (claimed and unlocked as for SetRadio).
+uint8_t endCompanionCheck(const uint8_t* data, uint16_t len, int self, bool claimed, bool unlocked, bool has_session);
 
 // Answers one command frame into out (COMPANION_MAX_FRAME bytes). Returns the reply length.
 // A channel send fills tx when crypto and tx are given; without them sends stay unsupported.

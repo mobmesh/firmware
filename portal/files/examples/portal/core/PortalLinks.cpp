@@ -34,9 +34,14 @@ uint8_t LinkTable::hello(int slot, const uint8_t* data, uint16_t len) {
 
 static void putU32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 
-size_t LinkTable::encode(int self, uint32_t now_ms, uint8_t ble_slots, const char* companion_name, uint8_t* out, size_t cap) const {
-  size_t comp_len = companion_name ? strlen(companion_name) : 0;
-  if (comp_len > LINK_NAME_MAX) comp_len = LINK_NAME_MAX;
+void LinkTable::name(int slot, char* out) const {
+  out[0] = 0;
+  if (!connected(slot)) return;
+  memcpy(out, _e[slot].name, _e[slot].name_len);
+  out[_e[slot].name_len] = 0;
+}
+
+size_t LinkTable::encode(int self, uint32_t now_ms, uint8_t ble_slots, const char* const* companion_names, uint8_t* out, size_t cap) const {
   if (cap < 2) return 0;
   out[1] = ble_slots;
   size_t n = 2;
@@ -44,10 +49,12 @@ size_t LinkTable::encode(int self, uint32_t now_ms, uint8_t ble_slots, const cha
   for (int i = 0; i < MAX; i++) {
     const Entry& e = _e[i];
     if (!e.kind) continue;
-    // A companion client says no name of its own; the handle it uses is the portal's companion identity.
-    bool use_comp = e.name_len == 0 && e.kind == LINK_KIND_COMPANION;
-    const char* name = use_comp ? companion_name : e.name;
-    size_t name_len = use_comp ? comp_len : e.name_len;
+    // A link with no Hello name and a running companion session goes by the identity copied at its start.
+    const char* comp = companion_names ? companion_names[i] : nullptr;
+    bool use_comp = e.name_len == 0 && (e.kind & LINK_KIND_COMPANION) && comp;
+    const char* name = use_comp ? comp : e.name;
+    size_t name_len = use_comp ? strlen(comp) : e.name_len;
+    if (name_len > LINK_NAME_MAX) name_len = LINK_NAME_MAX;
     if (n + 17 + name_len > cap) break;
     out[n] = (uint8_t)i;
     out[n + 1] = e.transport;

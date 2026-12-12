@@ -18,6 +18,7 @@ enum : uint8_t {
   CMD_BEEP             = 0x55,
   CMD_SET_LIGHT        = 0x56,
   CMD_GET_LIGHT        = 0x57,
+  CMD_END_COMPANION    = 0x5B,
   CMD_SET_NETWORKS     = 0x60,
   CMD_GET_NETWORKS     = 0x61,
   CMD_GET_NETWORK_STATS = 0x62,
@@ -50,6 +51,7 @@ enum : uint32_t {
   CAP_BUZZER    = 1UL << 24,   // bits 22-23 are reserved for Ratatosk
   CAP_LIGHT     = 1UL << 25,
   CAP_LINKS     = 1UL << 26,   // GetLinks, Hello and DropLink (0.2.20+)
+  CAP_COMPANION_SLOTS = 1UL << 27,   // one companion session per Bluetooth slot, per-link SetCompanionId, EndCompanion (0.2.22+)
 };
 
 static const uint8_t PORTAL_PROTOCOL_VERSION = 1;

@@ -41,8 +41,10 @@ public:
   bool connected(int slot) const { return slot >= 0 && slot < MAX && _e[slot].kind != 0; }
   uint8_t kind(int slot) const { return connected(slot) ? _e[slot].kind : 0; }
   // GetLinks answer: count u8, Bluetooth phones at once u8, then per link slot u8, transport u8, kind u8, flags u8, connected s u32, idle s u32, IPv4 (4 bytes, Wi-Fi only), name length u8, name.
-  // A companion-only link with no Hello name carries [companion_name], the portal's companion identity name (SetCompanionId); null or empty when none.
-  size_t encode(int self, uint32_t now_ms, uint8_t ble_slots, const char* companion_name, uint8_t* out, size_t cap) const;
+  // A link with a companion session and no Hello name carries the session's name, companion_names[slot]; the array or an entry may be null.
+  size_t encode(int self, uint32_t now_ms, uint8_t ble_slots, const char* const* companion_names, uint8_t* out, size_t cap) const;
+  // The Hello name as a C string in out (LINK_NAME_MAX + 1 bytes); empty when none.
+  void name(int slot, char* out) const;
   // Worst case for encode: every slot with a full name.
   static const size_t ENCODED_MAX = 2 + MAX * (17 + LINK_NAME_MAX);
 };

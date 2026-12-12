@@ -51,6 +51,7 @@ GetCapabilities (0x1B) adds:
 | 24 | Buzzer (Beep works) (0.2.17+) |
 | 25 | Status light (SetLight has an effect) (0.2.17+) |
 | 26 | Link list: GetLinks, Hello and DropLink (0.2.20+) |
+| 27 | Companion sessions per Bluetooth slot: per-link SetCompanionId, APP_START refusal, EndCompanion (0.2.22+) |
 
 ## MobMesh commands (0x60–0x6F)
 
@@ -104,29 +105,31 @@ Unsolicited frames (sent to every link):
 
 ## Companion clients (Bluetooth)
 
-Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal over Bluetooth with no setup. They use the Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`): each write is one MeshCore companion command, answered in one notification (upstream `examples/companion_radio` layouts). This protocol never uses NUS, so an app on the KISS service and a companion app can share one connection (Android shares one link between apps on the same phone). A companion client gets received-packet pushes while it has NUS notifications on.
+Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal over Bluetooth with no setup. They use the Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`): each write is one MeshCore companion command, answered in one notification (upstream `examples/companion_radio` layouts). This protocol never uses NUS, so an app on the KISS service and a companion app can share one connection (Android shares one link between apps on the same phone). Each Bluetooth slot (one phone) holds at most one companion session. The session starts at APP_START, which copies the identity the MobMesh app on the same connection set with SetCompanionId; it keeps that copy, its own 8 channel slots and its own clock until the connection ends or EndCompanion ends it. A new APP_START on the slot replaces the session. A companion client gets received-packet pushes while its session runs and it has NUS notifications on.
 
 | Command | Reply |
 |---|---|
-| APP_START (1) | SELF_INFO: the owner's key and name from SetCompanionId while it lasts, else a stand-in id (SHA-256 of the BLE MAC) and the Bluetooth name; main radio, TX power |
-| DEVICE_QUERY (22) | DEVICE_INFO: board name as upstream reports it, version `v<MeshCore>-portal`, path hash mode from SetCompanionId (else 1-byte) |
+| APP_START (1) | SELF_INFO: the key and name from this connection's SetCompanionId (the Hello name when it gave none); main radio, TX power. ERR bad state (4) when the MobMesh app on this connection has not sent SetCompanionId: open MobMesh first |
+| DEVICE_QUERY (22) | DEVICE_INFO: board name as upstream reports it, version `v<MeshCore>-portal`, path hash mode from the session (else this connection's SetCompanionId, else 1-byte) |
+| any other command before APP_START | ERR bad state (4) |
 | SET_DEVICE_TIME (6) / GET_DEVICE_TIME (5) | OK / CURR_TIME |
 | GET_STATS (56), radio | noise floor, last RSSI and SNR; airtime counters 0 |
-| GET_CHANNEL (31) / SET_CHANNEL (32) | 8 slots in RAM; past the last slot: ERR not found |
+| GET_CHANNEL (31) / SET_CHANNEL (32) | 8 slots per session in RAM; past the last slot: ERR not found |
 | GET_BATTERY (20) | battery mV |
-| SEND_CHANNEL_TXT_MSG (3) | OK once queued: a flood channel message on the main radio, `<name>: <text>`, with the SetCompanionId name and hop hash width. A `#` slot's key comes from its name; any other slot uses its stored secret. One send waits at a time (ERR table full); an empty or unknown slot: ERR not found |
+| SEND_CHANNEL_TXT_MSG (3) | OK once queued: a flood channel message on the main radio, `<name>: <text>`, with the session's name and hop hash width. A `#` slot's key comes from its name; any other slot uses its stored secret. One send waits at a time (ERR table full); an empty or unknown slot: ERR not found |
 | SYNC_NEXT_MESSAGE (10) | NO_MORE_MESSAGES |
 | anything else | ERR unsupported |
 
-- **0x52 SetCompanionId** `[public key 32][path hash mode: 0 = 1-byte, 1 = 2-byte, 2 = 3-byte][name 0–31 bytes]`, or empty to clear; open to every link, one slot, the last write wins. Each user's app writes its own identity's key and name when it connects; companion clients are shown them for 2 hours from the write, then the stand-in id again. RAM only: a reboot, a new owner or the owner-reset button clears it.
-- **0x53 GetCompanionId** → `[seconds left u32][key 32][path hash mode][name]`, or `[0 0 0 0]` when none.
+- **0x52 SetCompanionId** `[public key 32][path hash mode: 0 = 1-byte, 1 = 2-byte, 2 = 3-byte][name 0–31 bytes]`, or empty to clear; open to every link, per link (0.2.22+). It sets the identity a companion session on the same connection copies at APP_START; a running session keeps its copy. Kept until the link goes; RAM only: a reboot, a new owner or the owner-reset button clears it.
+- **0x53 GetCompanionId** → this link's `[0xFFFFFFFF u32][key 32][path hash mode][name]` (the first field was seconds left before 0.2.22; the identity now lasts as long as the link), or `[0 0 0 0]` when none.
 - **0x54 UsbClaim** `[1]` claim / `[0]` release, USB only (`0x0A` on Bluetooth): the phone app on USB asks for Bluetooth off. In battery mode the portal drops Bluetooth phones and stops advertising until the claim is released or the USB session ends (unplugged, or 15 s without USB frames); other USB hosts leave Bluetooth on. Mains mode ignores the claim.
 - **0x55 Beep** (0.2.17+) `[]` beeps for 10 s, `[0]` stops, `[n]` beeps n seconds (at most 30); open to every link. ERROR 0x08 on a board without a buzzer (capability bit 24 clear).
 - **0x56 SetLight** (0.2.17+) `[mode]`: 0 quiet (one short blink every 4 s only while no host is connected; the default), 1 normal (blink every 4 s, two while connected, steady with a host on mains), 2 off. Saved. Locked like SetRadio while claimed.
 - **0x57 GetLight** (0.2.17+) → 0xD7: `[mode]`.
-- **0x58 GetLinks** (0.2.20+) → 0xD8: count u8, Bluetooth phones the portal takes at once u8, then per connected link: slot u8 (the link index above), transport u8 (0 USB, 1 Bluetooth, 2 Wi-Fi), kind u8 (bit 0 the MobMesh app on the KISS service, bit 1 a companion client on NUS), flags u8 (bit 0 this link), connected s u32, s since its last frame u32, IPv4 (4 bytes a.b.c.d; Wi-Fi links only, else zero), name length u8, name (the profile name from Hello; for a companion-only link, the companion identity name it is shown, from SetCompanionId or the stand-in). Open to every link. USB is listed only while a host has the port open.
+- **0x58 GetLinks** (0.2.20+) → 0xD8: count u8, Bluetooth phones the portal takes at once u8, then per connected link: slot u8 (the link index above), transport u8 (0 USB, 1 Bluetooth, 2 Wi-Fi), kind u8 (bit 0 the MobMesh app on the KISS service, bit 1 a running companion session), flags u8 (bit 0 this link), connected s u32, s since its last frame u32, IPv4 (4 bytes a.b.c.d; Wi-Fi links only, else zero), name length u8, name (the profile name from Hello; with no Hello name and a companion session running, the name the session copied at APP_START). Open to every link. USB is listed only while a host has the port open.
 - **0x59 Hello** (0.2.20+) `[name 0–31 bytes]`: a MobMesh app sends its active profile name right after connecting; kept per link in RAM, cleared when the link goes; empty clears it. Open to every link; ERROR 0x01 past 31 bytes.
 - **0x5A DropLink** (0.2.20+) `[slot]`: disconnects that link at once. Bluetooth drops the phone (both services), Wi-Fi closes the socket, USB ends the session (UsbClaim released, unlock and name cleared; the cable stays attached, so the link stays listed). Locked like SetRadio while claimed (ERROR 0x09); ERROR 0x02 for the caller's own slot or an empty one; ERROR 0x01 for a wrong length.
+- **0x5B EndCompanion** (0.2.22+) `[slot]`: ends that slot's companion session only; the MobMesh link and the connection stay, and the companion app gets ERR bad state until it starts again. Any link may end its own slot's session; another slot's is locked like SetRadio while claimed (ERROR 0x09). ERROR 0x02 when no session runs there; ERROR 0x01 for a wrong length.
 - Every packet received on the main channel is pushed as LOG_RX_DATA (0x88): SNR x4, RSSI, raw bytes.
 - Nothing is transmitted, decrypted or stored for a companion client; the radio settings are never changed.
 - A companion client counts as a connected link: the frequency scanner refuses while one is connected.

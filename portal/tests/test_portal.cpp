@@ -381,6 +381,62 @@ static void testCompanionSend(const CompanionInfo& base, CompanionState& st) {
   CHECK(companionHandle(send, 6, info, st, 0, out, &crypto, &tx) == 2 && out[1] == CE_ILLEGAL_ARG && tx.len == 0);
 }
 
+// Per-slot sessions: identity copied at APP_START, refused without a MobMesh identity, independent channels, replaced by a new start, EndCompanion gate.
+static void testCompanionSessions() {
+  CompanionInfo info;
+  memset(&info, 0, sizeof(info));
+  info.manufacturer = "T1000-E"; info.version = "v1.19.0-portal"; info.build_date = "12 Dec 2026";
+  uint8_t out[COMPANION_MAX_FRAME];
+  CompanionIdentity a, b, none;
+  memset(&a, 0, sizeof(a)); memset(&b, 0, sizeof(b)); memset(&none, 0, sizeof(none));
+  uint8_t ida[33 + 4], idb[33 + 3];
+  memset(ida, 0xA1, 32); ida[32] = 1; memcpy(ida + 33, "Anna", 4);
+  memset(idb, 0xB2, 32); idb[32] = 0; memcpy(idb + 33, "Bob", 3);
+  CHECK(companionIdSet(ida, sizeof(ida), 0, a) == 0 && companionIdSet(idb, sizeof(idb), 0, b) == 0);
+  CompanionSession s1, s2, s3;
+  memset(&s1, 0, sizeof(s1)); memset(&s2, 0, sizeof(s2)); memset(&s3, 0, sizeof(s3));
+  const uint8_t as[8] = {CC_APP_START, 3, 0, 0, 0, 0, 0, 0};
+  // No MobMesh identity on the connection: refused, no session.
+  CHECK(companionSessionHandle(as, 8, info, s3, none, "Hello", 0, out) == 2 && out[0] == CR_ERR && out[1] == CE_BAD_STATE && !s3.active);
+  const uint8_t batt[1] = {CC_GET_BATTERY};
+  CHECK(companionSessionHandle(batt, 1, info, s3, none, nullptr, 0, out) == 2 && out[1] == CE_BAD_STATE);   // nothing else before a start
+  const uint8_t dq[2] = {CC_DEVICE_QUERY, 3};
+  CHECK(companionSessionHandle(dq, 2, info, s3, none, nullptr, 0, out) > 2 && out[0] == CR_DEVICE_INFO);   // the handshake's first step still answers
+  // Each slot copies its own link's identity.
+  uint16_t n = companionSessionHandle(as, 8, info, s1, a, nullptr, 0, out);
+  CHECK(n > 4 + 32 && out[0] == CR_SELF_INFO && out[4] == 0xA1 && memcmp(out + n - 4, "Anna", 4) == 0 && s1.active);
+  n = companionSessionHandle(as, 8, info, s2, b, nullptr, 0, out);
+  CHECK(out[4] == 0xB2 && memcmp(out + n - 3, "Bob", 3) == 0);
+  // Another write to the link identity does not touch a running session.
+  CHECK(companionIdSet(idb, sizeof(idb), 0, a) == 0);
+  CHECK(s1.id.key[0] == 0xA1 && strcmp(s1.id.name, "Anna") == 0 && s1.id.path_hash_mode == 1);
+  CHECK(companionSessionHandle(dq, 2, info, s1, a, nullptr, 0, out) > 2 && out[out[0] == CR_DEVICE_INFO ? 81 : 0] == 1);   // the session's hop width
+  // Channels are per session.
+  uint8_t sc[2 + 32 + 16] = {CC_SET_CHANNEL, 0};
+  memcpy(sc + 2, "#anna", 5);
+  CHECK(companionSessionHandle(sc, sizeof(sc), info, s1, a, nullptr, 0, out) == 1 && out[0] == CR_OK);
+  const uint8_t gc[2] = {CC_GET_CHANNEL, 0};
+  CHECK(companionSessionHandle(gc, 2, info, s2, b, nullptr, 0, out) > 2 && out[2] == 0);
+  CHECK(companionSessionHandle(gc, 2, info, s1, a, nullptr, 0, out) > 2 && memcmp(out + 2, "#anna", 5) == 0);
+  // A new start on the slot replaces the session with the link's current identity and empty channels.
+  companionSessionHandle(as, 8, info, s1, a, nullptr, 0, out);
+  CHECK(s1.id.key[0] == 0xB2 && s1.st.channels[0].name[0] == 0);
+  // An identity without a name takes the Hello name.
+  CompanionIdentity bare;
+  CHECK(companionIdSet(ida, 33, 0, bare) == 0);
+  n = companionSessionHandle(as, 8, info, s3, bare, "Hello", 0, out);
+  CHECK(memcmp(out + n - 5, "Hello", 5) == 0);
+  // EndCompanion: own slot always; another slot only for the owner; nothing running refused; length checked.
+  const uint8_t one = 1, two = 2;
+  CHECK(endCompanionCheck(&one, 1, 1, true, false, true) == 0);
+  CHECK(endCompanionCheck(&two, 1, 1, true, false, true) == ERR_LOCKED);
+  CHECK(endCompanionCheck(&two, 1, 1, true, true, true) == 0);
+  CHECK(endCompanionCheck(&two, 1, 1, false, false, true) == 0);
+  CHECK(endCompanionCheck(&two, 1, 1, true, true, false) == ERR_INVALID_PARAM);
+  CHECK(endCompanionCheck(&two, 0, 1, true, true, true) == ERR_INVALID_LENGTH);
+  CHECK(commandPolicy(CMD_END_COMPANION, true, false) == POLICY_PORTAL);
+}
+
 static void testCompanion() {
   CompanionInfo info;
   memset(&info, 0, sizeof(info));
@@ -469,17 +525,18 @@ static void testCompanion() {
   CHECK(companionIdSet(idb, 33 + 32, 0, id) == ERR_INVALID_LENGTH);
   idb[32] = 3; CHECK(companionIdSet(idb, sizeof(idb), 0, id) == ERR_INVALID_PARAM); idb[32] = 1;
   CHECK(companionIdSet(idb, sizeof(idb), 1000, id) == 0 && id.set && strcmp(id.name, "David") == 0 && id.key[0] == 0xA0 && id.path_hash_mode == 1);
-  n = companionIdGet(id, 1000 + 60000, out);
-  CHECK(n == 37 + 5 && rd32(out) == 7200 - 60 && out[4] == 0xA0 && out[36] == 1 && memcmp(out + 37, "David", 5) == 0);
-  CHECK(companionIdLive(id, 1000 + COMPANION_ID_TTL_MS - 1));
-  CHECK(!companionIdLive(id, 1000 + COMPANION_ID_TTL_MS) && !id.set);   // gone at 2 hours
-  CHECK(companionIdGet(id, 0, out) == 4 && rd32(out) == 0);
+  n = companionIdGet(id, out);
+  CHECK(n == 37 + 5 && rd32(out) == COMPANION_ID_FOREVER && out[4] == 0xA0 && out[36] == 1 && memcmp(out + 37, "David", 5) == 0);
+  CHECK(companionIdLive(id));   // kept until the link goes, however long
+  CompanionIdentity unset;
+  memset(&unset, 0, sizeof(unset));
+  CHECK(companionIdGet(unset, out) == 4 && rd32(out) == 0);
   CHECK(companionIdSet(idb, 33, 5, id) == 0 && id.set && id.name[0] == 0);   // key and mode alone are fine
   CHECK(companionIdSet(idb, 0, 6, id) == 0 && !id.set);                       // empty clears
   info.path_hash_mode = 1;
   n = companionHandle(dq, 2, info, st, 0, out);
   CHECK(out[n - 1] == 1);                                                     // DEVICE_INFO reports the width
-  CHECK(companionIdSet(idb, sizeof(idb), 0xFFFFF000u, id) == 0 && companionIdLive(id, 0x00100000u));   // millis wrap
+  testCompanionSessions();
 }
 
 // Feeds a button level from t0 to t1 in 10 ms steps; returns the first action seen.
@@ -614,14 +671,24 @@ static void testLinks() {
   h.observe(3, LINK_KIND_APP, TRANSPORT_BLE, 0);
   const uint8_t ridge[] = {'R', 'i', 'd', 'g', 'e'};
   CHECK(h.hello(2, ridge, sizeof(ridge)) == 0);
-  n = h.encode(0, 0, 3, "EGL1", out, sizeof(out));
+  const char* names[LinkTable::MAX] = {nullptr, "EGL1", "Other", nullptr, nullptr, nullptr};
+  n = h.encode(0, 0, 3, names, out, sizeof(out));
   CHECK(out[0] == 3);
   CHECK(out[2] == 1 && out[2 + 16] == 4 && std::memcmp(out + 2 + 17, "EGL1", 4) == 0);
   const uint8_t* second = out + 2 + 17 + 4;
   CHECK(second[0] == 2 && second[16] == 5 && std::memcmp(second + 17, "Ridge", 5) == 0);
   const uint8_t* third = second + 17 + 5;
   CHECK(third[0] == 3 && third[16] == 0);
-  CHECK(h.encode(0, 0, 3, nullptr, out, sizeof(out)) == 2 + 3 * 17 + 5);   // no companion identity: the companion link stays nameless
+  CHECK(h.encode(0, 0, 3, nullptr, out, sizeof(out)) == 2 + 3 * 17 + 5);   // no session names: the companion link stays nameless
+  // A link with both and no Hello goes by its session's name; the Hello name wins once sent.
+  LinkTable both;
+  both.observe(1, LINK_KIND_APP | LINK_KIND_COMPANION, TRANSPORT_BLE, 0);
+  n = both.encode(0, 0, 3, names, out, sizeof(out));
+  CHECK(out[2 + 16] == 4 && std::memcmp(out + 2 + 17, "EGL1", 4) == 0);
+  char got[LINK_NAME_MAX + 1];
+  h.name(2, got); CHECK(strcmp(got, "Ridge") == 0);
+  h.name(3, got); CHECK(got[0] == 0);
+  h.name(5, got); CHECK(got[0] == 0);
 
   // DropLink: owner gate, length, own slot refused, empty slot refused.
   LinkTable d;

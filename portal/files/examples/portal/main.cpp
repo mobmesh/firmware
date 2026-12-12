@@ -287,10 +287,9 @@ static uint32_t heapMin() {
 
 // ---- companion clients (MeshMapper): MeshCore companion commands on each connection's NUS service
 
-static portal::CompanionState comp_state;
-static portal::CompanionIdentity comp_ident;   // the owner app's key and name (SetCompanionId), 2 hours, RAM only
-static uint8_t comp_id[32];       // stand-in id reported when no identity is set
-static char comp_name[24];
+// One companion session per Bluetooth slot, and the identity each link's MobMesh app asked for (SetCompanionId); RAM only.
+static portal::CompanionSession comp_sessions[PORTAL_BLE_LINKS];
+static portal::CompanionIdentity link_ident[portal::LinkTable::MAX];
 struct CompanionOutbox {
   uint8_t len[4];
   uint8_t data[4][portal::COMPANION_MAX_FRAME];
@@ -298,14 +297,8 @@ struct CompanionOutbox {
 };
 static CompanionOutbox comp_out[PORTAL_BLE_LINKS];
 
-#if defined(PORTAL_RAM_PROOF)
-// RAM proof build: the extra per-slot companion state the one-session-per-slot model adds (2 more slots), held live so the heap figures include it.
-static portal::CompanionState comp_state_proof[PORTAL_BLE_LINKS - 1];
-static portal::CompanionIdentity comp_ident_proof[PORTAL_BLE_LINKS - 1];
-#endif
-
-// Live: subscribed to NUS TX, so it gets received-packet pushes.
-static bool companionLive(int i) { return ble_ports[i].companion(); }
+// Live: a running session subscribed to NUS TX, so it gets received-packet pushes.
+static bool companionLive(int i) { return ble_ports[i].companion() && comp_sessions[i].active; }
 
 static int companionCount() {
   int n = 0;
@@ -323,11 +316,11 @@ static void companionQueue(int i, const uint8_t* d, uint16_t len) {
   o.count++;
 }
 
+// The radio and board fields; the key, name and hop width come from the slot's session.
 static void companionFill(portal::CompanionInfo& info) {
-  bool live = portal::companionIdLive(comp_ident, millis());
-  memcpy(info.pub_key, live ? comp_ident.key : comp_id, 32);
-  info.name = live && comp_ident.name[0] ? comp_ident.name : comp_name;
-  info.path_hash_mode = live ? comp_ident.path_hash_mode : 0;
+  memset(info.pub_key, 0, sizeof(info.pub_key));
+  info.name = "";
+  info.path_hash_mode = 0;
   info.tx_power = (int8_t)(prefs.tx_valid ? prefs.tx_power : LORA_TX_POWER);
   info.max_tx_power = (int8_t)MAX_LORA_TX_POWER;
   info.freq_khz = (uint32_t)(node_prefs.freq * 1000.0f + 0.5f);
@@ -367,7 +360,8 @@ static void companionLoop() {
   for (int i = 0; i < PORTAL_BLE_LINKS; i++) {
     CompanionOutbox& o = comp_out[i];
     uint8_t cmd[portal::COMPANION_MAX_FRAME], reply[portal::COMPANION_MAX_FRAME];
-    if (!ble_ports[i].isConnected()) { o.count = 0; while (ble_ports[i].readFrame(cmd, sizeof(cmd)) > 0) {} continue; }   // a dropped phone's commands go nowhere
+    // A dropped phone's commands go nowhere and its session ends with the connection.
+    if (!ble_ports[i].isConnected()) { o.count = 0; memset(&comp_sessions[i], 0, sizeof(comp_sessions[i])); while (ble_ports[i].readFrame(cmd, sizeof(cmd)) > 0) {} continue; }
     int n;
     while (o.count < 4 && (n = ble_ports[i].readFrame(cmd, sizeof(cmd))) > 0) {
       links.heard(LINK_BLE + i, millis());
@@ -375,7 +369,9 @@ static void companionLoop() {
       companionFill(info);
       portal::CompanionTx tx;
       tx.len = 0;
-      uint16_t r = portal::companionHandle(cmd, (uint16_t)n, info, comp_state, millis(), reply, &comp_crypto, &tx);
+      char hello[portal::LINK_NAME_MAX + 1];
+      links.name(LINK_BLE + i, hello);
+      uint16_t r = portal::companionSessionHandle(cmd, (uint16_t)n, info, comp_sessions[i], link_ident[LINK_BLE + i], hello, millis(), reply, &comp_crypto, &tx);
       if (tx.len && comp_tx.len) { reply[0] = portal::CR_ERR; reply[1] = portal::CE_TABLE_FULL; r = 2; }   // one send at a time
       else if (tx.len) { comp_tx = tx; comp_tx_ms = millis(); }
       companionQueue(i, reply, r);
@@ -396,15 +392,6 @@ static void companionOnRx(int8_t snr4, int8_t rssi, const uint8_t* raw, int len)
   uint16_t n = portal::companionLogRx(snr4, rssi, raw, (uint16_t)len, frame);
   if (n == 0) return;
   for (int i = 0; i < PORTAL_BLE_LINKS; i++) if (companionLive(i)) companionQueue(i, frame, n);
-}
-
-static void companionBegin(const uint8_t id[6], const char* name) {
-  static const char tag[] = "mobmesh-portal-id";
-  SHA256 h;
-  h.update(tag, sizeof(tag) - 1);
-  h.update(id, 6);
-  h.finalize(comp_id, 32);
-  snprintf(comp_name, sizeof(comp_name), "%s", name);
 }
 
 // Companion clients count as attached links: the scanner needs the portal to itself.
@@ -506,6 +493,7 @@ static void dropLink(int slot) {
   auth.reset(slot);
   host.linkGone(slot);
   links.hello(slot, nullptr, 0);
+  if (slot < portal::LinkTable::MAX) memset(&link_ident[slot], 0, sizeof(link_ident[slot]));
 }
 
 // Answers the MobMesh block; everything else returns false for KissModem.
@@ -536,7 +524,8 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case portal::CMD_SET_COMPANION_ID: {
-      uint8_t e = portal::companionIdSet(data, len, millis(), comp_ident);
+      if (link < 0 || link >= portal::LinkTable::MAX) { fail(portal::ERR_INVALID_PARAM); return true; }
+      uint8_t e = portal::companionIdSet(data, len, millis(), link_ident[link]);   // this link's own; a running session keeps its copy
       if (e) { fail(e); return true; }
       ok();
       return true;
@@ -549,7 +538,8 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
     }
     case portal::CMD_GET_COMPANION_ID: {
       uint8_t out[4 + 32 + 1 + 32];
-      answer(sub, out, portal::companionIdGet(comp_ident, millis(), out));
+      static const portal::CompanionIdentity none = {};
+      answer(sub, out, portal::companionIdGet(link >= 0 && link < portal::LinkTable::MAX ? link_ident[link] : none, out));
       return true;
     }
     case portal::CMD_SET_OWNER: {
@@ -565,7 +555,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
         return true;
       }
       auth.resetAll();   // every link proves the new key again
-      memset(&comp_ident, 0, sizeof(comp_ident));   // a new owner does not inherit the old owner's companion identity
+      memset(link_ident, 0, sizeof(link_ident));   // a new owner does not inherit the old owner's companion identities
       if (!portal::prefsSave(prefs)) { fail(portal::ERR_INVALID_PARAM); return true; }
       ok();
       return true;
@@ -710,12 +700,6 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       uint32_t heap_now = heapFree();
       snprintf(text + used, sizeof(text) - used, " heap=%lu heap_min=%lu heap_boot=%lu ble_slots=%d ble_conns=%d comp=%d", (unsigned long)heap_now,
                (unsigned long)heapMin(), (unsigned long)heap_boot, BlePort::slots(), BlePort::connectedCount(), companionCount());
-#if defined(PORTAL_RAM_PROOF)
-      // Read here so the build keeps the proof state; it reports the bytes held.
-      used = strlen(text);
-      snprintf(text + used, sizeof(text) - used, " proof_bytes=%u", (unsigned)(sizeof(comp_state_proof) + sizeof(comp_ident_proof)
-               + (comp_ident_proof[0].set ? 1 : 0) - (comp_state_proof[0].channels[0].name[0] ? 1 : 0)));
-#endif
       memset(&dbg, 0, sizeof(dbg));
       answer(sub, (const uint8_t*)text, (uint16_t)strlen(text));
       return true;
@@ -762,15 +746,25 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     case portal::CMD_GET_LINKS: {
       uint8_t out[portal::LinkTable::ENCODED_MAX];
-      // Companion clients go by the identity they are shown: the owner app's name while it lasts, else the portal's stand-in.
-      portal::CompanionInfo info;
-      companionFill(info);
-      answer(sub, out, (uint16_t)links.encode(link, millis(), (uint8_t)BlePort::slots(), info.name, out, sizeof(out)));
+      // A companion session goes by the identity copied at its start.
+      const char* names[portal::LinkTable::MAX] = {};
+      for (int i = 0; i < PORTAL_BLE_LINKS && LINK_BLE + i < portal::LinkTable::MAX; i++) if (comp_sessions[i].active) names[LINK_BLE + i] = comp_sessions[i].id.name;
+      answer(sub, out, (uint16_t)links.encode(link, millis(), (uint8_t)BlePort::slots(), names, out, sizeof(out)));
       return true;
     }
     case portal::CMD_HELLO: {
       uint8_t e = links.hello(link, data, len);
       if (e) fail(e); else ok();
+      return true;
+    }
+    case portal::CMD_END_COMPANION: {
+      int slot = len == 1 ? data[0] : -1;
+      bool has = slot >= LINK_BLE && slot < LINK_BLE + PORTAL_BLE_LINKS && comp_sessions[slot - LINK_BLE].active;
+      uint8_t e = portal::endCompanionCheck(data, len, link, claimed, auth.unlocked(link), has);
+      if (e) { fail(e); return true; }
+      // Only the session ends: the MobMesh link stays, and the companion app gets ERR bad state until it starts again.
+      memset(&comp_sessions[slot - LINK_BLE], 0, sizeof(comp_sessions[0]));
+      ok();
       return true;
     }
     case portal::CMD_DROP_LINK: {
@@ -842,6 +836,7 @@ static void trackLinks() {
     bool ready = mux.isReady(li);
     if (ready != link_ready[li]) {
       auth.reset(li);
+      if (!ready && li < portal::LinkTable::MAX) memset(&link_ident[li], 0, sizeof(link_ident[li]));   // a running session keeps its copy
       if (!ready) host.linkGone(li);   // its queued transmits and pending replies go nowhere
       link_ready[li] = ready;
     }
@@ -932,10 +927,6 @@ static void idle() {
 }
 
 void setup() {
-#if defined(PORTAL_RAM_PROOF)
-  memset(comp_state_proof, 0, sizeof(comp_state_proof));
-  memset(comp_ident_proof, 0, sizeof(comp_ident_proof));
-#endif
   board.begin();
   if (!modRadioInit("portal-" PORTAL_VERSION "-" OTA_MOD_SHORT_SHA)) halt();
   radio_driver.begin();
@@ -986,7 +977,6 @@ void setup() {
   uint8_t mark[5];
   int mark_len = rbm::classMark(PORTAL_BOARD_KIND, (int8_t)MAX_LORA_TX_POWER, mark, sizeof(mark));
   BlePort::beginAll(ble_ports, PORTAL_BLE_LINKS, ble_name, mark, (uint8_t)mark_len, portal::bleTimingFor(prefs.power_mode));
-  companionBegin(device_id, ble_name);
 
   modem = new KissModem(host, no_identity, rng, radio_driver, board, sensors);
   modem->setRadioConfig(rc);
@@ -1002,7 +992,7 @@ void setup() {
   modem->setSelectPortCallback(selectPort);
   modem->setDataPorts(0x3);
   host.router().setDataPorts(0x3);
-  uint32_t caps = portal::CAP_PORTAL | portal::CAP_BLE;
+  uint32_t caps = portal::CAP_PORTAL | portal::CAP_BLE | portal::CAP_COMPANION_SLOTS;
 #if defined(ESP32)
   caps |= portal::CAP_WIFI;
   portal::wifiLoad(wifi_prefs);
@@ -1060,7 +1050,7 @@ void loop() {
   if (button == portal::ButtonAction::OwnerReset) {
     portal_buzzer::ownerResetChirp();
     prefs.claimed = 0;   // 3 presses then a 10 s hold: owner key cleared
-    memset(&comp_ident, 0, sizeof(comp_ident));
+    memset(link_ident, 0, sizeof(link_ident));
     memset(prefs.owner_key, 0, sizeof(prefs.owner_key));
     portal::prefsSave(prefs);
     auth.resetAll();
