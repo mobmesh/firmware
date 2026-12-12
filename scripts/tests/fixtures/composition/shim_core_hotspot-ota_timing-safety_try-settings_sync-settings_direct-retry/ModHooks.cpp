@@ -212,18 +212,19 @@ bool modRadioRawRxAgain() {
 }
 #if defined(ESP32) && defined(P_LORA_NSS) && defined(P_LORA_BUSY)
 #include <soc/gpio_struct.h>
+#include <soc/gpio_reg.h>
 #ifndef MOD_RAW_SPI_HZ
 #define MOD_RAW_SPI_HZ 8000000
 #endif
 #if P_LORA_NSS < 32
-#define MOD_NSS_LOW()  (GPIO.out_w1tc = 1UL << P_LORA_NSS)
-#define MOD_NSS_HIGH() (GPIO.out_w1ts = 1UL << P_LORA_NSS)
+#define MOD_NSS_LOW()  REG_WRITE(GPIO_OUT_W1TC_REG, 1UL << P_LORA_NSS)
+#define MOD_NSS_HIGH() REG_WRITE(GPIO_OUT_W1TS_REG, 1UL << P_LORA_NSS)
 #else
 #define MOD_NSS_LOW()  (GPIO.out1_w1tc.val = 1UL << (P_LORA_NSS - 32))
 #define MOD_NSS_HIGH() (GPIO.out1_w1ts.val = 1UL << (P_LORA_NSS - 32))
 #endif
 #if P_LORA_BUSY < 32
-#define MOD_BUSY_HIGH() ((GPIO.in >> P_LORA_BUSY) & 1)
+#define MOD_BUSY_HIGH() ((REG_READ(GPIO_IN_REG) >> P_LORA_BUSY) & 1)
 #else
 #define MOD_BUSY_HIGH() ((GPIO.in1.val >> (P_LORA_BUSY - 32)) & 1)
 #endif
