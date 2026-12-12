@@ -65,6 +65,29 @@ bool modRadioCanRetune() {
   return !modRadioRawIsReceiving();
 }
 
+// Both holds from the channel's own settings: the wrapper's figure times the payload at whatever the radio is tuned to now, and a hold worked out before a hop used the other channel's speed.
+void coreLoraHoldMs(float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uint32_t* preamble_ms, uint32_t* payload_ms) {
+  if (bw <= 0.0f || sf < 5 || sf > 12) { *preamble_ms = *payload_ms = 4000; return; }
+  if (cr < 5 || cr > 8) cr = 5;
+  uint16_t pre = preamble ? preamble : (sf <= 8 ? 32 : 16);
+  double tsym_us = (double)(1UL << sf) * 1000.0 / bw;
+  double sync = (sf == 5 || sf == 6) ? 6.25 : 4.25;
+  // Preamble detect to header valid, as the wrapper counts it: preamble, sync word and the 8-symbol header.
+  double preamble_us = (pre + 8 + sync) * tsym_us;
+  // A full 255-byte packet: explicit header, CRC on, low data rate optimization once a symbol reaches 16 ms.
+  int de = tsym_us >= 16000.0 ? 1 : 0;
+  double num = 8.0 * 255 - 4.0 * sf + 28 + 16;
+  double den = 4.0 * (sf - 2 * de);
+  int blocks = (int)(num / den + 0.999999);
+  if (blocks < 0) blocks = 0;
+  double total_us = (pre + sync) * tsym_us + (8 + blocks * cr) * tsym_us;
+  double payload_us = total_us > preamble_us ? total_us - preamble_us : 4000000.0 - preamble_us;
+  // As the wrapper: room for the slowest coding rate a sender may use.
+  payload_us = payload_us * 8 / cr;
+  *preamble_ms = (uint32_t)((preamble_us + 999) / 1000);
+  *payload_ms = (uint32_t)((payload_us + 999) / 1000);
+}
+
 static bool last_tune_full;
 bool modRadioTuneWasFull() { return last_tune_full; }
 
@@ -80,7 +103,7 @@ bool modRadioTune(uint8_t channel) {
   const ModRadioChannel& c = channels[channel];
   leaveChannel(true);
   if (!hold_known[channel]) {
-    modRadioRawHoldFor(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
+    coreLoraHoldMs(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
     hold_known[channel] = true;
     buildCpuScript(channel);
   }
@@ -113,7 +136,7 @@ uint32_t modRadioChannelHoldMs(uint8_t channel) {
   if (hold_known[channel]) return hold_preamble_ms[channel];
   const ModRadioChannel& c = channels[channel];
   uint32_t preamble_ms, payload_ms;
-  modRadioRawHoldFor(c.bw, c.sf, c.cr, c.rx_hold_preamble, &preamble_ms, &payload_ms);
+  coreLoraHoldMs(c.bw, c.sf, c.cr, c.rx_hold_preamble, &preamble_ms, &payload_ms);
   return preamble_ms;
 }
 
@@ -123,7 +146,7 @@ void modRadioChannelsAdopt(uint8_t channel) {
   leaveChannel(false);
   modRadioRawAdopt(c.freq, c.bw, c.sf, c.cr, c.tx_preamble);
   if (!hold_known[channel]) {
-    modRadioRawHoldFor(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
+    coreLoraHoldMs(c.bw, c.sf, c.cr, c.rx_hold_preamble, &hold_preamble_ms[channel], &hold_payload_ms[channel]);
     hold_known[channel] = true;
     buildCpuScript(channel);
   }

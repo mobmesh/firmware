@@ -39,6 +39,7 @@ void     modRadioChannelsClear();              // back on the main channel, seco
 bool     modRadioChannelsOn();                 // the second channel is set, held or not
 bool     modRadioChannelsActive();             // the second channel is on and not held: the duty-cycled receiver stands aside
 bool     modRadioCanRetune();                  // false while a packet is arriving, waiting or being sent, or a receive owner is armed
+void     coreLoraHoldMs(float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uint32_t* preamble_ms, uint32_t* payload_ms);   // receive holds from the channel's own settings
 bool     modRadioTune(uint8_t channel);
 bool     modRadioTuneWasFull();   // the last tune ran the full receive setup (after a send or settings change), not the short restart
 uint8_t  modRadioChannelNow();

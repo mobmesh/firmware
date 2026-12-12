@@ -21,7 +21,8 @@ void     modRadioRawTune(float mhz) { freq = mhz; }
 void     modRadioRawModem(float, uint8_t, uint8_t) { }
 void     modRadioRawPreamble(uint16_t symbols) { preamble = symbols; }
 void     modRadioRawHoldFor(float, uint8_t, uint8_t, uint16_t, uint32_t* a, uint32_t* b) { *a = 10; *b = 100; }
-void     modRadioRawHold(uint32_t, uint32_t) { }
+static uint32_t held_preamble_ms, held_payload_ms;
+void     modRadioRawHold(uint32_t p, uint32_t q) { held_preamble_ms = p; held_payload_ms = q; }
 bool     modRadioRawRxAgain() { fast_rx++; irq = 0; return true; }
 // The retune script carries its frequency, so a run shows which channel's bytes were cached.
 static bool script_ok;
@@ -168,6 +169,31 @@ int main() {
   fast = fast_rx;
   CHECK(modRadioTune(0) && freq == 910.525f && fast_rx == fast + 1);
   script_ok = false;
+
+  // Receive holds come from each channel's own settings, whichever channel the radio was on when they were worked out.
+  {
+    uint32_t pre_main, pay_main, pre_second, pay_second;
+    coreLoraHoldMs(62.5f, 7, 5, 16, &pre_main, &pay_main);
+    coreLoraHoldMs(250.0f, 7, 5, 40, &pre_second, &pay_second);
+    // 62.5 kHz SF7: a 255-byte packet is about 816 ms on air; the hold covers its payload at the slowest coding rate.
+    CHECK(pay_main >= 1150 && pay_main <= 1300);
+    CHECK(pre_main >= 55 && pre_main <= 60);
+    CHECK(pay_main > 3 * pay_second);
+    // A full 167-byte media packet (about 560 ms at CR 4/5) fits inside the hold with room to spare.
+    CHECK(pay_main > 600);
+    // Switching to main from the second channel arms main's own hold, not one timed at the second channel's speed.
+    modRadioChannelsSet(main_ch, second, true, true);
+    modRadioTune(1);
+    modRadioTune(0);
+    CHECK(held_payload_ms == pay_main);
+    modRadioTune(1);
+    CHECK(held_payload_ms == pay_second);
+    // Unknown settings fall back to a long hold rather than none.
+    uint32_t a, b;
+    coreLoraHoldMs(0.0f, 7, 5, 16, &a, &b);
+    CHECK(a == 4000 && b == 4000);
+    modRadioChannelsClear();
+  }
 
   if (failures) printf("%d failure(s)\n", failures);
   return failures ? 1 : 0;
