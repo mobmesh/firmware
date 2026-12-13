@@ -71,8 +71,7 @@ public:
   }
   void stop() override {
     wake();
-    if (r->standby() != RADIOLIB_ERR_NONE) r->standby();   // a missed wake would stage the next send on a chip still cycling
-    restoreAfterSleep();
+    r->standby();
     if (timeout_set) {
       const int16_t err = setSymbolTimeout(0);
       timeout_set = err != RADIOLIB_ERR_NONE;
@@ -83,12 +82,6 @@ public:
     r->readRegister(RADIOLIB_SX126X_REG_EVENT_MASK, &ev, 1);
     ev |= 0x02;
     r->writeRegister(RADIOLIB_SX126X_REG_EVENT_MASK, &ev, 1);
-  }
-  // Upstream's warm-sleep restore (sx126xResetAGC) re-sends DIO2 RF-switch control; the retention list cannot hold it, so every stop re-sends it before a send.
-  void restoreAfterSleep() {
-#if defined(SX126X_DIO2_AS_RF_SWITCH)
-    r->setDio2AsRfSwitch(SX126X_DIO2_AS_RF_SWITCH);
-#endif
   }
   bool busy() override { return digitalRead(RXDC_BUSY_PIN) == HIGH; }
   // NSS pulses until BUSY drops: a chip asleep with no cycle timer left never wakes for commands that wait on BUSY first.
