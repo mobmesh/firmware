@@ -5,7 +5,8 @@ A LoRa radio for the MobMesh app. The app runs MeshCore and holds the user's ide
 - Built from upstream MeshCore's `examples/kiss_modem` at a pinned tag, with this folder's files and patches on top.
 - Separate from the repeater and room server builds: nothing under `mods/` or the shim changes for it.
 - No identity, keys or crypto on the device. Configuration is guarded by an owner key once claimed.
-- Battery or mains power mode, set by the app, picks the BLE timings and status light.
+- Battery or mains power mode, set by the app, picks the BLE timings, status light and RX duty cycle.
+- RX duty cycle (every SX1262 board: Heltec V4, V4 R8, Wireless Tracker V2, T096, T1, RAK WisMesh Tag): `files/examples/portal/core/rxdc/` is a copy of `mods/rx-duty-cycle`'s engine and geometry, and `PortalRxdc.cpp` holds a copy of its nRF52 PPI FEM gate; a CI test fails when they differ.
 
 Protocol: [docs/protocol.md](docs/protocol.md).
 

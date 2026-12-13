@@ -32,6 +32,7 @@
 #include "WifiPort.h"
 #include "core/PortalProtocol.h"
 #include "core/PortalLinks.h"
+#include "PortalRxdc.h"
 #if defined(ESP32)
 #include <esp_pm.h>
 #include <driver/gpio.h>
@@ -70,13 +71,16 @@ StdRNG rng;
 static mesh::LocalIdentity no_identity;   // never created or stored; identity commands are refused
 static rbm::HostMux mux;
 static bool usbHostPresent() { return (bool)Serial; }
-static StreamPort usb_port(Serial, usbHostPresent);
+static bool usbLinkReady();
+static StreamPort usb_port(Serial, usbHostPresent, usbLinkReady);
 
 #if defined(ESP32) && ARDUINO_USB_MODE == 1 && ARDUINO_USB_CDC_ON_BOOT
 #include "hal/usb_serial_jtag_ll.h"
 // HWCDC stops arming its TX interrupt when its connected flag drops, so a lone frame waits in its
 // ring for the next write. Re-arm it while output is queued.
 static uint32_t usb_unplug_blips = 0;
+// Output to USB only while a host enumerates the port (start-of-frame packets); with no host, frames would only fill HWCDC's ring.
+static bool usbLinkReady() { return HWCDC::isPlugged(); }
 static void usbTxKick() {
   static int most_free = 0;
   static bool was_plugged = true;
@@ -89,6 +93,7 @@ static void usbTxKick() {
 }
 #else
 static uint32_t usb_unplug_blips = 0;
+static bool usbLinkReady() { return (bool)Serial; }   // nRF52 TinyUSB: the port open (DTR), the same signal the USB-host hold reads
 static void usbTxKick() {}
 #endif
 static BlePort ble_ports[PORTAL_BLE_LINKS];   // one per phone connected at once
@@ -105,8 +110,14 @@ static uint8_t device_id[6];
 static bool link_ready[portal::OwnerAuth::MAX_LINKS];
 static uint32_t next_noise_floor_calib_ms = 0;
 static uint32_t next_batt_ms = 0;
-// Loop health for GetDebug (0x6E): pass rate, longest pass, DIO1 seen high with nothing read.
-static struct { uint32_t passes, max_pass_us, dio_high_passes, dio_high_max_us, rx_read, rx_ch1; uint32_t dio_since; } dbg;
+// Loop health for GetDebug (0x6E), reset on each read: pass rate, longest pass, longest awake part of a pass, DIO1 seen high with nothing read.
+static struct { uint32_t passes, max_pass_us, max_awake_us, max_awake_at, max_radio_us, max_gate_us, dio_high_passes, dio_high_max_us, rx_read, rx_ch1; uint32_t dio_since; } dbg;
+// Awake time per loop section in the current pass; GetDebug names the longest section of the longest awake pass.
+enum { SEC_MOD, SEC_LINKS, SEC_MODEM, SEC_HOSTS, SEC_RX, SEC_BOARD, SEC_BUFFER, SEC_RADIO, SEC_IDLE, SEC_N };
+static const char* const sec_names[SEC_N] = { "mod", "links", "modem", "hosts", "rx", "board", "buffer", "radio", "idle" };
+static uint32_t sec_us[SEC_N];
+#define SECTION(i, ...) do { uint32_t t_ = micros(); __VA_ARGS__; sec_us[i] += micros() - t_; } while (0)
+static uint32_t pass_wait_us;   // time the last pass spent blocked or asleep in idle(), left out of max_awake_us
 static NodePrefs node_prefs;   // what media-mesh and core read as "the node's radio" (modRadioPrefsGet)
 static const ModCliContext cli_ctx = { 0, "portal-" PORTAL_VERSION, OTA_MOD_BUILD_DATE };
 
@@ -167,7 +178,22 @@ void onSetTxPower(uint8_t power) {
   portal::prefsSave(prefs);
 }
 
-float onGetCurrentRssi() { return radio_driver.getCurrentRSSI(); }
+// A duty-cycled radio answers from a settled continuous window; SPI while it sleeps would stall on BUSY.
+float onGetCurrentRssi() {
+  if (!portalRxdcArmed()) return radio_driver.getCurrentRSSI();
+  float rssi;
+  return coreRadioRssiNow(&rssi) ? rssi : radio_driver.getNoiseFloor();
+}
+
+// Opens a continuous window on a duty-cycled radio for a register access; true once it is open.
+static bool rxdcWindowOpen() {
+  uint32_t asked = millis();
+  while (modRxMode(MOD_RX_PAUSE, nullptr) == 1) {
+    if (millis() - asked > 250) { modRxMode(MOD_RX_RESUME, nullptr); return false; }
+    delay(2);
+  }
+  return true;
+}
 
 void onGetStats(uint32_t* rx, uint32_t* tx, uint32_t* errors) {
   *rx = radio_driver.getPacketsRecv();
@@ -208,8 +234,18 @@ static bool selectPort(uint8_t port) {
   return modRadioPrepareTx(port);
 }
 
-bool onSetRxBoostedGain(bool enable) { return radio_driver.setRxBoostedGainMode(enable); }
-bool onGetRxBoostedGain() { return radio_driver.getRxBoostedGainMode(); }
+bool onSetRxBoostedGain(bool enable) {
+  if (!rxdcWindowOpen()) return false;
+  bool ok = radio_driver.setRxBoostedGainMode(enable);
+  modRxMode(MOD_RX_RESUME, nullptr);
+  return ok;
+}
+bool onGetRxBoostedGain() {
+  bool open = rxdcWindowOpen();
+  bool on = radio_driver.getRxBoostedGainMode();
+  if (open) modRxMode(MOD_RX_RESUME, nullptr);
+  return on;
+}
 
 static void ok() { modem->sendHardwareFrame(0xF0, nullptr, 0); }
 static void fail(uint8_t code) { modem->sendHardwareError(code); }
@@ -684,11 +720,12 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case 0x6E: {   // GetDebug: loop health since the last read, as text
-      char text[384];
+      char text[512];
       const rbm::LinkStats& us = mux.stats(LINK_USB);
-      snprintf(text, sizeof(text), "passes=%lu max_pass_us=%lu dio_high=%lu dio_high_max_us=%lu rx=%lu rx_ch1=%lu ch=%u "
+      snprintf(text, sizeof(text), "passes=%lu max_pass_us=%lu max_awake_us=%lu max_awake_at=%s max_radio_us=%lu max_gate_us=%lu dio_high=%lu dio_high_max_us=%lu rx=%lu rx_ch1=%lu ch=%u "
                "usb_out=%lu usb_skip=%lu usb_stalls=%lu usb_blips=%lu",
-               (unsigned long)dbg.passes, (unsigned long)dbg.max_pass_us, (unsigned long)dbg.dio_high_passes,
+               (unsigned long)dbg.passes, (unsigned long)dbg.max_pass_us, (unsigned long)dbg.max_awake_us, sec_names[dbg.max_awake_at],
+               (unsigned long)dbg.max_radio_us, (unsigned long)dbg.max_gate_us, (unsigned long)dbg.dio_high_passes,
                (unsigned long)dbg.dio_high_max_us, (unsigned long)dbg.rx_read, (unsigned long)dbg.rx_ch1, modRadioChannelNow(),
                (unsigned long)us.frames_out, (unsigned long)us.rx_skipped, (unsigned long)us.stalls, (unsigned long)usb_unplug_blips);
       size_t used;
@@ -700,6 +737,8 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       uint32_t heap_now = heapFree();
       snprintf(text + used, sizeof(text) - used, " heap=%lu heap_min=%lu heap_boot=%lu ble_slots=%d ble_conns=%d comp=%d", (unsigned long)heap_now,
                (unsigned long)heapMin(), (unsigned long)heap_boot, BlePort::slots(), BlePort::connectedCount(), companionCount());
+      used = strlen(text);
+      portalRxdcFemDebug(text + used, sizeof(text) - used);
       memset(&dbg, 0, sizeof(dbg));
       answer(sub, (const uint8_t*)text, (uint16_t)strlen(text));
       return true;
@@ -765,6 +804,26 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       // Only the session ends: the MobMesh link stays, and the companion app gets ERR bad state until it starts again.
       memset(&comp_sessions[slot - LINK_BLE], 0, sizeof(comp_sessions[0]));
       ok();
+      return true;
+    }
+    case portal::CMD_SET_RXDC: {
+      if (!portalRxdcAvailable()) { fail(portal::ERR_UNSUPPORTED); return true; }
+      uint8_t mode = prefs.rxdc_mode, flags = prefs.rxdc_flags;
+      uint8_t e = portal::rxdcSetParse(data, len, &mode, &flags);
+      if (e) { fail(e); return true; }
+      prefs.rxdc_mode = mode;
+      prefs.rxdc_flags = flags;
+      if (!portal::prefsSave(prefs)) { fail(portal::ERR_INVALID_PARAM); return true; }
+      portalRxdcConfigure(mode, flags);
+      ok();
+      return true;
+    }
+    case portal::CMD_GET_RXDC: {
+      if (!portalRxdcAvailable()) { fail(portal::ERR_UNSUPPORTED); return true; }
+      portal::RxdcStatus st;
+      portalRxdcStatus(&st);
+      uint8_t out[portal::RXDC_STATUS_LEN];
+      answer(sub, out, portal::rxdcStatusEncode(st, out));
       return true;
     }
     case portal::CMD_DROP_LINK: {
@@ -874,6 +933,7 @@ static void ulpWait(uint32_t max_us) {
   while (!coreUlpHopStopped() && micros() - t0 < max_us) {
     if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS)) != 0) break;
   }
+  pass_wait_us += micros() - t0;
 }
 
 // Whether anything needs the loop to keep spinning; otherwise it blocks and the power manager can light-sleep.
@@ -882,7 +942,7 @@ static bool espBusy() {
   if (usb_busy || wifi.joined() || scan.active) return true;
   if (modem->isTxBusy() || modem->isHostOutputBackedUp() || mux.anyOutputPending() || mux.backedUp()) return true;
   if (modSleepBusy() || modRxMode(MOD_RX_BUSY, nullptr)) return true;
-  if (modRadioRawPacketWaiting() || modRadioRawIsReceiving()) return true;
+  if (modRadioRawPacketWaiting() || (!portalRxdcAsleep() && modRadioRawIsReceiving())) return true;   // no SPI while a duty-cycled radio sleeps
   if (radio2On() && !coreUlpHopsOn()) return true;   // Radio2 on without the ULP: hops need the loop's timing
   for (int i = 0; i < PORTAL_BLE_LINKS; i++) if (comp_out[i].count) return true;
   return false;
@@ -902,6 +962,24 @@ static void espRearmDio1() {
 }
 #endif
 
+// RX duty cycle holds, fed once per pass: Battery mode only, and never while the CPU is kept awake or the radio is otherwise owned.
+static portal::TransferHold transfer_hold;
+static void rxdcPolicyLoop() {
+  uint32_t now = millis();
+  if (modem->isTxBusy()) transfer_hold.note(now);   // host DATA and companion sends both go through the KISS transmit queue
+  portal::RxdcInputs in = {};
+  in.mains = prefs.power_mode == portal::POWER_MAINS;
+  in.scan = scan.active;
+  in.radio2 = modRadioChannelsActive();
+  in.transfer = transfer_hold.active(now);
+  in.usb = usb_busy;
+#if defined(ESP32)
+  in.wifi = wifi.joined();
+  in.boot = now < IDLE_BOOT_GRACE_MS;
+#endif
+  portalRxdcSetHolds(portal::rxdcHolds(in));
+}
+
 // Battery mode on nRF52: WFE sleep between passes, which the SoftDevice keeps BLE alive through.
 // Battery mode on ESP32: the loop blocks for up to IDLE_WAIT_MS and the power manager light-sleeps (BLE kept by its controller).
 static void idle() {
@@ -913,7 +991,15 @@ static void idle() {
     mediaMeshUlpHop();   // the ULP hops while the loop waits; it rearms DIO1 itself
     return;
   }
+  uint32_t g0 = micros();
+  portalRxdcSleep();   // FEM gate: the ULP bypasses the LNA while the radio sleeps; only the loop task transmits
+  uint32_t t0 = micros();
   ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
+  uint32_t t1 = micros();
+  pass_wait_us += t1 - t0;
+  portalRxdcWake();
+  uint32_t gate_us = (t0 - g0) + (micros() - t1);
+  if (gate_us > dbg.max_gate_us) dbg.max_gate_us = gate_us;
   espRearmDio1();
 #endif
 #if defined(NRF52_PLATFORM)
@@ -921,7 +1007,9 @@ static void idle() {
   if (modem->isTxBusy() || modem->isHostOutputBackedUp() || mux.anyOutputPending()) return;
   if (modSleepBusy() || modRxMode(MOD_RX_BUSY, nullptr)) return;
   modRxMode(MOD_RX_SLEEP, nullptr);
+  uint32_t t0 = micros();
   board.sleep(0);
+  pass_wait_us += micros() - t0;
   modRxMode(MOD_RX_WAKE, nullptr);
 #endif
 }
@@ -934,6 +1022,7 @@ void setup() {
   sensors.begin();
 
   portal::prefsLoad(prefs);
+  portalRxdcConfigure(prefs.rxdc_mode, prefs.rxdc_flags);
   // Radio and TX power each come from the host's saved value, else the board default (a zero-filled field is never used).
   RadioConfig rc = { (uint32_t)(PORTAL_DEFAULT_FREQ * 1000000.0f + 0.5f), (uint32_t)(LORA_BW * 1000.0f + 0.5f),
                      (uint8_t)LORA_SF, (uint8_t)LORA_CR, (uint8_t)LORA_TX_POWER };
@@ -1002,6 +1091,8 @@ void setup() {
   if (coreUlpAvailable()) caps |= portal::CAP_ULP;
   if (modRadioScanAvailable()) caps |= portal::CAP_SCANNER;
   if (portal_buzzer::available()) caps |= portal::CAP_BUZZER;
+  if (portalRxdcAvailable()) caps |= portal::CAP_RXDC;
+  if (portalRxdcFemAvailable()) caps |= portal::CAP_FEM_GATE;
 #ifdef PIN_STATUS_LED
   caps |= portal::CAP_LIGHT;
 #endif
@@ -1023,16 +1114,29 @@ void loop() {
   pass_start = now_us;
   dbg.passes++;
   if (pass > dbg.max_pass_us) dbg.max_pass_us = pass;
+  uint32_t awake = pass > pass_wait_us ? pass - pass_wait_us : 0;
+  sec_us[SEC_IDLE] = sec_us[SEC_IDLE] > pass_wait_us ? sec_us[SEC_IDLE] - pass_wait_us : 0;
+  pass_wait_us = 0;
+  if (awake > dbg.max_awake_us) {
+    dbg.max_awake_us = awake;
+    uint32_t top = 0;
+    for (uint32_t i = 1; i < SEC_N; i++) if (sec_us[i] > sec_us[top]) top = i;
+    dbg.max_awake_at = top;
+  }
+  if (sec_us[SEC_RX] + sec_us[SEC_RADIO] > dbg.max_radio_us) dbg.max_radio_us = sec_us[SEC_RX] + sec_us[SEC_RADIO];   // radio SPI: BUSY stalls land here
+  memset(sec_us, 0, sizeof(sec_us));
   static uint32_t heap_at = 0;
   if (millis() - heap_at >= 1000) { heap_at = millis(); heapFree(); }
   if (modRadioRawPacketWaiting()) {
+    portalRxdcPacketWaiting();   // first thing in the pass: the cycle timer is stopped before it can put the chip to sleep under the packet
     dbg.dio_high_passes++;
     if (!dbg.dio_since) dbg.dio_since = now_us | 1;
     else if (now_us - dbg.dio_since > dbg.dio_high_max_us) dbg.dio_high_max_us = now_us - dbg.dio_since;
   } else {
     dbg.dio_since = 0;
   }
-  modLoop();   // core and media-mesh: channel switching, timers
+  SECTION(SEC_MOD, modLoop());   // core and media-mesh: channel switching, timers
+  uint32_t links_t0 = micros();
   BlePort::loopAll();
   bleQuietLoop();
   companionLoop();
@@ -1042,6 +1146,7 @@ void loop() {
   trackLinks();
   portal::ButtonAction button = portal_status::loop(hostCount(), prefs.power_mode == portal::POWER_MAINS, prefs.light_mode);
   portal_buzzer::loop();
+  sec_us[SEC_LINKS] += micros() - links_t0;
   if (button == portal::ButtonAction::PowerOff) {
     portal_buzzer::powerOffChirp();
     radio_driver.powerOff();   // radio to sleep before the board cuts power
@@ -1056,26 +1161,24 @@ void loop() {
     auth.resetAll();
   }
 
-  modem->loop();
-  host.flushPending();
-  mux.flush(millis());
-  usbTxKick();
+  SECTION(SEC_MODEM, modem->loop());
+  SECTION(SEC_HOSTS, host.flushPending(); mux.flush(millis()); usbTxKick());
 
-  scanLoop();
-  if (!scan.active && !modem->isActuallyTransmitting() && !modem->isHostOutputBackedUp() && !mux.backedUp()) {
-    pollRadioRx();
-  }
+  SECTION(SEC_RX,
+    scanLoop();
+    if (!scan.active && !modem->isActuallyTransmitting() && !modem->isHostOutputBackedUp() && !mux.backedUp()) pollRadioRx());
 
-  board.loop();
-  battLoop();
-  if (!modem->isTxBusy()) portal::bufferLoop(prefs.power_mode == portal::POWER_BATTERY);
+  SECTION(SEC_BOARD, board.loop(); battLoop());
+  SECTION(SEC_BUFFER, if (!modem->isTxBusy()) portal::bufferLoop(prefs.power_mode == portal::POWER_BATTERY));
 
-  if (!scan.active) {
-    if ((uint32_t)(millis() - next_noise_floor_calib_ms) >= NOISE_FLOOR_CALIB_INTERVAL_MS) {
-      radio_driver.triggerNoiseFloorCalibrate(0);
-      next_noise_floor_calib_ms = millis();
-    }
-    radio_driver.loop();
-  }
-  idle();
+  SECTION(SEC_RADIO,
+    rxdcPolicyLoop();
+    if (!scan.active) {
+      if ((uint32_t)(millis() - next_noise_floor_calib_ms) >= NOISE_FLOOR_CALIB_INTERVAL_MS) {
+        radio_driver.triggerNoiseFloorCalibrate(0);
+        next_noise_floor_calib_ms = millis();
+      }
+      radio_driver.loop();
+    });
+  SECTION(SEC_IDLE, idle());
 }

@@ -15,6 +15,9 @@
 #include "ButtonGesture.h"
 #include "StatusLight.h"
 #include "PortalLinks.h"
+#include "PortalRxdc.h"
+#include "PortalPrefs.h"
+#include <cstddef>
 
 static int failures = 0, checks = 0;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -704,6 +707,113 @@ static void testLinks() {
   CHECK(dropLinkCheck(nullptr, 0, 0, true, false, d) == ERR_LOCKED);       // the gate comes first
 }
 
+static void testRxdc() {
+  // Hold bits: each input alone, then all together.
+  CHECK(rxdcHolds(RxdcInputs{}) == 0);
+  CHECK(rxdcHolds(RxdcInputs{true, false, false, false, false, false, false}) == RXDC_HOLD_MAINS);
+  CHECK(rxdcHolds(RxdcInputs{false, true, false, false, false, false, false}) == RXDC_HOLD_SCAN);
+  CHECK(rxdcHolds(RxdcInputs{false, false, true, false, false, false, false}) == RXDC_HOLD_RADIO2);
+  CHECK(rxdcHolds(RxdcInputs{false, false, false, true, false, false, false}) == RXDC_HOLD_TRANSFER);
+  CHECK(rxdcHolds(RxdcInputs{false, false, false, false, true, false, false}) == RXDC_HOLD_USB);
+  CHECK(rxdcHolds(RxdcInputs{false, false, false, false, false, true, false}) == RXDC_HOLD_WIFI);
+  CHECK(rxdcHolds(RxdcInputs{false, false, false, false, false, false, true}) == RXDC_HOLD_BOOT);
+  CHECK(rxdcHolds(RxdcInputs{true, true, true, true, true, true, true}) == 0x7F);
+
+  // Wanted only in auto with no holds; radio2 is the engine's own business.
+  CHECK(rxdcPowerWanted(RXDC_AUTO, 0));
+  CHECK(!rxdcPowerWanted(RXDC_OFF, 0));
+  CHECK(rxdcPowerWanted(RXDC_AUTO, RXDC_HOLD_RADIO2));
+  for (uint8_t bit : {RXDC_HOLD_MAINS, RXDC_HOLD_SCAN, RXDC_HOLD_TRANSFER, RXDC_HOLD_USB, RXDC_HOLD_WIFI, RXDC_HOLD_BOOT})
+    CHECK(!rxdcPowerWanted(RXDC_AUTO, bit));
+  CHECK(rxdcModeFromPrefs(0) == RXDC_AUTO);
+  CHECK(rxdcModeFromPrefs(1) == RXDC_OFF);
+  CHECK(rxdcModeFromPrefs(7) == RXDC_AUTO);
+  CHECK(rxdcPowerWanted(9, 0));   // an unknown saved mode reads as auto
+
+  // Transfer hold: 5 s from the last note, never before the first, across a millis wrap.
+  TransferHold t;
+  CHECK(!t.active(0));
+  CHECK(!t.active(123456));
+  t.note(1000);
+  CHECK(t.active(1000));
+  CHECK(t.active(5999));
+  CHECK(!t.active(6000));
+  t.note(0xFFFFF000UL);
+  CHECK(t.active(0x00000100UL));
+  CHECK(!t.active(0x00000388UL));
+
+  // SetRxDutyCycle parsing.
+  uint8_t mode = 9, flags = 9;
+  CHECK(rxdcSetParse(nullptr, 0, &mode, &flags) == ERR_INVALID_LENGTH);
+  const uint8_t three[] = {0, 0, 0};
+  CHECK(rxdcSetParse(three, 3, &mode, &flags) == ERR_INVALID_LENGTH);
+  const uint8_t bad_mode[] = {2};
+  CHECK(rxdcSetParse(bad_mode, 1, &mode, &flags) == ERR_INVALID_PARAM);
+  const uint8_t bad_flags[] = {0, 0x04};
+  CHECK(rxdcSetParse(bad_flags, 2, &mode, &flags) == ERR_INVALID_PARAM);
+  CHECK(mode == 9 && flags == 9);   // nothing applied on an error
+  const uint8_t off[] = {1};
+  CHECK(rxdcSetParse(off, 1, &mode, &flags) == 0 && mode == 1 && flags == 9);   // one byte keeps the flags
+  const uint8_t both[] = {0, RXDC_FLAG_FEM_OFF | RXDC_FLAG_TIMEOUT_ON};
+  CHECK(rxdcSetParse(both, 2, &mode, &flags) == 0 && mode == 0 && flags == 3);
+
+  // State codes from the engine's RxdcState.
+  CHECK(rxdcStateCode(RXDC_OFF, 0, 1) == RXDC_ST_OFF);
+  CHECK(rxdcStateCode(RXDC_AUTO, RXDC_HOLD_USB, 0) == RXDC_ST_HELD);
+  CHECK(rxdcStateCode(RXDC_AUTO, RXDC_HOLD_USB | RXDC_HOLD_RADIO2, 6) == RXDC_ST_HELD);
+  CHECK(rxdcStateCode(RXDC_AUTO, RXDC_HOLD_RADIO2, 6) == RXDC_ST_RADIO2);
+  CHECK(rxdcStateCode(RXDC_AUTO, 0, 6) == RXDC_ST_RADIO2);
+  CHECK(rxdcStateCode(RXDC_AUTO, 0, 1) == RXDC_ST_ARMED);
+  CHECK(rxdcStateCode(RXDC_AUTO, 0, 2) == RXDC_ST_CALIBRATING);
+  CHECK(rxdcStateCode(RXDC_AUTO, 0, 3) == RXDC_ST_PAUSED);
+  CHECK(rxdcStateCode(RXDC_AUTO, 0, 4) == RXDC_ST_NO_GEOMETRY);
+  CHECK(rxdcStateCode(RXDC_AUTO, 0, 5) == RXDC_ST_FALLBACK);
+
+  // GetRxDutyCycle layout: 55 bytes, little-endian.
+  RxdcStatus st = {};
+  st.mode = 0; st.flags = 2; st.state = RXDC_ST_ARMED; st.holds = RXDC_HOLD_RADIO2;
+  st.rx_us = 28016; st.sleep_us = 44646; st.arms = 0x01020304; st.fails = 5;
+  st.last_error = -707; st.calib_age_s = 0xFFFF; st.fem_state = RXDC_FEM_ACTING; st.fem_bypasses = 0xA0B0C0D0;
+  st.rx_caught = 11; st.rx_asleep = 2; st.wake_retries = 3; st.wake_failed = 0x11223344; st.rx_age_s = 0xFFFE;
+  st.agc_max_us = 9075195; st.agc_wake_retries = 7;
+  uint8_t out[RXDC_STATUS_LEN];
+  CHECK(rxdcStatusEncode(st, out) == 55);
+  CHECK(out[0] == 0 && out[1] == 2 && out[2] == RXDC_ST_ARMED && out[3] == RXDC_HOLD_RADIO2);
+  uint32_t v;
+  memcpy(&v, out + 4, 4); CHECK(v == 28016);
+  memcpy(&v, out + 8, 4); CHECK(v == 44646);
+  memcpy(&v, out + 12, 4); CHECK(v == 0x01020304);
+  memcpy(&v, out + 16, 4); CHECK(v == 5);
+  int16_t e; memcpy(&e, out + 20, 2); CHECK(e == -707);
+  uint16_t age; memcpy(&age, out + 22, 2); CHECK(age == 0xFFFF);
+  CHECK(out[24] == RXDC_FEM_ACTING);
+  memcpy(&v, out + 25, 4); CHECK(v == 0xA0B0C0D0);
+  memcpy(&v, out + 29, 4); CHECK(v == 11);
+  memcpy(&v, out + 33, 4); CHECK(v == 2);
+  memcpy(&v, out + 37, 4); CHECK(v == 3);
+  memcpy(&v, out + 41, 4); CHECK(v == 0x11223344);
+  memcpy(&age, out + 45, 2); CHECK(age == 0xFFFE);
+  memcpy(&v, out + 47, 4); CHECK(v == 9075195);
+  memcpy(&v, out + 51, 4); CHECK(v == 7);
+
+  // Commands: the setter is locked like SetRadio, the getter open.
+  CHECK(CMD_SET_RXDC == 0x5C && CMD_GET_RXDC == 0x5D);
+  CHECK(commandPolicy(CMD_SET_RXDC, false, false) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_SET_RXDC, true, false) == POLICY_LOCKED);
+  CHECK(commandPolicy(CMD_SET_RXDC, true, true) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_GET_RXDC, true, false) == POLICY_PORTAL);
+  CHECK(CAP_RXDC == (1UL << 28) && CAP_FEM_GATE == (1UL << 29));
+  CHECK(!(CAP_RXDC & (CAP_PORTAL | CAP_BLE | CAP_WIFI | CAP_MEDIAMESH | CAP_ULP | CAP_SCANNER | CAP_BUZZER | CAP_LIGHT | CAP_LINKS | CAP_COMPANION_SLOTS)));
+
+  // Prefs: same size as before 0.2.23, and a zero-filled file reads as auto, FEM gate on, timeout off.
+  CHECK(sizeof(Prefs) == 112);
+  CHECK(offsetof(Prefs, rxdc_mode) == 110 && offsetof(Prefs, rxdc_flags) == 111);
+  Prefs p;
+  memset(&p, 0, sizeof(p));
+  CHECK(rxdcModeFromPrefs(p.rxdc_mode) == RXDC_AUTO);
+  CHECK(!(p.rxdc_flags & RXDC_FLAG_FEM_OFF) && !(p.rxdc_flags & RXDC_FLAG_TIMEOUT_ON));
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
@@ -720,6 +830,7 @@ int main() {
   testButtonGesture();
   testLightAndBeep();
   testLinks();
+  testRxdc();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

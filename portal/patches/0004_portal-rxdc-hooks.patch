@@ -1,0 +1,29 @@
+diff --git a/src/helpers/ModHooks.cpp b/src/helpers/ModHooks.cpp
+--- a/src/helpers/ModHooks.cpp
++++ b/src/helpers/ModHooks.cpp
+@@ -7,6 +7,7 @@
+ #endif
+ #include <helpers/CoreIntegration.h>
+ #include <helpers/media_mesh/MediaMeshIntegration.h>
++#include "../../examples/portal/PortalRxdc.h"
+ 
+ bool modRadioInit(const char* build_id) {
+ 
+@@ -60,8 +61,7 @@
+ 
+ int16_t modRxMode(ModRxEvent event, PhysicalLayer* radio) {
+   modRadioRxObserve(event);
+-  (void)radio;
+-  return event == MOD_RX_START ? MOD_RX_PASS : event == MOD_RX_SAMPLE_OK ? 1 : 0;
++  return portalRxdcRxMode(event, radio);
+ }
+ 
+ void modObserveRecv(const mesh::Packet* packet, bool accepted,
+@@ -125,6 +125,7 @@
+ float    modRadioCurrentRssi()            { return radio_driver.getCurrentRSSI(); }
+ void     modBeforeAgcReset() {
+   coreAgcReset();
++  portalRxdcAgcReset();
+ }
+ void     modRadioRawCounters(uint32_t* recv, uint32_t* errors) {
+   *recv = radio_driver.getPacketsRecv();

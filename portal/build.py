@@ -290,8 +290,8 @@ def host_tests():
     srcs = sorted(glob.glob(os.path.join(tests, "*.cpp"))) + [
         os.path.join(core, "ReplyRouter.cpp"), os.path.join(core, "PortalProtocol.cpp"), os.path.join(core, "PortalScan.cpp"), os.path.join(core, "PortalCompanion.cpp"),
         os.path.join(core, "KissCore.cpp"), os.path.join(core, "RollingBuffer.cpp"), os.path.join(core, "TxQueue.cpp"),
-        os.path.join(core, "PortalLinks.cpp")]
-    run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", core, "-I", tests, "-o", out] + srcs)
+        os.path.join(core, "PortalLinks.cpp"), os.path.join(core, "PortalRxdc.cpp")]
+    run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", core, "-I", os.path.dirname(core), "-I", tests, "-o", out] + srcs)
     run([out])
 
 

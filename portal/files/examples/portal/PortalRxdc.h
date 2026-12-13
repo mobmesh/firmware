@@ -1,0 +1,21 @@
+#pragma once
+// Portal RX duty cycle (Battery mode, SX1262) and FEM gate (KCT8103L: ULP on ESP32-S3, PPI on nRF52); wired into ModHooks.cpp by portal/patches/0004.
+#include <stddef.h>
+#include <stdint.h>
+#include <helpers/ModHooks.h>
+#include "core/PortalRxdc.h"
+
+int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio);   // the rx_mode owner
+void portalRxdcAgcReset();
+void portalRxdcPacketWaiting();                                      // DIO1 high: an armed cycle stops before the packet is read
+bool portalRxdcAvailable();                                          // compiled in and an SX1262
+bool portalRxdcFemAvailable();                                       // FEM gate compiled in (MOBMESH_HAS_FEM_LNA and a CTX pin)
+void portalRxdcConfigure(uint8_t mode, uint8_t flags);              // saved mode and flags, at boot and on SetRxDutyCycle
+void portalRxdcSetHolds(uint8_t holds);                              // once per loop pass
+bool portalRxdcArmed();                                              // the radio is duty-cycling now
+bool portalRxdcAsleep();                                             // the radio sleeps: no SPI until it wakes
+void portalRxdcSleep();                                              // the loop is about to block
+void portalRxdcWake();                                               // the loop is running again
+void portalRxdcStatus(portal::RxdcStatus* out);
+void portalRxdcFemDebug(char* out, size_t cap);                     // GetDebug text: ULP gate counters since boot, never reset
+

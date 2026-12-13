@@ -8,7 +8,7 @@
 
 namespace portal {
 
-// MobMesh SetHardware blocks 0x50-0x5A and 0x60-0x6F; answers are code | 0x80. 0x58-0x5A are in PortalLinks.h.
+// MobMesh SetHardware blocks 0x50-0x5D and 0x60-0x6F; answers are code | 0x80. 0x58-0x5A are in PortalLinks.h.
 enum : uint8_t {
   CMD_START_SCAN       = 0x50,
   CMD_STOP_SCAN        = 0x51,
@@ -19,6 +19,8 @@ enum : uint8_t {
   CMD_SET_LIGHT        = 0x56,
   CMD_GET_LIGHT        = 0x57,
   CMD_END_COMPANION    = 0x5B,
+  CMD_SET_RXDC         = 0x5C,
+  CMD_GET_RXDC         = 0x5D,
   CMD_SET_NETWORKS     = 0x60,
   CMD_GET_NETWORKS     = 0x61,
   CMD_GET_NETWORK_STATS = 0x62,
@@ -52,6 +54,8 @@ enum : uint32_t {
   CAP_LIGHT     = 1UL << 25,
   CAP_LINKS     = 1UL << 26,   // GetLinks, Hello and DropLink (0.2.20+)
   CAP_COMPANION_SLOTS = 1UL << 27,   // one companion session per Bluetooth slot, per-link SetCompanionId, EndCompanion (0.2.22+)
+  CAP_RXDC      = 1UL << 28,   // RX duty cycle: SetRxDutyCycle and GetRxDutyCycle (0.2.23+)
+  CAP_FEM_GATE  = 1UL << 29,   // LNA bypassed while the duty-cycled radio sleeps (0.2.23+)
 };
 
 static const uint8_t PORTAL_PROTOCOL_VERSION = 1;

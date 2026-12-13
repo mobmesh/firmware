@@ -21,11 +21,11 @@
 class StreamPort : public rbm::HostPort {
   Stream& _s;
   bool (*_present)();
+  bool (*_ready)();
 public:
-  // present: tells whether a host has the port open (for USB CDC: Serial's
-  // bool, i.e. DTR on nRF52 and TinyUSB, USB host seen on ESP32 HWCDC).
-  // nullptr = always present.
-  explicit StreamPort(Stream& s, bool (*present)() = nullptr) : _s(s), _present(present) {}
+  // present: whether a host has the port open (Serial's bool: DTR on nRF52 and TinyUSB, USB host seen on ESP32 HWCDC); nullptr = always.
+  // ready: whether output is worth queuing at all (ESP32: a host enumerates the port); nullptr = always.
+  explicit StreamPort(Stream& s, bool (*present)() = nullptr, bool (*ready)() = nullptr) : _s(s), _present(present), _ready(ready) {}
   int readSome(uint8_t* buf, int max) override {
     int n = 0;
     while (n < max && _s.available() > 0) {
@@ -41,9 +41,8 @@ public:
     if (avail > len) avail = len;
     return (int)_s.write(buf, (size_t)avail);
   }
-  // Same as the stock modem: USB output is always attempted. A host that
-  // never reads is handled by the mux stall timeout.
-  bool isReady() override { return true; }
+  // As the stock modem, output is attempted whenever ready() allows; a host that never reads is handled by the mux stall timeout.
+  bool isReady() override { return _ready ? _ready() : true; }
   bool hostPresent() override { return _present ? _present() : true; }
 };
 

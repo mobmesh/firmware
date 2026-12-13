@@ -32,7 +32,7 @@ Answer `ERROR 0x08` (unsupported). The user's identity and keys live only in the
 Once the portal is claimed (an owner key is set), these answer `ERROR 0x09` (locked) until the link has unlocked:
 
 - 0x09 SetRadio, 0x0A SetTxPower, 0x18 Reboot, 0x1C SetAgcResetInterval, 0x1E SetFemState, 0x20 SetRxBoostedGain
-- 0x60 SetNetworks, 0x63 SetWifi, 0x6B SetPowerMode
+- 0x60 SetNetworks, 0x63 SetWifi, 0x6B SetPowerMode, 0x5C SetRxDutyCycle
 
 DATA, every Get command and the KISS parameter frames stay open.
 
@@ -52,6 +52,8 @@ GetCapabilities (0x1B) adds:
 | 25 | Status light (SetLight has an effect) (0.2.17+) |
 | 26 | Link list: GetLinks, Hello and DropLink (0.2.20+) |
 | 27 | Companion sessions per Bluetooth slot: per-link SetCompanionId, APP_START refusal, EndCompanion (0.2.22+) |
+| 28 | RX duty cycle: SetRxDutyCycle and GetRxDutyCycle (0.2.23+) |
+| 29 | FEM gate: the LNA is bypassed while the duty-cycled radio sleeps (0.2.23+) |
 
 ## MobMesh commands (0x60–0x6F)
 
@@ -73,7 +75,7 @@ Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <c
 | 0x65 | GetBufferInfo | – | 0xE5: oldest seq, next seq, count, bytes used, capacity, dropped (6 × u32) |
 | 0x66 | ReadBuffer | since seq u32, optional max bytes u16 (≤ 400) | 0xE6: count u8, next seq u32, then records: len u8, seq u32, rx epoch u32 (0 = clock unknown), age s u32 (0xFFFFFFFF = unknown), port u8, SNR×4 i8, RSSI i8, packet |
 | 0x67 | SetTime | epoch seconds u32 | OK |
-| 0x6E | GetDebug | – | 0xEE: loop health text since the last read (passes, longest pass, received per channel), then heap= heap_min= heap_boot= (free heap bytes now, lowest since boot, at boot end), ble_slots=, ble_conns=, comp= (companion clients) |
+| 0x6E | GetDebug | – | 0xEE: loop health text since the last read, the counters reset by each read (passes, longest pass including time asleep in Battery mode, max_awake_us = longest pass with its sleep left out (0.2.23+), max_awake_at = the loop section that took longest in that pass and max_radio_us = longest time one pass spent in radio receive and upkeep (0.2.25+), max_gate_us = longest time one pass spent engaging and releasing the FEM gate (0.2.26+), received per channel), then heap= heap_min= heap_boot= (free heap bytes now, lowest since boot, at boot end), ble_slots=, ble_conns=, comp= (companion clients), then on boards with the ESP32 FEM gate fem_waits=, fem_wait_ms=, fem_loops=, fem_listens=, fem_stalled=, fem_rx_waits=, fem_late=, fem_early= (gate counters since boot, not reset by a read; 0.2.25+), fem_lead_us= and the CTX pad as left while awake: ctx_in= (pin level), ctx_out= (output latch), ctx_oe= (output enable), ctx_rtc= (1 = on the RTC IO mux), ctx_hold=, csd_in= (0.2.26+) |
 
 The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/docs/cli-additions.md). MediaMesh is off until set; the setting is saved.
 
@@ -133,6 +135,28 @@ Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal
 - Every packet received on the main channel is pushed as LOG_RX_DATA (0x88): SNR x4, RSSI, raw bytes.
 - Nothing is transmitted, decrypted or stored for a companion client; the radio settings are never changed.
 - A companion client counts as a connected link: the frequency scanner refuses while one is connected.
+
+## RX duty cycle (0.2.23+, capability bit 28)
+
+In Battery mode the SX1262 sleeps between short listen windows instead of receiving continuously, waking inside each packet's 32-symbol preamble (SF7 / 62.5 kHz: listen ~28 ms, sleep 44.6 ms). Heltec V4, V4 R8, Wireless Tracker V2, T096 and T1, and RAK WisMesh Tag.
+
+- Auto (the default) runs it in Battery mode with none of these holds; Mains keeps continuous receive.
+- Holds (continuous receive while any is set): Mains, frequency scanner running, MediaMesh switching channels, a send in the last 5 s (DATA or a companion channel send), a USB host (ESP32: the cable enumerated by a host; nRF52: the port open; both: USB frames in the last 15 s), Wi-Fi joined and the first 60 s after boot (ESP32 only).
+- Senders on MeshCore v1.15 or older (16-symbol preamble) can be missed while it runs.
+- Received packets keep their real RSSI and SNR. GetCurrentRssi opens a ~20 ms continuous window first. The noise floor is measured only in continuous windows: after each AGC reset and at least once a minute.
+- FEM gate (capability bit 29; V4, V4 R8, Tracker V2, T096): the LNA is bypassed while the radio sleeps and the CPU waits; FEM power is never switched.
+
+| Code | Name | Request | Answer |
+| --- | --- | --- | --- |
+| 0x5C | SetRxDutyCycle | `[mode]` or `[mode, flags]`. mode: 0 auto, 1 off. flags: bit 0 FEM gate off, bit 1 false-preamble timeout on (96 symbols); other bits 0. One byte keeps the saved flags | OK; ERROR 0x01 (length), 0x02 (value), 0x08 (no duty cycle on this board), 0x09 (locked). Saved |
+| 0x5D | GetRxDutyCycle | – | 0xDD: mode u8, flags u8, state u8, holds u8, listen µs u32, sleep µs u32, arms u32, arm failures u32, last arm error i16, s since the last noise-floor window u16 (0xFFFF never), FEM state u8, FEM bypasses u32 (29 bytes), then from 0.2.28 packets caught armed u32, of those caught asleep u32, wake retries u32, failed wakes u32, s since the last packet read u16 (0xFFFF none) (47 bytes), then from 0.2.29 longest AGC reset µs u32 (since the last read), AGC wakes that needed a retry u32 (55 bytes); ERROR 0x08 on boards without it |
+
+- state: 0 off, 1 held (see holds), 2 armed, 3 measuring the noise floor, 4 paused for a reading, 5 continuous (no safe timing at these radio settings), 6 continuous (arming failed), 7 inactive while MediaMesh switches channels.
+- holds: bit 0 Mains, 1 scanner, 2 MediaMesh, 3 recent send, 4 USB host, 5 Wi-Fi, 6 boot.
+- FEM state: 0 gate off, 1 acting, 2 LNA off, 3 duty cycle not armed, 4 no switchable LNA, 5 RTC memory in use, 6 no FEM gate on this board.
+- FEM bypasses: loop waits since boot in which the LNA was bypassed at least once.
+- Packets caught armed: received packets that stopped an armed cycle before being read. Caught asleep: of those, the radio was already asleep (BUSY high). Counters run since boot.
+- Wake retries and failed wakes: wakes before a stop or arm that needed more than one NSS pulse, or left BUSY high after three.
 
 ## Networks and ports
 
@@ -195,3 +219,4 @@ Ratatosk's portal build adds Reticulum as a third radio network. MobMesh never u
 | CPU | nRF52: WFE sleep between passes. ESP32: 80 MHz with 1 ms rests (light sleep would drop BLE) | Full speed |
 | Wi-Fi power save | Maximum modem sleep | Minimum modem sleep |
 | Buffer flush | Every 10 minutes | Every minute |
+| Radio receive | Duty-cycled (RX duty cycle, unless held or set off) | Continuous |

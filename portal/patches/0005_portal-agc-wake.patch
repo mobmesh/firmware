@@ -1,0 +1,36 @@
+diff --git a/src/helpers/radiolib/SX126xReset.h b/src/helpers/radiolib/SX126xReset.h
+--- a/src/helpers/radiolib/SX126xReset.h
++++ b/src/helpers/radiolib/SX126xReset.h
+@@ -5,8 +5,25 @@
+ // Full receiver reset for all SX126x-family chips (SX1262, SX1268, LLCC68, STM32WLx).
+ // Warm sleep powers down analog, Calibrate(0x7F) refreshes ADC/PLL/image calibration,
+ // then re-applies RX settings that calibration may reset.
++// Portal: wake pulses that needed a retry, and the longest reset (us), read by GetRxDutyCycle.
++inline uint32_t& sx126xAgcWakeRetries() { static uint32_t n = 0; return n; }
++inline uint32_t& sx126xAgcMaxUs() { static uint32_t n = 0; return n; }
++
++// Portal: a chip still entering sleep ignores NSS; pulse until BUSY drops, so nothing below waits 1 s on a sleeping chip.
++inline void sx126xWakeFromSleep(SX126x* radio) {
++  for (uint8_t i = 0; i < 3 && radio->mod->hal->digitalRead(radio->mod->getGpio()); i++) {
++    if (i > 0) sx126xAgcWakeRetries()++;
++    (void)radio->mod->SPIwriteStream((uint16_t)RADIOLIB_SX126X_CMD_NOP, NULL, 0, false, false);
++    const uint32_t t0 = micros();
++    while (radio->mod->hal->digitalRead(radio->mod->getGpio()) && micros() - t0 < 10000) {}
++  }
++}
++
+ inline void sx126xResetAGC(SX126x* radio, bool rx_boost_gain) {
++  const uint32_t reset_t0 = micros();
+   radio->sleep(true);
++  delayMicroseconds(1000);   // Portal: sleep entry done before the first wake pulse; RadioLib's delay(1) can end within one tick
++  sx126xWakeFromSleep(radio);
+   radio->standby(RADIOLIB_SX126X_STANDBY_RC, true);
+ 
+   uint8_t calData = RADIOLIB_SX126X_CALIBRATE_ALL;
+@@ -33,4 +50,6 @@
+   r_data |= 0x01;
+   radio->writeRegister(0x8B5, &r_data, 1);
+ #endif
++  const uint32_t reset_us = micros() - reset_t0;
++  if (reset_us > sx126xAgcMaxUs()) sx126xAgcMaxUs() = reset_us;
+ }
