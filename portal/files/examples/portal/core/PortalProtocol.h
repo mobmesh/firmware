@@ -21,6 +21,8 @@ enum : uint8_t {
   CMD_END_COMPANION    = 0x5B,
   CMD_SET_RXDC         = 0x5C,
   CMD_GET_RXDC         = 0x5D,
+  CMD_SET_LOCATION     = 0x5E,
+  CMD_GET_LOCATION     = 0x5F,
   CMD_SET_NETWORKS     = 0x60,
   CMD_GET_NETWORKS     = 0x61,
   CMD_GET_NETWORK_STATS = 0x62,
@@ -56,6 +58,7 @@ enum : uint32_t {
   CAP_COMPANION_SLOTS = 1UL << 27,   // one companion session per Bluetooth slot, per-link SetCompanionId, EndCompanion (0.2.22+)
   CAP_RXDC      = 1UL << 28,   // RX duty cycle: SetRxDutyCycle and GetRxDutyCycle (0.2.23+)
   CAP_FEM_GATE  = 1UL << 29,   // LNA bypassed while the duty-cycled radio sleeps (0.2.23+)
+  CAP_LOCATION  = 1UL << 30,   // SetLocation and GetLocation (0.2.32+)
 };
 
 static const uint8_t PORTAL_PROTOCOL_VERSION = 1;
@@ -73,6 +76,12 @@ enum Policy : uint8_t {
 
 // Which way a SetHardware sub-command goes. claimed: owner key set; unlocked: this link proved it.
 Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked);
+
+// SetLocation payload: empty clears; else latitude and longitude, each i32 little-endian in degrees x 1e6. 0 on success, else an error code.
+uint8_t locationSetParse(const uint8_t* data, uint16_t len, bool& clear, int32_t& lat_e6, int32_t& lon_e6);
+
+// GetLocation answer: [0] when unset, else [1, latitude i32 LE, longitude i32 LE]; returns the length written (at most 9).
+uint16_t locationEncode(bool set, int32_t lat_e6, int32_t lon_e6, uint8_t* out);
 
 // Wi-Fi runs only with a saved network, and in battery mode only when the owner allowed it.
 bool wifiWanted(bool has_network, bool mains, bool on_battery);

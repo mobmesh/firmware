@@ -32,7 +32,7 @@ Answer `ERROR 0x08` (unsupported). The user's identity and keys live only in the
 Once the portal is claimed (an owner key is set), these answer `ERROR 0x09` (locked) until the link has unlocked:
 
 - 0x09 SetRadio, 0x0A SetTxPower, 0x18 Reboot, 0x1C SetAgcResetInterval, 0x1E SetFemState, 0x20 SetRxBoostedGain
-- 0x60 SetNetworks, 0x63 SetWifi, 0x6B SetPowerMode, 0x5C SetRxDutyCycle
+- 0x60 SetNetworks, 0x63 SetWifi, 0x6B SetPowerMode, 0x5C SetRxDutyCycle, 0x5E SetLocation
 
 DATA, every Get command and the KISS parameter frames stay open.
 
@@ -54,6 +54,7 @@ GetCapabilities (0x1B) adds:
 | 27 | Companion sessions per Bluetooth slot: per-link SetCompanionId, APP_START refusal, EndCompanion (0.2.22+) |
 | 28 | RX duty cycle: SetRxDutyCycle and GetRxDutyCycle (0.2.23+) |
 | 29 | FEM gate: the LNA is bypassed while the duty-cycled radio sleeps (0.2.23+) |
+| 30 | Location: SetLocation and GetLocation (0.2.32+) |
 
 ## MobMesh commands (0x60–0x6F)
 
@@ -81,6 +82,8 @@ The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/doc
 
 | 0x63 | SetWifi | SSID, 0x00, password: join and save. `01`: turn off, keep the network (0.2.14+). `02`: rejoin the saved network (0.2.14+; ERROR 0x02 if none). Empty: forget the network and turn off. ESP32 only | OK |
 | 0x64 | GetWifi | – | 0xE4: state u8 (0 no network, 1 joining, 2 joined, 3 saved but off in battery mode, 4 saved but turned off (0.2.14+)), IPv4 (4 bytes), RSSI i8, SSID length u8, SSID. Never the password. |
+| 0x5E | SetLocation | latitude i32, longitude i32 (little-endian, degrees × 1e6; latitude ±90, longitude ±180), saved in the portal's prefs; empty: clear (0.2.32+) | OK, or ERROR 0x01 (length), 0x02 (out of range), 0x09 (locked: owner only while claimed) |
+| 0x5F | GetLocation | – | 0xDF: set u8 (0 unset: nothing follows), then latitude i32, longitude i32 as stored (0.2.32+). Open to every link. |
 
 ## Frequency scanner (0x50–0x51)
 

@@ -13,12 +13,14 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked) {
     case 0x09: case 0x0A: case 0x18: case 0x1C: case 0x1E: case 0x20:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_UPSTREAM;
     case CMD_SET_NETWORKS: case CMD_SET_WIFI: case CMD_SET_POWER_MODE: case CMD_START_SCAN: case CMD_SET_LIGHT: case CMD_DROP_LINK: case CMD_SET_RXDC:
+    case CMD_SET_LOCATION:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_PORTAL;
     case CMD_GET_NETWORKS: case CMD_GET_NETWORK_STATS: case CMD_GET_WIFI:
     case CMD_GET_CHALLENGE: case CMD_UNLOCK: case CMD_SET_OWNER:
     case CMD_GET_POWER_MODE: case CMD_GET_PORTAL_INFO: case 0x6E:
     case CMD_GET_BUFFER_INFO: case CMD_READ_BUFFER: case CMD_SET_TIME: case CMD_FACTORY_RESET: case CMD_STOP_SCAN: case CMD_GET_COMPANION_ID: case CMD_SET_COMPANION_ID:
     case CMD_USB_CLAIM: case CMD_BEEP: case CMD_GET_LIGHT: case CMD_GET_LINKS: case CMD_HELLO: case CMD_END_COMPANION: case CMD_GET_RXDC:
+    case CMD_GET_LOCATION:
       return POLICY_PORTAL;
     default:
       return POLICY_UPSTREAM;
@@ -29,6 +31,34 @@ int beepSeconds(const uint8_t* data, uint16_t len) {
   if (len == 0) return 10;
   if (len != 1 || data[0] > 30) return -1;
   return data[0];
+}
+
+static int32_t readI32(const uint8_t* p) {
+  return (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
+}
+
+static void writeI32(int32_t v, uint8_t* p) {
+  uint32_t u = (uint32_t)v;
+  p[0] = (uint8_t)u; p[1] = (uint8_t)(u >> 8); p[2] = (uint8_t)(u >> 16); p[3] = (uint8_t)(u >> 24);
+}
+
+uint8_t locationSetParse(const uint8_t* data, uint16_t len, bool& clear, int32_t& lat_e6, int32_t& lon_e6) {
+  if (len == 0) { clear = true; return 0; }
+  if (len != 8) return ERR_INVALID_LENGTH;
+  int32_t lat = readI32(data), lon = readI32(data + 4);
+  if (lat < -90000000 || lat > 90000000 || lon < -180000000 || lon > 180000000) return ERR_INVALID_PARAM;
+  clear = false;
+  lat_e6 = lat;
+  lon_e6 = lon;
+  return 0;
+}
+
+uint16_t locationEncode(bool set, int32_t lat_e6, int32_t lon_e6, uint8_t* out) {
+  out[0] = set ? 1 : 0;
+  if (!set) return 1;
+  writeI32(lat_e6, out + 1);
+  writeI32(lon_e6, out + 5);
+  return 9;
 }
 
 bool wifiWanted(bool has_network, bool mains, bool on_battery) {

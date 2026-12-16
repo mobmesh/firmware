@@ -833,6 +833,35 @@ static void testBleTiming() {
   CHECK(m.conn_min_ms == 15 && m.conn_max_ms == 30 && m.conn_latency == 0);
 }
 
+static void testLocation() {
+  // Owner-only set while claimed, like the other configuration commands; get is open to every link.
+  CHECK(commandPolicy(CMD_SET_LOCATION, false, false) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_SET_LOCATION, true, false) == POLICY_LOCKED);
+  CHECK(commandPolicy(CMD_SET_LOCATION, true, true) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_GET_LOCATION, true, false) == POLICY_PORTAL);
+
+  bool clear = false;
+  int32_t lat = 7, lon = 7;
+  CHECK(locationSetParse(nullptr, 0, clear, lat, lon) == 0 && clear);   // empty clears
+  const uint8_t short4[] = {0, 0, 0, 0};
+  CHECK(locationSetParse(short4, 4, clear, lat, lon) == ERR_INVALID_LENGTH);
+  // 30.694356, -88.043055 (Mobile, AL) as degrees x 1e6.
+  const uint8_t mobile[] = {0xD4, 0x5B, 0xD4, 0x01, 0xD1, 0x91, 0xC0, 0xFA};
+  clear = true;
+  CHECK(locationSetParse(mobile, 8, clear, lat, lon) == 0 && !clear && lat == 30694356 && lon == -88043055);
+  const uint8_t south_pole[] = {0x80, 0xB5, 0xA2, 0xFA, 0x00, 0x00, 0x00, 0x00};   // -90.0, 0
+  CHECK(locationSetParse(south_pole, 8, clear, lat, lon) == 0 && lat == -90000000);
+  const uint8_t too_north[] = {0x81, 0x4A, 0x5D, 0x05, 0x00, 0x00, 0x00, 0x00};   // 90.000001
+  CHECK(locationSetParse(too_north, 8, clear, lat, lon) == ERR_INVALID_PARAM);
+  const uint8_t too_east[] = {0x00, 0x00, 0x00, 0x00, 0x01, 0x95, 0xBA, 0x0A};   // 180.000001
+  CHECK(locationSetParse(too_east, 8, clear, lat, lon) == ERR_INVALID_PARAM);
+  CHECK(lat == -90000000);   // nothing applied on an error
+
+  uint8_t out[9];
+  CHECK(locationEncode(false, 1, 2, out) == 1 && out[0] == 0);   // unset
+  CHECK(locationEncode(true, 30694356, -88043055, out) == 9 && out[0] == 1 && std::memcmp(out + 1, mobile, 8) == 0);
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
@@ -851,6 +880,7 @@ int main() {
   testLinks();
   testRxdc();
   testBleTiming();
+  testLocation();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

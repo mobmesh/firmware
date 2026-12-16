@@ -826,6 +826,30 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       answer(sub, out, portal::rxdcStatusEncode(st, out));
       return true;
     }
+    case portal::CMD_SET_LOCATION: {
+      bool clear = false;
+      int32_t lat = 0, lon = 0;
+      uint8_t e = portal::locationSetParse(data, len, clear, lat, lon);
+      if (e) { fail(e); return true; }
+      prefs.loc_set = clear ? 0 : 1;
+      memcpy(prefs.loc_lat_e6, clear ? (const uint8_t*)"\0\0\0\0" : data, 4);
+      memcpy(prefs.loc_lon_e6, clear ? (const uint8_t*)"\0\0\0\0" : data + 4, 4);
+      if (!portal::prefsSave(prefs)) { fail(portal::ERR_INVALID_PARAM); return true; }
+      ok();
+      return true;
+    }
+    case portal::CMD_GET_LOCATION: {
+      uint8_t out[9];
+      uint8_t raw[8];
+      memcpy(raw, prefs.loc_lat_e6, 4);
+      memcpy(raw + 4, prefs.loc_lon_e6, 4);
+      bool ignore = false;
+      int32_t lat = 0, lon = 0;
+      // Stored values pass the same range check as a set; anything else reads as unset.
+      bool set = prefs.loc_set == 1 && portal::locationSetParse(raw, 8, ignore, lat, lon) == 0;
+      answer(sub, out, portal::locationEncode(set, lat, lon, out));
+      return true;
+    }
     case portal::CMD_DROP_LINK: {
       uint8_t e = portal::dropLinkCheck(data, len, link, claimed, auth.unlocked(link), links);
       if (e) { fail(e); return true; }
@@ -1093,6 +1117,7 @@ void setup() {
   if (portal_buzzer::available()) caps |= portal::CAP_BUZZER;
   if (portalRxdcAvailable()) caps |= portal::CAP_RXDC;
   if (portalRxdcFemAvailable()) caps |= portal::CAP_FEM_GATE;
+  caps |= portal::CAP_LOCATION;
 #ifdef PIN_STATUS_LED
   caps |= portal::CAP_LIGHT;
 #endif
