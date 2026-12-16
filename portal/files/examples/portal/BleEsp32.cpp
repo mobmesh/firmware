@@ -69,7 +69,7 @@ static volatile uint32_t g_adv_restart_at = 0;   // 0 = no restart pending
 static BleTiming g_timing;
 static uint32_t g_adv_started_ms = 0;
 static bool g_adv_running = false;
-static bool g_adv_slow = false;
+static uint16_t g_adv_units = 0;
 static bool g_quiet = false;
 static bool g_dropping = false;   // quiet asked while phones were connected: they are being dropped
 static char g_name[32];
@@ -95,17 +95,20 @@ static void kickAdvertising() {
   g_adv_restart_at = t ? t : 1;
 }
 
-static void startAdvertising(bool slow) {
+static void startAdvertising(uint16_t units) {
   if (!g_server || g_quiet || g_dropping) return;
   BLEAdvertising* adv = g_server->getAdvertising();
   adv->stop();
-  uint16_t units = (uint16_t)(((slow ? g_timing.adv_slow_ms : g_timing.adv_fast_ms) * 8) / 5);   // 0.625 ms units
   adv->setMinInterval(units);
   adv->setMaxInterval(units);
   adv->start();
   g_adv_running = true;
-  g_adv_slow = slow;
+  g_adv_units = units;
+}
+
+static void restartAdvertising() {
   g_adv_started_ms = millis();
+  startAdvertising(g_timing.advertisingInterval(0));
 }
 
 class PortalBleCallbacks : public BLEServerCallbacks, public BLECharacteristicCallbacks {
@@ -193,21 +196,24 @@ int BlePort::beginAll(BlePort* ports, int n, const char* name, const uint8_t* ma
   addService(BlePort::KISS, RBM_KISS_SERVICE_UUID, RBM_KISS_TX_UUID, RBM_KISS_RX_UUID);
   g_rx_comp = addService(BlePort::COMP, RBM_NUS_SERVICE_UUID, RBM_NUS_TX_UUID, RBM_NUS_RX_UUID);
 
-  // NUS only: the KISS UUID does not fit beside it and the name, and apps find it by discovery.
+  // Nordic UART and the Portal marker identify the device before the scan response.
   BLEAdvertising* adv = g_server->getAdvertising();
-  adv->addServiceUUID(RBM_NUS_SERVICE_UUID);
+  BLEAdvertisementData primary;
+  primary.setFlags(ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT);
+  primary.setCompleteServices(BLEUUID(RBM_NUS_SERVICE_UUID));
+  if (mark && mark_len) primary.setManufacturerData(std::string((const char*)mark, mark_len));
+  adv->setAdvertisementData(primary);
   adv->setScanResponse(true);
   BLEAdvertisementData sr;
   sr.setName(name);
-  if (mark && mark_len) sr.setManufacturerData(std::string((const char*)mark, mark_len));
   adv->setScanResponseData(sr);
-  startAdvertising(false);
+  restartAdvertising();
   return n;
 }
 
 void BlePort::setTiming(const BleTiming& timing) {
   g_timing = timing;
-  if (g_adv_running) startAdvertising(false);
+  if (g_adv_running) restartAdvertising();
   for (int i = 0; i < g_nslots; i++) if (g_slots[i].connected) g_slots[i].params_pending = true;
 }
 
@@ -247,12 +253,11 @@ void BlePort::loopAll() {
   uint32_t t = g_adv_restart_at;
   if (t != 0 && (int32_t)(now - t) >= 0) {
     g_adv_restart_at = 0;
-    if (slot_free) startAdvertising(false);
+    if (slot_free) restartAdvertising();
   }
-  // Fast advertising for a window after boot or a connect/disconnect, then slow (battery mode only).
-  if (!g_quiet && g_adv_running && !g_adv_slow && g_timing.fast_window_ms
-      && (uint32_t)(now - g_adv_started_ms) >= g_timing.fast_window_ms) {
-    startAdvertising(true);
+  if (!g_quiet && g_adv_running) {
+    const uint16_t units = g_timing.advertisingInterval(millis() - g_adv_started_ms);
+    if (units != g_adv_units) startAdvertising(units);
   }
   if (!g_server) return;
   for (int i = 0; i < g_nslots; i++) {

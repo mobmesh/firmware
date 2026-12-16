@@ -107,6 +107,8 @@ Unsolicited frames (sent to every link):
 
 ## Companion clients (Bluetooth)
 
+The primary advertisement carries the Nordic UART service UUID and Portal manufacturer data on ESP32 and nRF52. The scan response carries the device name.
+
 Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal over Bluetooth with no setup. They use the Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`): each write is one MeshCore companion command, answered in one notification (upstream `examples/companion_radio` layouts). This protocol never uses NUS, so an app on the KISS service and a companion app can share one connection (Android shares one link between apps on the same phone). Each Bluetooth slot (one phone) holds at most one companion session. The session starts at APP_START, which copies the identity the MobMesh app on the same connection set with SetCompanionId; it keeps that copy, its own 8 channel slots and its own clock until the connection ends or EndCompanion ends it. A new APP_START on the slot replaces the session. A companion client gets received-packet pushes while its session runs and it has NUS notifications on.
 
 | Command | Reply |
@@ -212,7 +214,7 @@ Ratatosk's portal build adds Reticulum as a third radio network. MobMesh never u
 
 | Setting | Battery (default) | Mains |
 | --- | --- | --- |
-| BLE advertising | 50 ms for 2 min after boot or disconnect, then 250 ms | 50 ms |
+| BLE advertising | 20 ms for 30 s after boot, a connect, a disconnect or a power-mode change, 152.5 ms for 90 s, then 318.75 ms | 20 ms |
 | BLE connection interval requested | 90–150 ms, latency 2 | 15–30 ms, latency 0 |
 | First 10 s of each connection | 15–30 ms, latency 0 (quick setup), then the row above | same |
 | Status light | Set by SetLight; quiet by default: a short blink every 4 s only while no host is connected | Normal mode: on while connected |

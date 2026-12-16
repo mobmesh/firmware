@@ -45,6 +45,8 @@ static volatile uint16_t g_conn[PORTAL_BLE_LINKS];
 static volatile bool g_adv_kick = false;   // a phone came or went: check advertising in loop
 static uint32_t g_next_watchdog = 0;
 static BleTiming g_timing;
+static uint32_t g_adv_started_ms = 0;
+static uint16_t g_adv_units = 0;
 static bool g_quiet = false;
 static volatile uint32_t g_fast_until[PORTAL_BLE_LINKS];   // setup timing until this millis(); 0 = the mode's timing
 
@@ -69,10 +71,16 @@ static void fillConnParams(ble_gap_conn_params_t* p, bool setup = false) {
   p->conn_sup_timeout = CONN_SUP_TIMEOUT;
 }
 
-static void applyAdvTiming() {
-  Bluefruit.Advertising.setInterval((uint16_t)(g_timing.adv_fast_ms * 8 / 5), (uint16_t)(g_timing.adv_slow_ms * 8 / 5));
-  // 0 = stay fast forever (mains mode).
-  Bluefruit.Advertising.setFastTimeout(g_timing.fast_window_ms ? (uint16_t)(g_timing.fast_window_ms / 1000) : 0);
+static void startAdvertising(uint16_t units) {
+  if (Bluefruit.Advertising.isRunning() && !Bluefruit.Advertising.stop()) return;
+  Bluefruit.Advertising.setInterval(units, units);
+  Bluefruit.Advertising.setFastTimeout(0);
+  if (Bluefruit.Advertising.start(0)) g_adv_units = units;
+}
+
+static void restartAdvertising() {
+  g_adv_started_ms = millis();
+  startAdvertising(g_timing.advertisingInterval(0));
 }
 
 static void onConnect(uint16_t conn) {
@@ -183,8 +191,7 @@ int BlePort::beginAll(BlePort* ports, int n, const char* name, const uint8_t* ma
   if (mark && mark_len) Bluefruit.Advertising.addManufacturerData(mark, mark_len);
   Bluefruit.ScanResponse.addName();
   Bluefruit.Advertising.restartOnDisconnect(false);   // loopAll restarts it while a slot is free
-  applyAdvTiming();
-  Bluefruit.Advertising.start(0);   // 0 = advertise until connected
+  restartAdvertising();
 
   g_next_watchdog = millis() + ADV_WATCHDOG_MS;
   return n;
@@ -205,11 +212,7 @@ uint32_t BlePort::powerCycles() { return 0; }
 
 void BlePort::setTiming(const BleTiming& timing) {
   g_timing = timing;
-  applyAdvTiming();
-  if (Bluefruit.Advertising.isRunning()) {
-    Bluefruit.Advertising.stop();
-    g_adv_kick = true;
-  }
+  if (Bluefruit.Advertising.isRunning()) g_adv_kick = true;
   for (int i = 0; i < g_nslots; i++) {
     uint16_t conn = g_conn[i];
     if (conn == BLE_CONN_HANDLE_INVALID || g_fast_until[i]) continue;   // still in setup: relaxes to the new timing later
@@ -237,7 +240,13 @@ void BlePort::loopAll() {
   if (kick || (int32_t)(millis() - g_next_watchdog) >= 0) {
     g_adv_kick = false;
     g_next_watchdog = millis() + ADV_WATCHDOG_MS;
-    if (!g_quiet && connectedCount() < g_nslots && !Bluefruit.Advertising.isRunning()) Bluefruit.Advertising.start(0);
+    if (!g_quiet && connectedCount() < g_nslots && (kick || !Bluefruit.Advertising.isRunning())) {
+      restartAdvertising();
+    }
+  }
+  if (!g_quiet && Bluefruit.Advertising.isRunning()) {
+    const uint16_t units = g_timing.advertisingInterval(millis() - g_adv_started_ms);
+    if (units != g_adv_units) startAdvertising(units);
   }
 }
 

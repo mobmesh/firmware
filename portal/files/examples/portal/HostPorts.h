@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include "core/KissCore.h"
 #include "core/PortalCompanion.h"
+#include "core/BleTiming.h"
 
 #ifndef RBM_BLE_RX_SIZE
 #define RBM_BLE_RX_SIZE 1024
@@ -59,15 +60,6 @@ public:
 // link, NUS carries MeshCore companion commands (PortalCompanion.h). RX arrives in the BLE stack task and goes into the
 // slot's single-producer rings; TX goes to that slot's connection only, as notifications of at most MTU-3 bytes, only
 // while the stack has a free buffer, so loop() never blocks.
-// Advertising and connection timing, chosen by the power mode (PortalPower.h).
-struct BleTiming {
-  uint16_t adv_fast_ms;       // advertising interval right after boot or disconnect
-  uint16_t adv_slow_ms;       // interval after the fast window
-  uint32_t fast_window_ms;    // 0 = stay fast
-  uint16_t conn_min_ms;       // requested connection interval
-  uint16_t conn_max_ms;
-  uint16_t conn_latency;      // connection events the portal may skip
-};
 
 // Each new connection runs at mains timing for this long so its setup round trips are quick, then the mode's timing applies.
 static const uint32_t BLE_SETUP_FAST_MS = 10000;

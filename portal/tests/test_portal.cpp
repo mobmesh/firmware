@@ -10,6 +10,7 @@
 #include "sha256_ref.h"
 #include "RollingBuffer.h"
 #include "TxQueue.h"
+#include "BleTiming.h"
 #include "PortalScan.h"
 #include "PortalCompanion.h"
 #include "ButtonGesture.h"
@@ -814,6 +815,24 @@ static void testRxdc() {
   CHECK(!(p.rxdc_flags & RXDC_FLAG_FEM_OFF) && !(p.rxdc_flags & RXDC_FLAG_TIMEOUT_ON));
 }
 
+static void testBleTiming() {
+  // Battery: 20 ms for 30 s, 152.5 ms to the two-minute mark, then 318.75 ms (0.625 ms units).
+  const BleTiming b = portal::bleTiming(false);
+  CHECK(b.advertisingInterval(0) == 32);
+  CHECK(b.advertisingInterval(29999) == 32);
+  CHECK(b.advertisingInterval(30000) == 244);
+  CHECK(b.advertisingInterval(119999) == 244);
+  CHECK(b.advertisingInterval(120000) == 510);
+  CHECK(b.advertisingInterval(0xFFFFFFFFu) == 510);
+  CHECK(b.conn_min_ms == 90 && b.conn_max_ms == 150 && b.conn_latency == 2);
+  // Mains: 20 ms forever.
+  const BleTiming m = portal::bleTiming(true);
+  CHECK(m.advertisingInterval(0) == 32);
+  CHECK(m.advertisingInterval(120000) == 32);
+  CHECK(m.advertisingInterval(0xFFFFFFFFu) == 32);
+  CHECK(m.conn_min_ms == 15 && m.conn_max_ms == 30 && m.conn_latency == 0);
+}
+
 int main() {
   testRollingBuffer();
   testRouterCommands();
@@ -831,6 +850,7 @@ int main() {
   testLightAndBeep();
   testLinks();
   testRxdc();
+  testBleTiming();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }
