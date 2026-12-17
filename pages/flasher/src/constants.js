@@ -85,6 +85,8 @@ export const NRF52_BOOT_ANNOUNCE_TIMEOUT_MS = 10000;
 // `measured`. Upstream's AGC reset on a T1 occasionally blocks the loop for 6.5 s, stock and
 // MobMesh alike, so a setup command can answer that late on healthy hardware.
 export const NRF52_CLI_COMMAND_TIMEOUT_MS = 10000;
+// `measured`. A Heltec V4.3 answers `sync.* on` 1-3 s late (two-copy settings save), past 5 s on a fresh flash.
+export const ESP32_SETUP_COMMAND_TIMEOUT_MS = 15000;
 export const POST_FLASH_RECONNECT_ATTEMPTS = 20;
 export const POST_FLASH_RECONNECT_DELAY_MS = 500;
 
