@@ -146,7 +146,7 @@ Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal
 In Battery mode the SX1262 sleeps between short listen windows instead of receiving continuously, waking inside each packet's 32-symbol preamble (SF7 / 62.5 kHz: listen ~28 ms, sleep 44.6 ms). Heltec V4, V4 R8, Wireless Tracker V2, T096 and T1, and RAK WisMesh Tag.
 
 - Auto (the default) runs it in Battery mode with none of these holds; Mains keeps continuous receive.
-- Holds (continuous receive while any is set): Mains, frequency scanner running, MediaMesh switching channels, a send in the last 5 s (DATA or a companion channel send), a USB host (ESP32: the cable enumerated by a host; nRF52: the port open; both: USB frames in the last 15 s), Wi-Fi joined and the first 60 s after boot (ESP32 only).
+- Holds (continuous receive while any is set): Mains, frequency scanner running, MediaMesh switching channels, a send in the last 15 s (DATA or a companion send; outlasts a remote CLI reply wait), a USB host (ESP32: the cable enumerated by a host; nRF52: the port open; both: USB frames in the last 15 s), Wi-Fi joined and the first 60 s after boot (ESP32 only).
 - Senders on MeshCore v1.15 or older (16-symbol preamble) can be missed while it runs.
 - Received packets keep their real RSSI and SNR. GetCurrentRssi opens a ~20 ms continuous window first. The noise floor is measured only in continuous windows: after each AGC reset and at least once a minute.
 - FEM gate (capability bit 29; V4, V4 R8, Tracker V2, T096): the LNA is bypassed while the radio sleeps and the CPU waits; FEM power is never switched.

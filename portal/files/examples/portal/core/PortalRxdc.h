@@ -36,7 +36,7 @@ uint8_t rxdcModeFromPrefs(uint8_t saved);
 // Phone transfer: any host DATA frame or companion send holds the duty cycle off for HOLD_MS.
 class TransferHold {
 public:
-  static const uint32_t HOLD_MS = 5000;
+  static const uint32_t HOLD_MS = 15000;   // outlasts the app's 10-15 s remote CLI reply wait
   void note(uint32_t now_ms) { _last = now_ms; _seen = true; }
   bool active(uint32_t now_ms) const { return _seen && (uint32_t)(now_ms - _last) < HOLD_MS; }
 private:

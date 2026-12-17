@@ -731,17 +731,18 @@ static void testRxdc() {
   CHECK(rxdcModeFromPrefs(7) == RXDC_AUTO);
   CHECK(rxdcPowerWanted(9, 0));   // an unknown saved mode reads as auto
 
-  // Transfer hold: 5 s from the last note, never before the first, across a millis wrap.
+  // Transfer hold: 15 s from the last note, never before the first, across a millis wrap.
   TransferHold t;
   CHECK(!t.active(0));
   CHECK(!t.active(123456));
   t.note(1000);
   CHECK(t.active(1000));
-  CHECK(t.active(5999));
-  CHECK(!t.active(6000));
+  CHECK(t.active(15999));
+  CHECK(!t.active(16000));
   t.note(0xFFFFF000UL);
   CHECK(t.active(0x00000100UL));
-  CHECK(!t.active(0x00000388UL));
+  CHECK(t.active(0x00002A97UL));
+  CHECK(!t.active(0x00002A98UL));
 
   // SetRxDutyCycle parsing.
   uint8_t mode = 9, flags = 9;
