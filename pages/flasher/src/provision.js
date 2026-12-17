@@ -7,6 +7,7 @@ import {
   CLI_FIRST_COMMAND_TIMEOUT_MS,
   NRF52_BOOT_ANNOUNCE_TIMEOUT_MS,
   NRF52_CLI_COMMAND_TIMEOUT_MS,
+  ESP32_SETUP_COMMAND_TIMEOUT_MS,
   PORT_DROP_TIMEOUT_MS,
   POST_FLASH_RECONNECT_ATTEMPTS,
   POST_FLASH_RECONNECT_DELAY_MS,
@@ -411,7 +412,7 @@ export async function provisionDevice(state, { preferredPort = null, onStatus, o
       results: await sendProvisionCommands(port, commands, {
         onStatus,
         onProgress,
-        ...(nrf52 ? { commandTimeoutMs: NRF52_CLI_COMMAND_TIMEOUT_MS } : {}),
+        commandTimeoutMs: nrf52 ? NRF52_CLI_COMMAND_TIMEOUT_MS : ESP32_SETUP_COMMAND_TIMEOUT_MS,
       }),
     };
   } catch (error) {
