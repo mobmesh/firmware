@@ -143,6 +143,9 @@ void     modClockSet(uint32_t epoch);
 // upstream's own parser rather than reaching its protected handleGetCmd/handleSetCmd.
 void modCliDispatch(uint32_t sender_timestamp, char* command, char* reply);
 
+// The node's full CLI handler (upstream and every mod), for running one command from inside a mod; defined in main.cpp.
+void modRunCli(uint32_t sender_timestamp, char* command, char* reply);
+
 struct ModPolicyValues {
   uint8_t flood_max;
   uint8_t flood_max_unscoped;

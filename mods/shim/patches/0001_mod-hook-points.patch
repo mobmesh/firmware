@@ -214,7 +214,7 @@ index be7d68e3..c16f869d 100644
    if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {
      telemetry.reset();
 diff --git a/examples/simple_repeater/main.cpp b/examples/simple_repeater/main.cpp
-index cb1a7d69..7f899e57 100644
+index cb1a7d69..0648bd2e 100644
 --- a/examples/simple_repeater/main.cpp
 +++ b/examples/simple_repeater/main.cpp
 @@ -2,6 +2,8 @@
@@ -226,18 +226,19 @@ index cb1a7d69..7f899e57 100644
  
  #ifdef ETHERNET_ENABLED
    #define ETHERNET_CLI_BANNER "MeshCore Repeater CLI"
-@@ -13,6 +15,10 @@ SimpleMeshTables tables;
+@@ -13,6 +15,11 @@ SimpleMeshTables tables;
  
  MyMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);
  
 +// Defined here, not in the generated hook file, which sees neither MyMesh nor the_mesh.
 +void modSendZeroHopAdvert(int delay_millis) { the_mesh.sendSelfAdvertisement(delay_millis, false); }
++void modRunCli(uint32_t sender_timestamp, char* command, char* reply) { the_mesh.handleCommand(sender_timestamp, command, reply); }
 +
 +
  void halt() {
    while (1) ;
  }
-@@ -55,7 +61,7 @@ void setup() {
+@@ -55,7 +62,7 @@ void setup() {
    }
  #endif
  
@@ -246,7 +247,7 @@ index cb1a7d69..7f899e57 100644
      MESH_DEBUG_PRINTLN("Radio init failed!");
      halt();
    }
-@@ -117,7 +123,37 @@ void setup() {
+@@ -117,7 +124,37 @@ void setup() {
    board.onBootComplete();
  }
  
@@ -284,7 +285,7 @@ index cb1a7d69..7f899e57 100644
    // Handle Serial CLI
    int len = strlen(command);
    // `command` must stay NUL-terminated within its bounds. If it ever isn't,
-@@ -200,13 +236,19 @@ void loop() {
+@@ -200,13 +237,19 @@ void loop() {
  #ifdef HAS_EXTERNAL_WATCHDOG
    external_watchdog.loop();
  #endif

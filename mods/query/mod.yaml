@@ -1,0 +1,12 @@
+# Batched, filtered read-only CLI queries (`q`), and `qr` to resend the last reply.
+name: query
+
+env_flags: [WITH_QUERY]
+
+integration:
+  header: helpers/query/QueryIntegration.h
+  hooks:
+    cli:
+      handler: queryHandleCli
+      # Claims only `q ` and `qr`.
+      priority: 160
