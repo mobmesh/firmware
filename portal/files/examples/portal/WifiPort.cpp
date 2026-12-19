@@ -19,6 +19,8 @@ void WifiLink::begin(const char* hostname, const char* ssid, const char* pass, b
     WiFi.mode(WIFI_OFF);
     return;
   }
+  snprintf(_ssid, sizeof(_ssid), "%s", ssid);
+  snprintf(_pass, sizeof(_pass), "%s", pass ? pass : "");
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(_host);
   WiFi.setAutoReconnect(true);
@@ -43,12 +45,15 @@ void WifiLink::loop() {
     if (_mdns) { MDNS.end(); _mdns = false; }
     if ((int32_t)(millis() - _next_retry) >= 0) {
       _next_retry = millis() + WIFI_RETRY_MS;
-      WiFi.reconnect();
+      // A fresh begin, not reconnect(): after battery to mains, reconnect() stayed "joining" until a reboot.
+      WiFi.begin(_ssid, _pass);
     }
     return;
   }
   if (!_mdns && MDNS.begin(_host)) {
     MDNS.addService("mobmesh-portal", "tcp", PORTAL_TCP_PORT);
+    // One TXT item: with none the record carries an empty entry, which Android rejects on every resolve.
+    MDNS.addServiceTxt("mobmesh-portal", "tcp", "v", PORTAL_VERSION);
     _mdns = true;
   }
   WiFiClient c = _server->available();

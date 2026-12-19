@@ -50,6 +50,8 @@ private:
   bool _enabled = false;
   bool _mdns = false;
   char _host[24];
+  char _ssid[33] = "";
+  char _pass[65] = "";
   uint32_t _next_retry = 0;
 };
 #endif
