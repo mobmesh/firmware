@@ -33,6 +33,7 @@ uint32_t RollingBuffer::push(uint8_t port, int8_t snr, int8_t rssi, const uint8_
   while (_size - _used < rec) dropOldest();
   uint8_t hdr[BUF_REC_HDR];
   uint32_t seq = _next_seq++;
+  if (_next_seq == 0) _next_seq = 1;   // 0 means "none": a wrap skips it
   putU32(hdr, seq);
   putU32(hdr + 4, now_epoch);
   putU32(hdr + 8, now_ms);

@@ -18,6 +18,7 @@
 #include "PortalLinks.h"
 #include "PortalRxdc.h"
 #include "PortalPrefs.h"
+#include "RxSeqMap.h"
 #include <cstddef>
 
 static int failures = 0, checks = 0;
@@ -863,7 +864,67 @@ static void testLocation() {
   CHECK(locationEncode(true, 30694356, -88043055, out) == 9 && out[0] == 1 && std::memcmp(out + 1, mobile, 8) == 0);
 }
 
+// A host port that takes everything, for HostMux tests.
+struct SinkPort : rbm::HostPort {
+  uint8_t got[2048]; int n = 0; bool ready = true;
+  int readSome(uint8_t*, int) override { return 0; }
+  int writeSome(const uint8_t* b, int len) override { std::memcpy(got + n, b, len); n += len; return len; }
+  bool isReady() override { return ready; }
+};
+
+static int frameCount(const uint8_t* b, int n) {
+  int frames = 0;
+  for (int i = 1; i < n; i++) if (b[i] == rbm::FEND && b[i - 1] != rbm::FEND) frames++;
+  return frames;
+}
+
+static void testRxSeq() {
+  // Only the link that asked gets RX_SEQ, after DATA and RX_META; others see the stock pair.
+  rbm::HostMux m;
+  SinkPort plain, tagged;
+  int a = m.addLink(&plain), b = m.addLink(&tagged);
+  m.flush(0);
+  m.setRxSeq(b, true);
+  CHECK(!m.rxSeq(a) && m.rxSeq(b));
+  const uint8_t pkt[3] = { 1, 2, 3 }, meta[2] = { 40, (uint8_t)-80 };
+  CHECK(m.broadcastRx(pkt, 3, meta, 0x00, 0x01020304) == 2);
+  m.flush(1);
+  CHECK(frameCount(plain.got, plain.n) == 2);
+  CHECK(frameCount(tagged.got, tagged.n) == 3);
+  const uint8_t tail[8] = { rbm::FEND, 0x06, 0xFA, 0x04, 0x03, 0x02, 0x01, rbm::FEND };
+  CHECK(tagged.n >= 8 && std::memcmp(tagged.got + tagged.n - 8, tail, 8) == 0);
+  // No seq known: the tagged link gets the stock pair too.
+  plain.n = tagged.n = 0;
+  m.broadcastRx(pkt, 3, meta, 0x00, 0);
+  m.flush(2);
+  CHECK(frameCount(tagged.got, tagged.n) == 2);
+  // The setting goes with the link.
+  tagged.ready = false;
+  m.flush(3);
+  tagged.ready = true;
+  m.flush(4);
+  CHECK(!m.rxSeq(b));
+
+  // The seq map: by port and content, oldest first, each taken once.
+  portal::RxSeqMap s;
+  s.note(0, pkt, 3, 7);
+  s.note(0, pkt, 3, 9);
+  s.note(1, pkt, 3, 8);
+  s.note(0, pkt, 3, 0);                      // not buffered: nothing noted
+  CHECK(s.take(1, pkt, 3) == 8);
+  CHECK(s.take(0, pkt, 3) == 7 && s.take(0, pkt, 3) == 9 && s.take(0, pkt, 3) == 0);
+
+  // A wrap skips seq 0, which means "none".
+  static uint8_t mem[200];
+  RollingBuffer r(mem, sizeof(mem));
+  r.clear(0xFFFFFFFFu);
+  CHECK(r.push(0, 0, 0, pkt, 3, 0, 0) == 0xFFFFFFFFu);
+  CHECK(r.push(0, 0, 0, pkt, 3, 0, 0) == 1);
+  CHECK(portal::commandPolicy(portal::CMD_SET_RX_SEQ, true, false) == portal::POLICY_PORTAL);
+}
+
 int main() {
+  testRxSeq();
   testRollingBuffer();
   testRouterCommands();
   testRouterTransmit();

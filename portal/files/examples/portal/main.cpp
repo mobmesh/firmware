@@ -210,7 +210,8 @@ void pollRadioRx() {
     int8_t snr = (int8_t)(radio_driver.getLastSNR() * 4);
     int8_t rssi = (int8_t)radio_driver.getLastRSSI();
     dbg.rx_read++;
-    portal::bufferRecord(modRadioChannelNow(), snr, rssi, rx_buf, (uint16_t)rx_len);
+    uint32_t seq = portal::bufferRecord(modRadioChannelNow(), snr, rssi, rx_buf, (uint16_t)rx_len);
+    host.noteBuffered(modRadioChannelNow(), rx_buf, (uint16_t)rx_len, seq);
     if (modRadioChannelNow() == 1) dbg.rx_ch1++;
     modem->onPacketReceived(snr, rssi, rx_buf, rx_len, modRadioChannelNow());   // KISS port = channel heard on
     if (modRadioChannelNow() == 0) companionOnRx(snr, rssi, rx_buf, rx_len);   // main channel only, like a companion
@@ -791,6 +792,12 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       answer(sub, out, (uint16_t)links.encode(link, millis(), (uint8_t)BlePort::slots(), names, out, sizeof(out)));
       return true;
     }
+    case portal::CMD_SET_RX_SEQ: {   // u8 0 off, 1 on: this link's received packets carry their buffer seq
+      if (len != 1 || data[0] > 1) { fail(len != 1 ? portal::ERR_INVALID_LENGTH : portal::ERR_INVALID_PARAM); return true; }
+      mux.setRxSeq(link, data[0] == 1);
+      ok();
+      return true;
+    }
     case portal::CMD_HELLO: {
       uint8_t e = links.hello(link, data, len);
       if (e) fail(e); else ok();
@@ -1118,6 +1125,7 @@ void setup() {
   if (portalRxdcAvailable()) caps |= portal::CAP_RXDC;
   if (portalRxdcFemAvailable()) caps |= portal::CAP_FEM_GATE;
   caps |= portal::CAP_LOCATION;
+  caps |= portal::CAP_RX_SEQ;
 #ifdef PIN_STATUS_LED
   caps |= portal::CAP_LIGHT;
 #endif

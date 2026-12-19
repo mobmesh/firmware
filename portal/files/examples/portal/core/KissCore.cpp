@@ -95,6 +95,7 @@ int HostMux::addLink(HostPort* port) {
   l.stalled = false;
   l.busy_error_pending = false;
   l.was_ready = false;
+  l.rx_seq = false;
   memset(&l.stats, 0, sizeof(l.stats));
   return _count++;
 }
@@ -134,7 +135,7 @@ bool HostMux::sendHwTo(int li, uint8_t sub, const uint8_t* data, uint16_t len) {
   return pushEncoded(li, kissEncodeHw(sub, data, len, _scratch, sizeof(_scratch)));
 }
 
-int HostMux::broadcastRx(const uint8_t* pkt, uint16_t len, const uint8_t* meta2, uint8_t type) {
+int HostMux::broadcastRx(const uint8_t* pkt, uint16_t len, const uint8_t* meta2, uint8_t type, uint32_t seq) {
   uint16_t dlen = kissEncode(type, pkt, len, _scratch, sizeof(_scratch));
   if (dlen == 0) return 0;
   uint16_t mlen = 0;
@@ -142,16 +143,22 @@ int HostMux::broadcastRx(const uint8_t* pkt, uint16_t len, const uint8_t* meta2,
     mlen = kissEncodeHw(0xF9, meta2, 2, _scratch + dlen, (uint16_t)(sizeof(_scratch) - dlen));
     if (mlen == 0) return 0;
   }
-  uint16_t total = (uint16_t)(dlen + mlen);
+  uint16_t slen = 0;
+  if (seq) {
+    uint8_t s[4] = { (uint8_t)seq, (uint8_t)(seq >> 8), (uint8_t)(seq >> 16), (uint8_t)(seq >> 24) };
+    slen = kissEncodeHw(0xFA, s, 4, _scratch + dlen + mlen, (uint16_t)(sizeof(_scratch) - dlen - mlen));
+  }
   int delivered = 0;
   for (int li = 0; li < _count; li++) {
     Link& l = _links[li];
+    bool tagged = l.rx_seq && slen;
+    uint16_t total = (uint16_t)(dlen + mlen + (tagged ? slen : 0));
     if (!l.port->isReady() || l.out.freeSpace() < total) {
       l.stats.rx_skipped++;
       continue;
     }
     l.out.push(_scratch, total);   // cannot fail: room checked
-    l.stats.frames_out += meta2 ? 2 : 1;
+    l.stats.frames_out += (meta2 ? 2 : 1) + (tagged ? 1 : 0);
     delivered++;
   }
   return delivered;
@@ -168,6 +175,7 @@ void HostMux::flush(uint32_t now_ms) {
         l.dec.reset();
         l.busy_error_pending = false;
         l.stalled = false;
+        l.rx_seq = false;
       }
       l.was_ready = false;
       continue;

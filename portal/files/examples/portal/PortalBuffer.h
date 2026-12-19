@@ -10,6 +10,6 @@ RollingBuffer& buffer();
 uint32_t bufferEpoch();                   // wall clock from SetTime, 0 until set
 void bufferSetEpoch(uint32_t epoch);
 void bufferLoop(bool battery);            // flushes unsaved records in batches
-void bufferRecord(uint8_t port, int8_t snr, int8_t rssi, const uint8_t* pkt, uint16_t len);
+uint32_t bufferRecord(uint8_t port, int8_t snr, int8_t rssi, const uint8_t* pkt, uint16_t len);   // its seq, 0 when not buffered
 
 }  // namespace portal

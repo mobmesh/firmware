@@ -174,6 +174,7 @@ class HostMux {
     bool stalled;
     bool busy_error_pending;
     bool was_ready;
+    bool rx_seq;   // SetRxSeq: received packets carry their buffer seq (RX_SEQ after RX_META)
     LinkStats stats;
   };
   Link _links[RBM_MAX_LINKS];
@@ -207,7 +208,12 @@ public:
   // SetHardware RX_META frame (sub 0xF9, 2 bytes) right after it. A link gets
   // both or nothing. Returns number of links that got it. `type` is the KISS
   // type byte of the DATA frame: 0x00 = port 0 (network A), 0x10 = port 1 (B).
-  int broadcastRx(const uint8_t* pkt, uint16_t len, const uint8_t* meta2, uint8_t type = 0x00);
+  // A link that turned on SetRxSeq also gets RX_SEQ (sub 0xFA, seq u32) after them when seq is not 0.
+  int broadcastRx(const uint8_t* pkt, uint16_t len, const uint8_t* meta2, uint8_t type = 0x00, uint32_t seq = 0);
+
+  // SetRxSeq for one link; cleared when the link goes away.
+  void setRxSeq(int li, bool on) { if (li >= 0 && li < _count) _links[li].rx_seq = on; }
+  bool rxSeq(int li) const { return li >= 0 && li < _count && _links[li].rx_seq; }
 
   // Pushes queued output to the ports; detects stalls.
   void flush(uint32_t now_ms);
@@ -227,8 +233,8 @@ public:
   const LinkStats& stats(int li) const { return _links[li].stats; }
   bool stalled(int li) const { return _links[li].stalled; }
 
-  // Worst-case bytes for a 255-byte radio packet + RX_META, fully escaped.
-  static uint16_t worstRxPair() { return (uint16_t)(2 + 2 * (1 + 255) + 2 + 2 * (2 + 2)); }
+  // Worst-case bytes for a 255-byte radio packet + RX_META + RX_SEQ, fully escaped.
+  static uint16_t worstRxPair() { return (uint16_t)(2 + 2 * (1 + 255) + 2 + 2 * (2 + 2) + 2 + 2 * (2 + 4)); }
 };
 
 /* ------------------------------------------------------------ rx store */

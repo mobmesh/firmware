@@ -20,7 +20,7 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked) {
     case CMD_GET_POWER_MODE: case CMD_GET_PORTAL_INFO: case 0x6E:
     case CMD_GET_BUFFER_INFO: case CMD_READ_BUFFER: case CMD_SET_TIME: case CMD_FACTORY_RESET: case CMD_STOP_SCAN: case CMD_GET_COMPANION_ID: case CMD_SET_COMPANION_ID:
     case CMD_USB_CLAIM: case CMD_BEEP: case CMD_GET_LIGHT: case CMD_GET_LINKS: case CMD_HELLO: case CMD_END_COMPANION: case CMD_GET_RXDC:
-    case CMD_GET_LOCATION:
+    case CMD_GET_LOCATION: case CMD_SET_RX_SEQ:
       return POLICY_PORTAL;
     default:
       return POLICY_UPSTREAM;

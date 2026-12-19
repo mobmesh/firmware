@@ -111,8 +111,8 @@ void bufferSetEpoch(uint32_t epoch) {
   epoch_set_ms = millis();
 }
 
-void bufferRecord(uint8_t port, int8_t snr, int8_t rssi, const uint8_t* pkt, uint16_t len) {
-  if (ring) ring->push(port, snr, rssi, pkt, len, millis(), bufferEpoch());
+uint32_t bufferRecord(uint8_t port, int8_t snr, int8_t rssi, const uint8_t* pkt, uint16_t len) {
+  return ring ? ring->push(port, snr, rssi, pkt, len, millis(), bufferEpoch()) : 0;
 }
 
 static void flush() {

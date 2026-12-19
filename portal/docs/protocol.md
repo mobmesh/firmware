@@ -14,7 +14,7 @@ A portal speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, 
 
 - USB hosts open the port with DTR on and RTS off: an ESP32-S3 resets on some RTS changes.
 - Replies go to the link that sent the request.
-- Received radio packets (DATA, then RX_META) go to every connected link.
+- Received radio packets (DATA, then RX_META) go to every connected link; a link that turned on SetRxSeq also gets RX_SEQ after them.
 
 ## Removed upstream commands
 
@@ -55,6 +55,7 @@ GetCapabilities (0x1B) adds:
 | 28 | RX duty cycle: SetRxDutyCycle and GetRxDutyCycle (0.2.23+) |
 | 29 | FEM gate: the LNA is bypassed while the duty-cycled radio sleeps (0.2.23+) |
 | 30 | Location: SetLocation and GetLocation (0.2.32+) |
+| 31 | Received-packet seq: SetRxSeq and RX_SEQ (0.2.34+) |
 
 ## MobMesh commands (0x60–0x6F)
 
@@ -190,6 +191,12 @@ Ratatosk's portal build adds Reticulum as a third radio network. MobMesh never u
 - Unlock: GetChallenge, then Unlock with the first 16 bytes of `HMAC-SHA256(K, nonce)`. Each nonce allows one try. The unlock lasts until the link disconnects.
 - A wrong proof doubles a per-link wait, from 0.5 s up to 30 s.
 - Recovery: an empty SetOwner over USB, or press the board's button 3 times quickly and hold the third press 10 s. On boards without a power switch (T1000-E, WisMesh Tag) a 3 s hold powers the portal off; the next press turns it on.
+
+## Received-packet seq (0.2.34+, capability bit 31)
+
+- **0x40 SetRxSeq** `[u8 0 off, 1 on]` → OK, or ERROR 0x01 (length), 0x02 (value). Per link, cleared when the link goes. Open to every link.
+- With it on, each received packet's DATA and RX_META are followed by **RX_SEQ**: SetHardware sub 0xFA, the packet's rolling-buffer seq u32. Sent only when the packet was buffered; a link gets all three frames or none.
+- A client that sees a seq jump reads the gap with ReadBuffer; between packets it needs no buffer polls. Compare seqs with signed 32-bit difference; seq 0 is never used.
 
 ## Rolling buffer
 

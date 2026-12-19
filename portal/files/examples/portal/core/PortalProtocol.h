@@ -8,8 +8,9 @@
 
 namespace portal {
 
-// MobMesh SetHardware blocks 0x50-0x5D and 0x60-0x6F; answers are code | 0x80. 0x58-0x5A are in PortalLinks.h.
+// MobMesh SetHardware blocks 0x40-0x4F and 0x50-0x6F; answers are code | 0x80. 0x58-0x5A are in PortalLinks.h.
 enum : uint8_t {
+  CMD_SET_RX_SEQ       = 0x40,
   CMD_START_SCAN       = 0x50,
   CMD_STOP_SCAN        = 0x51,
   CMD_SET_COMPANION_ID = 0x52,
@@ -59,6 +60,7 @@ enum : uint32_t {
   CAP_RXDC      = 1UL << 28,   // RX duty cycle: SetRxDutyCycle and GetRxDutyCycle (0.2.23+)
   CAP_FEM_GATE  = 1UL << 29,   // LNA bypassed while the duty-cycled radio sleeps (0.2.23+)
   CAP_LOCATION  = 1UL << 30,   // SetLocation and GetLocation (0.2.32+)
+  CAP_RX_SEQ    = 1UL << 31,   // SetRxSeq: received packets carry their buffer seq (0.2.34+)
 };
 
 static const uint8_t PORTAL_PROTOCOL_VERSION = 1;

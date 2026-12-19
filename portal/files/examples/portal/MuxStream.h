@@ -13,6 +13,7 @@
 #include "core/KissCore.h"
 #include "core/ReplyRouter.h"
 #include "core/TxQueue.h"
+#include "core/RxSeqMap.h"
 
 class MuxStream : public Stream {
   rbm::HostMux& _mux;
@@ -25,6 +26,9 @@ class MuxStream : public Stream {
   uint8_t _pending[rbm::MAX_FRAME];   // DATA frame waiting for its RX_META
   uint16_t _pending_len = 0;
   int _current_link = -1;             // link of the frame KissModem is reading now
+  portal::RxSeqMap _seqs;              // buffer seq of recently heard packets, for RX_SEQ
+
+  uint32_t pendingSeq() { return _seqs.take((uint8_t)(_pending[0] >> 4), _pending + 1, (uint16_t)(_pending_len - 1)); }
 
   void feed(int li, const uint8_t* f, uint16_t n) {
     _current_link = li;
@@ -77,7 +81,7 @@ class MuxStream : public Stream {
       return;
     }
     if (cmd == portal::KISS_TYPE_SETHW && n == 4 && f[1] == portal::HW_SUB_RX_META && _pending_len) {
-      _mux.broadcastRx(_pending + 1, (uint16_t)(_pending_len - 1), f + 2, _pending[0]);
+      _mux.broadcastRx(_pending + 1, (uint16_t)(_pending_len - 1), f + 2, _pending[0], pendingSeq());
       _pending_len = 0;
       return;
     }
@@ -99,9 +103,12 @@ public:
   // A received packet sent without RX_META (signal reports off) goes out here.
   void flushPending() {
     if (!_pending_len) return;
-    _mux.broadcastRx(_pending + 1, (uint16_t)(_pending_len - 1), nullptr, _pending[0]);
+    _mux.broadcastRx(_pending + 1, (uint16_t)(_pending_len - 1), nullptr, _pending[0], pendingSeq());
     _pending_len = 0;
   }
+
+  // A heard packet was buffered as seq; its live push carries it to links with SetRxSeq on.
+  void noteBuffered(uint8_t port, const uint8_t* pkt, uint16_t len, uint32_t seq) { _seqs.note(port, pkt, len, seq); }
 
   int available() override { return fillInput() ? (int)(_in_len - _in_pos) : 0; }
   int read() override { return fillInput() ? _in[_in_pos++] : -1; }
