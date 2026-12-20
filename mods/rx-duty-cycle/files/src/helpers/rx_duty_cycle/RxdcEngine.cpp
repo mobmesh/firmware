@@ -62,8 +62,8 @@ int16_t RxdcEngine::loop(RxdcRadio& r, uint32_t now_ms) {
   _restart = false;
   // A reader on another task asked for a window: radio switching stays on this task.
   if (_pause_req && !_paused) {
-    if (_armed) openPause(r, now_ms);
-    else _pause_req = false;
+    if (!_armed) _pause_req = false;
+    else if (!r.pending()) openPause(r, now_ms);
   }
   // Power saving or the mode changed: the next receive start picks the new state.
   if (wanted() != _active) {
@@ -121,7 +121,7 @@ int16_t RxdcEngine::pauseState(uint32_t now_ms) {
 }
 
 void RxdcEngine::pauseNow(RxdcRadio& r, uint32_t now_ms) {
-  if (_armed && !_paused) openPause(r, now_ms);
+  if (_armed && !_paused && !r.pending()) openPause(r, now_ms);
 }
 
 void RxdcEngine::resume() {
@@ -132,6 +132,8 @@ void RxdcEngine::resume() {
 void RxdcEngine::resumeNow(RxdcRadio& r, uint32_t now_ms) {
   _pause_req = false;
   if (!_paused) return;
+  // A packet waiting to be read: the loop's restart closes the window, after the wrapper has read it.
+  if (r.pending()) { _pause_done = true; return; }
   _paused = _pause_done = false;
   start(r, now_ms);
 }

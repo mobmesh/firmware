@@ -83,6 +83,9 @@ public:
     r->writeRegister(RADIOLIB_SX126X_REG_EVENT_MASK, &ev, 1);
   }
   bool busy() override { return digitalRead(RXDC_BUSY_PIN) == HIGH; }
+  bool pending() override {
+    return (r->getIrqFlags() & (RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID)) != 0;
+  }
   uint8_t sf() override { return r->spreadingFactor; }
   float bw() override { return r->bandwidthKhz; }
   uint32_t transitionUs() override { return r->tcxoDelay + 1000; }

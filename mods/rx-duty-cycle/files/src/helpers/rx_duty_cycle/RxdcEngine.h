@@ -22,6 +22,7 @@ public:
   virtual int16_t continuous() = 0;
   virtual void stop() = 0;                                      // standby, sleep timer stopped and its event cleared
   virtual bool busy() = 0;                                      // BUSY pin: high through the sleep phase
+  virtual bool pending() = 0;                                   // a packet waits to be read or is arriving: switching now would clear its CRC flag
   virtual uint8_t sf() = 0;
   virtual float bw() = 0;
   virtual uint32_t transitionUs() = 0;                          // TCXO delay + 1000, as RadioLib subtracts it

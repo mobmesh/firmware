@@ -12,6 +12,8 @@ public:
   int16_t continuous() override { conts++; return 0; }
   void stop() override { stops++; }
   bool busy() override { return busy_pin; }
+  bool pending_ = false;
+  bool pending() override { return pending_; }
   uint8_t sf() override { return sf_; }
   float bw() override { return 62.5f; }
   uint32_t transitionUs() override { return 6000; }
@@ -85,6 +87,23 @@ int main() {
   CHECK(e.state() == RXDC_S_PAUSED && e.pauseState(t + 2) == 1 && e.pauseState(t + 2 + RXDC_CALIB_SETTLE_MS) == 0);
   e.resumeNow(r, t + 30);
   CHECK(r.arms == arms + 1 && e.state() == RXDC_S_ARMED && !e.busyHold());
+  // A packet waiting to be read or arriving: no window opens over it, and none closes over it.
+  t += 40;
+  conts = r.conts;
+  r.pending_ = true;
+  e.pauseState(t);
+  CHECK(e.loop(r, t + 1) == 0 && r.conts == conts && e.state() != RXDC_S_PAUSED);
+  e.pauseNow(r, t + 2);
+  CHECK(r.conts == conts && e.state() != RXDC_S_PAUSED);
+  r.pending_ = false;
+  CHECK(e.loop(r, t + 3) == 0 && r.conts == conts + 1 && e.state() == RXDC_S_PAUSED);
+  arms = r.arms;
+  r.pending_ = true;
+  e.resumeNow(r, t + 30);
+  CHECK(r.arms == arms && e.state() == RXDC_S_PAUSED);
+  r.pending_ = false;
+  CHECK((e.loop(r, t + 31) & RXDC_RESTART));
+  CHECK(e.start(r, t + 32) == 0 && r.arms == arms + 1 && e.state() == RXDC_S_ARMED);
   // Not duty-cycling: read straight away, no window.
   e.setMode(RXDC_MODE_OFF);
   e.loop(r, t + 40);
