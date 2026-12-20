@@ -456,7 +456,7 @@ index fbfbf52e..76ac6291 100644
    if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
      acl.save(_fs, MyMesh::saveFilter);
 diff --git a/examples/simple_room_server/main.cpp b/examples/simple_room_server/main.cpp
-index dad05bba..323a251a 100644
+index dad05bba..6f6c8668 100644
 --- a/examples/simple_room_server/main.cpp
 +++ b/examples/simple_room_server/main.cpp
 @@ -2,6 +2,7 @@
@@ -467,18 +467,19 @@ index dad05bba..323a251a 100644
  
  #ifdef ETHERNET_ENABLED
    #define ETHERNET_CLI_BANNER "MeshCore Room Server CLI"
-@@ -12,6 +13,10 @@ StdRNG fast_rng;
+@@ -12,6 +13,11 @@ StdRNG fast_rng;
  SimpleMeshTables tables;
  MyMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);
  
 +// Defined here, not in the generated hook file, which sees neither MyMesh nor the_mesh.
 +void modSendZeroHopAdvert(int delay_millis) { the_mesh.sendSelfAdvertisement(delay_millis, false); }
++void modRunCli(uint32_t sender_timestamp, char* command, char* reply) { the_mesh.handleCommand(sender_timestamp, command, reply); }
 +
 +
  void halt() {
    while (1) ;
  }
-@@ -40,7 +45,7 @@ void setup() {
+@@ -40,7 +46,7 @@ void setup() {
    }
  #endif
  
@@ -487,7 +488,7 @@ index dad05bba..323a251a 100644
  
    fast_rng.begin(radio_driver.getRngSeed());
  
-@@ -98,7 +103,37 @@ void setup() {
+@@ -98,7 +104,37 @@ void setup() {
    board.onBootComplete();
  }
  

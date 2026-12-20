@@ -29,7 +29,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-UDISPLAY_CLASS"
@@ -66,7 +67,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -105,7 +107,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -142,7 +145,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -181,7 +185,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -218,7 +223,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -257,7 +263,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-UDISPLAY_CLASS",
@@ -295,7 +302,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -334,7 +342,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -371,7 +380,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -410,7 +420,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -447,7 +458,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -486,7 +498,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -523,7 +536,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -562,7 +576,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -599,7 +614,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -636,7 +652,8 @@
         "sync-settings",
         "flood-gate",
         "diag-reports",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -671,7 +688,8 @@
         "timing-safety",
         "try-settings",
         "sync-settings",
-        "direct-retry"
+        "direct-retry",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -709,7 +727,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -749,7 +768,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -789,7 +809,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -829,7 +850,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -869,7 +891,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -909,7 +932,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -949,7 +973,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -989,7 +1014,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [
         "-DRXDC_DEFAULT_AUTO=0"
@@ -1029,7 +1055,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
@@ -1068,7 +1095,8 @@
         "diag-reports",
         "direct-retry",
         "rx-duty-cycle",
-        "media-mesh"
+        "media-mesh",
+        "query"
       ],
       "build_flags_append": [],
       "qemu_boot_check": true,
