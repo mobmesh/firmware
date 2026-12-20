@@ -6,7 +6,7 @@
 #include <string.h>
 
 static const char* const READS[] = {
-  "ver", "board", "clock", "region", "powersaving", "tryset", "diag", "sinkhole stats", "sinkhole advert", "sinkhole list",
+  "ver", "board", "clock", "region", "powersaving", "powersaving auto", "powersaving safe", "tryset", "diag", "sinkhole stats", "sinkhole advert", "sinkhole list",
   "sync.region", "sync.region publish.status", "sync.radio publish.status", "sync.time publish.status", "sync.policy publish.status",
   "stats-core", "stats-radio", "stats-packets", "power",
 };

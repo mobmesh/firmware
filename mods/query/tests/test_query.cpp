@@ -60,6 +60,10 @@ int main() {
   expect("allow stats-radio", queryAllowed("stats-radio") ? "y" : "n", "y");
   expect("allow stats-packets", queryAllowed("stats-packets") ? "y" : "n", "y");
   expect("allow power", queryAllowed("power") ? "y" : "n", "y");
+  expect("allow powersaving auto", queryAllowed("powersaving auto") ? "y" : "n", "y");
+  expect("allow powersaving safe", queryAllowed("powersaving safe") ? "y" : "n", "y");
+  expect("refuse powersaving safe on", queryAllowed("powersaving safe on") ? "y" : "n", "n");
+  expect("refuse powersaving auto on", queryAllowed("powersaving auto on") ? "y" : "n", "n");
   expect("refuse sinkhole add", queryAllowed("sinkhole add 1") ? "y" : "n", "n");
 
   printf(failures ? "%d failed\n" : "all passed\n", failures);
