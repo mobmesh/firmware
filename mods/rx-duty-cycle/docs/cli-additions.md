@@ -32,6 +32,8 @@ get radio.rxdc
 | `> <mode>, continuous (arming failed), err <code>` | Three arms in a row failed; continuous until the mode or radio settings change |
 | `> off` | Mode is off |
 
+While the state is `armed`, `calibrating` or `paused for a reading` the scheduled AGC reset (`agc.reset.interval`) is paused and the receiver recalibrates every 30 minutes or on a 5 °C CPU temperature move instead; [`get radio.recal`](../../core/docs/cli-additions.md#radiorecal) counts them.
+
 ## set radio.rxdc
 
 ```text

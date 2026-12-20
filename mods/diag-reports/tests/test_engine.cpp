@@ -260,6 +260,36 @@ int main() {
   CAUSE_IS(CAUSE_GUARD_OFF);
   HAS("Guard    \U0001F534 3 Freezes, AGC Off");
   HAS("See: set agc.reset.interval 16");
+  // The same while rx duty cycle is engaged: the interval is paused, so turning it on is no fix; reboot or look at the duty cycle.
+  rig.healthy();
+  rig.freezes(14, 3);
+  rig.in.agc_interval = 0;
+  rig.in.rxdc_engaged = true;
+  rig.run();
+  CAUSE_IS(CAUSE_GUARD_OFF);
+  HAS("freezes, duty cycle");
+  HAS("See: get radio.rxdc");
+  HAS_NOT("agc.reset.interval");
+  HAS_NOT("turn the AGC reset on");
+  checkShape("freezes, duty cycle");
+  rig.healthy();
+  rig.in.agc_interval = 0;
+  rig.in.rxdc_engaged = true;
+  rig.in.guard_on = false;
+  rig.run();
+  CAUSE_IS(CAUSE_GUARD_OFF);
+  HAS("unprotected, duty cycle");
+  HAS("See: get radio.rxdc");
+  HAS_NOT("agc.reset.interval");
+  checkShape("guard off, duty cycle");
+  // Continuous receive keeps the advice.
+  rig.healthy();
+  rig.freezes(14, 3);
+  rig.in.agc_interval = 0;
+  rig.in.rxdc_engaged = false;
+  rig.run();
+  HAS("See: set agc.reset.interval 16");
+  HAS_NOT("get radio.rxdc");
   // Guard bit lost with the AGC reset off, no freeze yet.
   rig.healthy();
   rig.in.agc_interval = 0;

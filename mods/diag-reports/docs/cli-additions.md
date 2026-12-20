@@ -55,9 +55,9 @@ diag radio
 | `🟢 No Freezes` | All clear |
 | `🟡 Off 2x, restored` | The lock-up protection bit was found cleared; the AGC reset restored it. The `Off` lines appear on every SX1262 board, whose build sets the bit; on other radios it is off by design and only freezes are judged |
 | `🔴 Off, not restored` | The bit is still cleared with the AGC reset running; summary `guard off, not restored`, fix: reboot |
-| `🟡 3 Freezes, Cleared` | The receiver froze; each freeze lasted up to one AGC reset interval |
+| `🟡 3 Freezes, Cleared` | The receiver froze; each freeze lasted up to one AGC reset interval, or up to 30 minutes while rx duty cycle is engaged and the interval waits |
 | `🔴 3 Freezes, blocker` | Freezes, with a strong signal found beside the channel |
-| `🔴 3 Freezes, AGC Off` | Freezes with nothing to clear them |
+| `🔴 3 Freezes, AGC Off` | Freezes with nothing to clear them; with rx duty cycle engaged the fix is a reboot or `get radio.rxdc`, since the interval is paused there |
 | `🔴 Off, AGC Off` | Unprotected and never restored |
 | `🔴 Frozen Now` | Frozen at this moment |
 

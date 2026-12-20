@@ -85,6 +85,8 @@ enum ModRxEvent {
   MOD_RX_SLEEP,                        // the CPU is about to enter light sleep (radio nullptr)
   MOD_RX_WAKE,                         // the CPU is back from light sleep (radio nullptr)
   MOD_RX_ARMED,                        // 1 while the owner holds the radio in its own receive mode
+  MOD_RX_AGC_PAUSED,                   // 1 while the scheduled AGC reset waits for the owner's own recalibration; 0 with no owner
+  MOD_RX_DONE_GATE,                    // 1 while a wake may be a timeout or header error: a packet read then needs RX done; 0 with no owner
 };
 enum { MOD_RX_PASS = 1, MOD_RX_RESTART = 1, MOD_RX_FRESH_FLOOR = 2 };
 int16_t modRxMode(ModRxEvent event, PhysicalLayer* radio);
@@ -134,6 +136,17 @@ bool  modRadioRawStartReceive();
 float modRadioRawRssi();
 void  modRadioSetParams(float freq, float bw, uint8_t sf, uint8_t cr);
 void  modRadioResetAgc();
+// The wrapper's receive state, as upstream's RadioLibWrappers.cpp defines it; the restart rules are core's.
+enum { MOD_RXS_IDLE = 0, MOD_RXS_RX = 1, MOD_RXS_TX_WAIT = 3, MOD_RXS_INT_READY = 16 };
+uint8_t modRadioRxState();
+void    modRadioRxToIdle();                // clears the receive state, keeping a flag the interrupt just set
+void    modRadioRxStart();                 // the wrapper's own receive start
+bool    modRadioRxArriving();              // upstream's isReceivingPacket()
+void    modRadioRxMarkReady();             // sets the packet-ready flag a missed interrupt never set
+void    modRadioToIdle();                  // core: resetAGC's state change, atomic against the interrupt
+void    modRadioRestartPoll(bool requested);   // core: the wrapper loop's guarded restart; requested is MOD_RX_RESTART; a packet finishing in the sub-ms claim-to-startReceive window is lost, as upstream's restart loses it
+bool    modRadioRxDone();                  // core: the wrapper's read gate; false when the wake had no RX done (a timeout or header error), true wherever the owner sets no gate
+bool    modRadioRxBusy();                  // core: a received packet is unread (flag set, or listening with DIO1 high); isReceiving() reports it before any scan
 // SX126x AGC lock-up guard: register 0x08B5 (bit 0 = protection on) and the two bytes at 0x08BF (08 12 = receiver locked); false elsewhere.
 bool  modRadioGuardRead(uint8_t* guard, uint8_t state[2]);
 uint16_t modRadioIrqPeek();                // main-channel SX126x IRQ flags since the last peek, live ones not cleared; 0 on other radios
@@ -201,6 +214,7 @@ bool     modRadioRawUlpMask();                 // the ULP's IRQ map, set once be
 void     modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble);   // RadioLib follows a ULP retune
 bool     modRadioRawGuardRestore();            // sets the AGC lock-up guard bit again; true when it had been cleared
 uint16_t modRadioRawIrqFlags();
+enum { MOD_IRQ_RX_DONE = 0x0002 };         // SX126x IRQ bit positions, as modRadioRawIrqFlags reports them (LR11x0 is mapped to match)
 bool     modRadioRawPacketWaiting();           // DIO1 high, without an SPI read
 bool     modRadioRawIsReceiving();             // a packet is arriving now
 bool     modRadioInRecvMode();

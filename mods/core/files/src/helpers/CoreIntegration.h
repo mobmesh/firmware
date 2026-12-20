@@ -20,6 +20,17 @@ const ModBindings* modBindings();
 uint32_t modCliStamp(uint32_t sender_timestamp);
 
 bool coreRadioRssiNow(float* out);
+// Nest-safe critical section: ESP32 spinlock (both cores), nRF52 PRIMASK; hand the saved value back to restore.
+uint32_t coreIrqSave();
+void coreIrqRestore(uint32_t saved);
+struct CoreIrqLock {
+  uint32_t saved;
+  CoreIrqLock() : saved(coreIrqSave()) {}
+  ~CoreIrqLock() { coreIrqRestore(saved); }
+};
+bool coreRestartCli(char* command, char* reply);   // get radio.missed, get radio.recal, get radio.rxto
+bool coreRadioRecalRx();   // one AGC reset, only on a listening, idle receiver; false = refused, nothing changed
+bool coreRadioRestartRx(bool retry);   // guarded receive restart; false = refused, nothing changed; retry keeps it queued for the loop
 void coreRadioScanEnter(float bw);
 float coreRadioScanRead(float mhz);
 void coreRadioScanLeave(float freq, float bw, uint8_t sf, uint8_t cr);

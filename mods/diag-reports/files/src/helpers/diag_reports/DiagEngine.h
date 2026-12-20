@@ -70,6 +70,7 @@ struct EngineInput {
   uint32_t recv, errors;               // last 24 h when the noise watch has counts, else since boot
   uint32_t air_s;
   uint8_t agc_interval;                // AGC reset interval as configured; 0 = off
+  bool rxdc_engaged;                   // rx duty cycle is armed, calibrating or paused: the interval waits and a 30-minute recalibration runs instead
   bool guard_known, guard_on, frozen_now;   // the live register read
   uint8_t auto_state;
   uint16_t pause_min;

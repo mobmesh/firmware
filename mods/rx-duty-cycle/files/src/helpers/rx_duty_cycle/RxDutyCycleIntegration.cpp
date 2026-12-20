@@ -5,6 +5,7 @@
 #include <string.h>
 #include <helpers/ModFS.h>
 #include <helpers/CoreIntegration.h>
+#include <helpers/ModTemperature.h>
 #include <helpers/ConfigSerializer.h>
 #include <helpers/rx_duty_cycle/RxdcEngine.h>
 
@@ -24,6 +25,9 @@
 // The task the radio wrapper runs on; mods' loop task asks it for windows rather than touching the radio.
 static TaskHandle_t radio_task;
 static bool onRadioTask() { return radio_task != nullptr && xTaskGetCurrentTaskHandle() == radio_task; }
+
+// The last receive start used the duty-cycle interrupt mask, so a wake can be a timeout; a plain receive start clears it.
+static bool mask_dirty;
 
 // The SX1262 as the engine sees it; the wrapper hands its radio in with every event.
 // Upstream boards name the radio's BUSY pin either way.
@@ -50,10 +54,15 @@ public:
     }
     keepThroughSleep();
     // The preamble flag is reported as upstream's continuous receive does, so listen-before-talk sees a packet starting.
+    // DIO1 also reports a receive timeout and a header error, so the driver restarts receive instead of leaving the radio idle; continuous receive keeps RX done alone.
+    mask_dirty = true;
     return r->startReceiveDutyCycle(rx_us, sleep_us, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED),
-                                    RADIOLIB_IRQ_RX_DEFAULT_MASK);
+                                    RADIOLIB_IRQ_RX_DEFAULT_MASK | (1UL << RADIOLIB_IRQ_TIMEOUT) | (1UL << RADIOLIB_IRQ_HEADER_ERR));
   }
-  int16_t continuous() override { return ((PhysicalLayer*)r)->startReceive(); }
+  int16_t continuous() override {
+    mask_dirty = false;
+    return ((PhysicalLayer*)r)->startReceive();
+  }
 
   // Every duty-cycle sleep is a warm sleep: registers off the retention list come back at their defaults.
   // The AGC lock-up guard (0x08B5 bit 0) is one of them, so it joins the RX gain register (0x08AC) on the list.
@@ -83,9 +92,9 @@ public:
     r->writeRegister(RADIOLIB_SX126X_REG_EVENT_MASK, &ev, 1);
   }
   bool busy() override { return digitalRead(RXDC_BUSY_PIN) == HIGH; }
-  bool pending() override {
-    return (r->getIrqFlags() & (RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_HEADER_VALID)) != 0;
-  }
+  bool restart(bool retry) override { return coreRadioRestartRx(retry); }
+  bool recalibrate() override;
+  float temperatureC() override { return modMcuTemperature(); }
   uint8_t sf() override { return r->spreadingFactor; }
   float bw() override { return r->bandwidthKhz; }
   uint32_t transitionUs() override { return r->tcxoDelay + 1000; }
@@ -93,13 +102,12 @@ public:
 private:
   bool timeout_set = false;
 
+  // Zero clears both the symbol count and the 96-symbol sync timeout (mantissa 12, exponent 1) that rides with it; the first error wins, so a failed clear is retried.
   int16_t setSymbolTimeout(uint8_t symbols) {
-    const int16_t err = r->getMod()->SPIwriteStream(RADIOLIB_SX126X_CMD_SET_LORA_SYMB_NUM_TIMEOUT,
-                                                    &symbols, 1);
-    if (err != RADIOLIB_ERR_NONE || symbols == 0) return err;
-    // The 96-symbol sync timeout encodes mantissa 12 and exponent 1.
-    const uint8_t sync_timeout = 0x61;
-    return r->writeRegister(RADIOLIB_SX126X_REG_LORA_SYNC_TIMEOUT, &sync_timeout, 1);
+    const int16_t err = r->getMod()->SPIwriteStream(RADIOLIB_SX126X_CMD_SET_LORA_SYMB_NUM_TIMEOUT, &symbols, 1);
+    const uint8_t sync_timeout = symbols == 0 ? 0x00 : 0x61;
+    const int16_t err2 = r->writeRegister(RADIOLIB_SX126X_REG_LORA_SYNC_TIMEOUT, &sync_timeout, 1);
+    return err != RADIOLIB_ERR_NONE ? err : err2;
   }
 };
 
@@ -300,6 +308,16 @@ static void femWake() {
 static void femBoot() {}
 #endif
 
+#if defined(MOBMESH_HAS_SX1262)
+// The reset runs on an awake CPU, so the FEM gate is released first: the LNA is on, as the next arm and every awake moment expect.
+bool Sx1262Radio::recalibrate() {
+#if defined(RXDC_FEM_GATE)
+  femWake();
+#endif
+  return coreRadioRecalRx();
+}
+#endif
+
 #if defined(RXDC_FEM_GATE)
 // Why the gate is not acting, or nullptr when it would act on the next sleep.
 static const char* femInactive() {
@@ -355,6 +373,7 @@ static void boot() {
     }
   }
   engine.setMode(rxdcStoredMode(mode, legacy));
+  engine.setRecal(true);
   fem_gate = fem != 0;
 #if defined(MOBMESH_HAS_SX1262)
   radio_io.timeout_enabled = timeout == 1;
@@ -390,7 +409,11 @@ int16_t rxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
   if (radio_io.r == nullptr) return event == MOD_RX_START ? MOD_RX_PASS : event == MOD_RX_SAMPLE_OK ? 1 : 0;
   uint32_t now = millis();
   switch (event) {
-    case MOD_RX_START:      return engine.start(radio_io, now);
+    case MOD_RX_START: {
+      const int16_t r = engine.start(radio_io, now);
+      if (r == MOD_RX_PASS) mask_dirty = false;   // the wrapper's startReceive follows with the default mask
+      return r;
+    }
     case MOD_RX_STOP:
 #if defined(RXDC_FEM_GATE)
       femWake();   // never expected awake; the radio only stops with the CPU running
@@ -415,6 +438,9 @@ int16_t rxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
     case MOD_RX_FLOOR_DONE: engine.floorDone(now); return 0;
     case MOD_RX_BUSY:       return engine.busyHold() ? 1 : 0;
     case MOD_RX_ARMED:      return engine.armed() ? 1 : 0;
+    // A scan's own reset, after it retunes, is not the receiver's schedule.
+    case MOD_RX_DONE_GATE:  return mask_dirty ? 1 : 0;
+    case MOD_RX_AGC_PAUSED: return engine.agcResetPaused() && !(coreRadioChannelsHeld() & CORE_HOLD_SCAN) ? 1 : 0;
 #if defined(RXDC_FEM_GATE)
     case MOD_RX_SLEEP:      femSleep(); return 0;
     case MOD_RX_WAKE:       femWake(); return 0;

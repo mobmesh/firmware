@@ -1,5 +1,6 @@
 #pragma once
 
+#include <math.h>
 #include <stdint.h>
 #include "RxdcGeometry.h"
 
@@ -14,6 +15,10 @@
 #define RXDC_CALIB_LIMIT_MS  5000UL    // a batch that cannot finish (busy channel) gives up
 #define RXDC_PAUSE_LIMIT_MS  300UL     // a window whose reader never says it is done closes anyway
 #define RXDC_REARM_LIMIT_MS  500UL     // a restart the wrapper could not apply stops holding the CPU
+#define RXDC_RECAL_EVERY_MS  1800000UL // engaged: the receiver recalibrates this often, in place of the AGC reset interval
+#define RXDC_RECAL_TEMP_MS   60000UL   // CPU die temperature is read at most this often
+#define RXDC_RECAL_DELTA_C   5.0f      // or when the die has moved this far, either way, since the last calibration
+#define RXDC_RECAL_TRY_MS    50UL      // a refused recalibration is tried again this often, never forced
 
 class RxdcRadio {
 public:
@@ -22,9 +27,12 @@ public:
   virtual int16_t continuous() = 0;
   virtual void stop() = 0;                                      // standby, sleep timer stopped and its event cleared
   virtual bool busy() = 0;                                      // BUSY pin: high through the sleep phase
+  virtual bool restart(bool retry) = 0;                         // guarded receive restart; false = refused, nothing changed; retry queues it for the loop
   virtual uint8_t sf() = 0;
   virtual float bw() = 0;
   virtual uint32_t transitionUs() = 0;                          // TCXO delay + 1000, as RadioLib subtracts it
+  virtual bool recalibrate() { return false; }                  // the board's AGC reset, only on a listening, idle receiver; false = refused, nothing changed
+  virtual float temperatureC() { return NAN; }                  // CPU die; NAN where the board has no sensor
 };
 
 enum RxdcState : uint8_t {
@@ -54,6 +62,7 @@ public:
   void setPowerSaving(bool on) { _power = on; }
   void setChannels(bool on) { _channels = on; }   // a second channel owns retuning; stand aside while it hops
   void requestRearm();
+  void setRecal(bool on) { _recal_on = on; }      // pause the AGC reset interval while engaged and recalibrate instead
 
   int16_t start(RxdcRadio& r, uint32_t now_ms);
   void stop(RxdcRadio& r);
@@ -62,11 +71,13 @@ public:
   int16_t loop(RxdcRadio& r, uint32_t now_ms);
   void params(RxdcRadio& r);
   int16_t pauseState(uint32_t now_ms);         // any task: 0 read now, 1 wait (a window is requested or settling)
-  void pauseNow(RxdcRadio& r, uint32_t now_ms); // the radio's own task: open the window at once
+  void pauseNow(RxdcRadio& r, uint32_t now_ms); // the radio's own task: ask for the window now
   void resume();                                // any task: the reading is done
-  void resumeNow(RxdcRadio& r, uint32_t now_ms);// the radio's own task: re-arm at once
+  void resumeNow(RxdcRadio& r, uint32_t now_ms);// the radio's own task: close the window now
   void floorDone(uint32_t now_ms);
   void agcReset(RxdcRadio& r);
+  bool engaged() const { const RxdcState s = state(); return s == RXDC_S_ARMED || s == RXDC_S_CALIBRATING || s == RXDC_S_PAUSED; }
+  bool agcResetPaused() const { return _recal_on && !_recalling && engaged(); }   // the scheduled AGC reset waits; the recalibration's own passes
   bool busyHold() const { return _calib || _paused || _pause_req || _restart || _rearm; }
 
   RxdcState state() const;
@@ -80,13 +91,17 @@ public:
 private:
   bool wanted() const { return _mode == RXDC_MODE_AUTO && _power && !_channels; }
   bool refreshGeometry(RxdcRadio& r);
-  void openPause(RxdcRadio& r, uint32_t now_ms);
+  void recalStep(RxdcRadio& r, uint32_t now_ms);
+  void openPause(RxdcRadio& r, uint32_t now_ms);   // false from the radio's restart leaves the window shut and the request standing
 
   RxdcMode _mode = RXDC_MODE_AUTO;
   bool _power = false, _active = false, _channels = false;
   bool _armed = false, _geo_ok = false, _geo_dirty = true;
   bool _calib = false, _calib_due = true, _restart = false, _rearm = false;
   volatile bool _paused = false, _pause_req = false, _pause_done = false;   // shared with readers on other tasks
+  bool _recal_on = false, _recal_base = true, _recal_due = false, _recalling = false;
+  float _recal_temp = NAN;
+  uint32_t _recal_last = 0, _temp_at = 0, _recal_try = 0;
   uint8_t _fails = 0;
   uint32_t _arms = 0, _fail_total = 0;
   int16_t _err = 0;

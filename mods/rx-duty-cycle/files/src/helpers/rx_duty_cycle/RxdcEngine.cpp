@@ -63,7 +63,7 @@ int16_t RxdcEngine::loop(RxdcRadio& r, uint32_t now_ms) {
   // A reader on another task asked for a window: radio switching stays on this task.
   if (_pause_req && !_paused) {
     if (!_armed) _pause_req = false;
-    else if (!r.pending()) openPause(r, now_ms);
+    else openPause(r, now_ms);
   }
   // Power saving or the mode changed: the next receive start picks the new state.
   if (wanted() != _active) {
@@ -94,7 +94,37 @@ int16_t RxdcEngine::loop(RxdcRadio& r, uint32_t now_ms) {
   } else if (_rearm && now_ms - _rearm_since >= RXDC_REARM_LIMIT_MS) {
     _rearm = false;
   }
+  if (flags == 0) recalStep(r, now_ms);
   return flags;
+}
+
+// Engaged, the AGC reset interval is paused and the receiver recalibrates on the clock or a CPU die temperature move; only on a listening, idle receiver, tried again until it is.
+void RxdcEngine::recalStep(RxdcRadio& r, uint32_t now_ms) {
+  if (!_recal_on) return;
+  if (_recal_base) {   // any AGC reset, the boot one included, is the calibration the next one is measured from
+    _recal_base = _recal_due = false;
+    _recal_last = _temp_at = now_ms;
+    _recal_temp = r.temperatureC();
+  }
+  if (!engaged()) {
+    _recal_due = false;
+    return;
+  }
+  if (!_recal_due) {
+    if (now_ms - _recal_last >= RXDC_RECAL_EVERY_MS) {
+      _recal_due = true;
+    } else if (now_ms - _temp_at >= RXDC_RECAL_TEMP_MS) {
+      _temp_at = now_ms;
+      const float t = r.temperatureC();
+      if (isnan(_recal_temp)) _recal_temp = t;
+      else if (!isnan(t) && fabsf(t - _recal_temp) >= RXDC_RECAL_DELTA_C) _recal_due = true;
+    }
+  }
+  if (!_recal_due || !_armed || busyHold() || now_ms - _recal_try < RXDC_RECAL_TRY_MS) return;
+  _recal_try = now_ms;
+  _recalling = true;
+  if (r.recalibrate()) _recal_due = false;
+  _recalling = false;
 }
 
 void RxdcEngine::params(RxdcRadio& r) {
@@ -105,12 +135,12 @@ void RxdcEngine::params(RxdcRadio& r) {
   _restart = true;
 }
 
+// The restart's receive start finds the engine paused and passes, so upstream's continuous receive runs.
 void RxdcEngine::openPause(RxdcRadio& r, uint32_t now_ms) {
-  stop(r);
-  r.continuous();
   _paused = true;
   _pause_start = now_ms;
-  _pause_req = false;
+  if (r.restart(false)) _pause_req = false;
+  else _paused = false;
 }
 
 int16_t RxdcEngine::pauseState(uint32_t now_ms) {
@@ -121,7 +151,7 @@ int16_t RxdcEngine::pauseState(uint32_t now_ms) {
 }
 
 void RxdcEngine::pauseNow(RxdcRadio& r, uint32_t now_ms) {
-  if (_armed && !_paused && !r.pending()) openPause(r, now_ms);
+  if (_armed && !_paused) openPause(r, now_ms);
 }
 
 void RxdcEngine::resume() {
@@ -132,10 +162,10 @@ void RxdcEngine::resume() {
 void RxdcEngine::resumeNow(RxdcRadio& r, uint32_t now_ms) {
   _pause_req = false;
   if (!_paused) return;
-  // A packet waiting to be read: the loop's restart closes the window, after the wrapper has read it.
-  if (r.pending()) { _pause_done = true; return; }
   _paused = _pause_done = false;
-  start(r, now_ms);
+  _rearm = true;   // held awake until the restart re-arms
+  _rearm_since = now_ms;
+  r.restart(true);
 }
 
 void RxdcEngine::floorDone(uint32_t now_ms) {
@@ -148,6 +178,7 @@ void RxdcEngine::floorDone(uint32_t now_ms) {
 void RxdcEngine::agcReset(RxdcRadio& r) {
   stop(r);
   _calib_due = true;   // the wrapper zeroes its floor on every reset
+  _recal_base = true;
 }
 
 RxdcState RxdcEngine::state() const {

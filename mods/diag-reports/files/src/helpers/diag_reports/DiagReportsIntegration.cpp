@@ -483,6 +483,7 @@ static void buildInput(EngineInput& in, NoiseView& nv, BattView& bv, StoreDay* h
   }
   in.air_s = modAirtimeTotalSecs();
   in.agc_interval = agcInterval();
+  in.rxdc_engaged = modRxMode(MOD_RX_AGC_PAUSED, nullptr) != 0;
   uint8_t guard, state[2];
   if (modRadioGuardRead(&guard, state)) {
     in.guard_known = GUARD_SET;

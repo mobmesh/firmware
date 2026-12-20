@@ -587,6 +587,13 @@ static void advise(const EngineInput& in, const Evidence& e, EngineResult& r) {
         SEE("reboot");
         break;
       }
+      if (in.rxdc_engaged) {   // the interval is paused while duty-cycling, so turning it on changes nothing
+        HEAD(e.freezes || in.frozen_now ? "freezes, duty cycle" : "unprotected, duty cycle");
+        FIX0("duty cycle holds AGC reset:");
+        FIX1("reboot, or see the duty cycle.");
+        SEE("get radio.rxdc");
+        break;
+      }
       HEAD(e.freezes || in.frozen_now ? "freezes, AGC off" : "unprotected, AGC off");
       FIX0("nothing clears a frozen");
       FIX1("receiver: turn the AGC reset on.");

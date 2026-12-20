@@ -12,16 +12,71 @@ public:
   int16_t continuous() override { conts++; return 0; }
   void stop() override { stops++; }
   bool busy() override { return busy_pin; }
-  bool pending_ = false;
-  bool pending() override { return pending_; }
+  // The core's guarded restart: a refusal changes nothing; an accepted one lets the wrapper's receive start run the engine.
+  RxdcEngine* eng = nullptr;
+  bool refuse = false, queued = false;
+  int restarts = 0;
+  bool restart(bool retry) override {
+    restarts++;
+    if (refuse) {
+      if (retry) queued = true;
+      return false;
+    }
+    queued = false;
+    if (eng) eng->start(*this, 0);
+    return true;
+  }
+  void poll() { if (queued) restart(true); }   // the loop's retry
   uint8_t sf() override { return sf_; }
   float bw() override { return 62.5f; }
   uint32_t transitionUs() override { return 6000; }
+  // The recalibration: the core refuses unless the receiver is listening and idle; an accepted one resets the AGC, whose hook reaches the engine.
+  float temp = 20.0f;
+  int temp_reads = 0, tries = 0, recals = 0, gate_shut = 0;
+  bool recal_ok = true, idle = false;
+  float temperatureC() override { temp_reads++; return temp; }
+  bool recalibrate() override {
+    tries++;
+    if (eng && eng->agcResetPaused()) gate_shut++;   // the reset must pass the gate it is the exception to
+    if (!recal_ok) return false;
+    recals++;
+    idle = true;
+    if (eng) eng->agcReset(*this);
+    return true;
+  }
 };
+
+// One wrapper pass: the loop, then the receive start it asks for or an idle receiver gets, and a published floor ends a calibration.
+static int16_t pass(RxdcEngine& e, FakeRadio& r, uint32_t t) {
+  const int16_t f = e.loop(r, t);
+  if (f & RXDC_RESTART) e.start(r, t);
+  else if (r.idle) e.start(r, t);
+  r.idle = false;
+  if (e.state() == RXDC_S_CALIBRATING) e.floorDone(t);
+  return f;
+}
+
+// Power saving on, armed, first calibration done; returns the time the recalibration clock started.
+static uint32_t settle(RxdcEngine& e, FakeRadio& r, uint32_t& t) {
+  e.setPowerSaving(true);
+  e.setRecal(true);
+  const uint32_t base = t;
+  for (int i = 0; i < 10; i++, t += 100) pass(e, r, t);
+  CHECK(e.armed() && e.state() == RXDC_S_ARMED && !e.busyHold());
+  return base;
+}
+
+// Whole seconds of passes, one a second; returns the recalibrations run.
+static int run(RxdcEngine& e, FakeRadio& r, uint32_t& t, uint32_t secs) {
+  const int before = r.recals;
+  for (uint32_t i = 0; i < secs; i++, t += 1000) pass(e, r, t);
+  return r.recals - before;
+}
 
 int main() {
   FakeRadio r;
   RxdcEngine e;
+  r.eng = &e;
   uint32_t t = 1000;
 
   // Power saving off: upstream's continuous receive, the wrapper samples freely, no hold.
@@ -58,10 +113,10 @@ int main() {
   t = c0 + RXDC_CALIB_LIMIT_MS + 1;
   CHECK(e.start(r, t) == 0 && !e.busyHold());
 
-  // A reader on another task asks for a window; only the radio's own loop switches the radio, then holds the CPU until re-armed.
-  int conts = r.conts;
-  CHECK(e.pauseState(t) == 1 && e.busyHold() && r.conts == conts);
-  CHECK(e.loop(r, t + 1) == 0 && r.conts == conts + 1 && e.state() == RXDC_S_PAUSED);
+  // A reader on another task asks for a window; only the radio's own loop restarts the radio, then holds the CPU until re-armed.
+  int rs = r.restarts;
+  CHECK(e.pauseState(t) == 1 && e.busyHold() && r.restarts == rs);
+  CHECK(e.loop(r, t + 1) == 0 && r.restarts == rs + 1 && e.state() == RXDC_S_PAUSED && !e.armed());
   CHECK(e.pauseState(t + 5) == 1 && e.pauseState(t + 1 + RXDC_CALIB_SETTLE_MS) == 0);
   CHECK(e.sampleOk(t + 1 + RXDC_CALIB_SETTLE_MS));
   e.resume();
@@ -79,31 +134,35 @@ int main() {
   // A request withdrawn before the window opened (the reader timed out) opens nothing.
   e.pauseState(t);
   e.resume();
-  conts = r.conts;
-  CHECK(e.loop(r, t + 1) == 0 && r.conts == conts && !e.busyHold());
-  // Called on the radio's own task: the window opens at once and closes straight back into the duty cycle.
+  rs = r.restarts;
+  CHECK(e.loop(r, t + 1) == 0 && r.restarts == rs && !e.busyHold());
+  // Called on the radio's own task: the window opens through one restart and closes straight back into the duty cycle.
   int arms = r.arms;
   e.pauseNow(r, t + 2);
   CHECK(e.state() == RXDC_S_PAUSED && e.pauseState(t + 2) == 1 && e.pauseState(t + 2 + RXDC_CALIB_SETTLE_MS) == 0);
   e.resumeNow(r, t + 30);
   CHECK(r.arms == arms + 1 && e.state() == RXDC_S_ARMED && !e.busyHold());
-  // A packet waiting to be read or arriving: no window opens over it, and none closes over it.
+  // A packet waiting or arriving makes the restart refuse: no window opens over it, and the request is retried on every pass.
   t += 40;
-  conts = r.conts;
-  r.pending_ = true;
+  rs = r.restarts;
+  r.refuse = true;
   e.pauseState(t);
-  CHECK(e.loop(r, t + 1) == 0 && r.conts == conts && e.state() != RXDC_S_PAUSED);
+  CHECK(e.loop(r, t + 1) == 0 && r.restarts == rs + 1 && e.state() != RXDC_S_PAUSED && e.armed());
+  CHECK(e.loop(r, t + 2) == 0 && r.restarts == rs + 2 && e.state() != RXDC_S_PAUSED && e.armed());
   e.pauseNow(r, t + 2);
-  CHECK(r.conts == conts && e.state() != RXDC_S_PAUSED);
-  r.pending_ = false;
-  CHECK(e.loop(r, t + 3) == 0 && r.conts == conts + 1 && e.state() == RXDC_S_PAUSED);
+  CHECK(r.restarts == rs + 3 && e.state() != RXDC_S_PAUSED && e.armed() && !e.sampleOk(t + 3));
+  r.refuse = false;
+  CHECK(e.loop(r, t + 3) == 0 && r.restarts == rs + 4 && e.state() == RXDC_S_PAUSED && !e.armed());
+  // The close is refused the same way: it stays queued with the CPU held awake, and re-arms when the restart applies.
   arms = r.arms;
-  r.pending_ = true;
+  r.refuse = true;
   e.resumeNow(r, t + 30);
-  CHECK(r.arms == arms && e.state() == RXDC_S_PAUSED);
-  r.pending_ = false;
-  CHECK((e.loop(r, t + 31) & RXDC_RESTART));
-  CHECK(e.start(r, t + 32) == 0 && r.arms == arms + 1 && e.state() == RXDC_S_ARMED);
+  CHECK(r.queued && r.arms == arms && e.busyHold() && e.state() == RXDC_S_ARMED);
+  r.poll();
+  CHECK(r.queued && r.arms == arms);
+  r.refuse = false;
+  r.poll();
+  CHECK(!r.queued && r.arms == arms + 1 && e.armed() && !e.busyHold());
   // Not duty-cycling: read straight away, no window.
   e.setMode(RXDC_MODE_OFF);
   e.loop(r, t + 40);
@@ -224,6 +283,209 @@ int main() {
     CHECK(te.start(tr, 1000) == 0 && te.armed());
     te.stop(tr);
     CHECK(te.state() == RXDC_S_ARMED && !te.armed());
+  }
+  // The AGC reset interval is paused exactly while the duty cycle is engaged: armed, calibrating or paused.
+  {
+    FakeRadio gr;
+    RxdcEngine g;
+    gr.eng = &g;
+    g.setPowerSaving(true);
+    CHECK(g.state() == RXDC_S_ARMED && !g.agcResetPaused());   // no recalibration wired in: nothing is ever paused
+    g.setRecal(true);
+    CHECK(g.agcResetPaused() && g.engaged());
+    uint32_t gt = 5000;
+    settle(g, gr, gt);
+    CHECK(g.state() == RXDC_S_ARMED && g.agcResetPaused());
+    g.stop(gr);   // a transmit: reported armed, the radio is not
+    CHECK(g.state() == RXDC_S_ARMED && !g.armed() && g.agcResetPaused());
+    g.start(gr, gt);
+    gt += RXDC_CALIB_EVERY_MS;
+    CHECK((g.loop(gr, gt) & RXDC_FRESH_FLOOR) && g.state() == RXDC_S_CALIBRATING && g.agcResetPaused());
+    g.start(gr, gt);
+    g.floorDone(gt);
+    pass(g, gr, gt + 1);
+    gt += 10;
+    CHECK(g.pauseState(gt) == 1);
+    CHECK(g.loop(gr, gt + 1) == 0 && g.state() == RXDC_S_PAUSED && g.agcResetPaused());
+    g.resumeNow(gr, gt + 30);
+    gt += 40;
+    CHECK(g.state() == RXDC_S_ARMED && g.agcResetPaused());
+    g.setMode(RXDC_MODE_OFF);
+    CHECK(g.state() == RXDC_S_OFF && !g.agcResetPaused());
+    g.setMode(RXDC_MODE_AUTO);
+    g.setPowerSaving(false);
+    CHECK(g.state() == RXDC_S_OFF && !g.agcResetPaused());
+    g.setPowerSaving(true);
+    g.setChannels(true);
+    CHECK(g.state() == RXDC_S_CHANNELS && !g.agcResetPaused());
+    g.setChannels(false);
+    gr.arm_result = -708;
+    for (int i = 0; i < RXDC_MAX_ARM_FAILS; i++) g.start(gr, gt + i);
+    CHECK(g.state() == RXDC_S_FALLBACK && !g.agcResetPaused());
+    struct WideRadio : FakeRadio { float bw() override { return 500.0f; } } wr;
+    RxdcEngine wide;
+    wide.setPowerSaving(true);
+    wide.setRecal(true);
+    wide.start(wr, gt);
+    CHECK(wide.state() == RXDC_S_NO_GEOMETRY && !wide.agcResetPaused());
+  }
+
+  // Recalibration clock: every 30 minutes, from the last calibration of any kind.
+  {
+    FakeRadio cr;
+    RxdcEngine c;
+    cr.eng = &c;
+    uint32_t ct = 10000;
+    const uint32_t base = settle(c, cr, ct);
+    ct = base + 1000;
+    CHECK(run(c, cr, ct, RXDC_RECAL_EVERY_MS / 1000 - 2) == 0 && cr.tries == 0);   // not a second early (the noise-floor windows keep running)
+    CHECK(run(c, cr, ct, 10) == 1 && cr.recals == 1 && cr.gate_shut == 0);   // a few passes late at most: a window may hold the receiver
+    CHECK(c.state() != RXDC_S_OFF && c.agcResetPaused());   // and the interval stays paused after it
+    // The reset is the new base: the next one is a full interval later, not another straight away.
+    CHECK(run(c, cr, ct, 600) == 0);
+    CHECK(run(c, cr, ct, RXDC_RECAL_EVERY_MS / 1000 - 600 - 30) == 0);
+    CHECK(run(c, cr, ct, 60) == 1 && cr.recals == 2);
+  }
+
+  // Temperature: 5 degrees either way from the last calibration, read once a minute at most.
+  {
+    FakeRadio tr;
+    RxdcEngine te;
+    tr.eng = &te;
+    uint32_t tt = 10000;
+    settle(te, tr, tt);
+    tr.temp = 24.9f;
+    CHECK(run(te, tr, tt, 300) == 0);
+    CHECK(tr.temp_reads <= 1 + 300 / 60 + 1);   // one for the base, then once a minute
+    tr.temp = 25.0f;
+    CHECK(run(te, tr, tt, 61) == 1);
+    // The new base is 25: another 4.9 either way is nothing.
+    tr.temp = 29.9f;
+    CHECK(run(te, tr, tt, 300) == 0);
+    tr.temp = 20.1f;
+    CHECK(run(te, tr, tt, 300) == 0);
+    tr.temp = 19.9f;   // 5.1 below the base: cooling counts too
+    CHECK(run(te, tr, tt, 61) == 1);
+    tr.temp = -3.0f;   // cold outdoors, far below zero
+    CHECK(run(te, tr, tt, 61) == 1 && tr.recals == 3);
+    // One recalibration however long the temperature stays away: the base moved with it.
+    CHECK(run(te, tr, tt, 600) == 0);
+  }
+
+  // A board with no sensor recalibrates on the clock alone; a failed first reading is picked up on the next.
+  {
+    FakeRadio nr;
+    RxdcEngine ne;
+    nr.eng = &ne;
+    uint32_t nt = 10000;
+    nr.temp = NAN;
+    const uint32_t base = settle(ne, nr, nt);
+    nt = base + 1000;
+    CHECK(run(ne, nr, nt, 1700) == 0);
+    nr.temp = 90.0f;   // a reading appears: it becomes the base, not a trigger
+    CHECK(run(ne, nr, nt, 60) == 0);
+    CHECK(run(ne, nr, nt, 100) == 1);   // the clock
+    FakeRadio sr;
+    RxdcEngine se;
+    sr.eng = &se;
+    uint32_t st = 10000;
+    sr.temp = NAN;
+    settle(se, sr, st);
+    CHECK(run(se, sr, st, 1790) == 0 && run(se, sr, st, 30) == 1 && sr.temp_reads > 0);   // every reading NAN: the clock only
+  }
+
+  // Refused while a packet is in the way: tried again every 50 ms pass at most, never forced, as long as it takes.
+  {
+    FakeRadio dr;
+    RxdcEngine d;
+    dr.eng = &d;
+    uint32_t dt = 10000;
+    settle(d, dr, dt);
+    dr.recal_ok = false;
+    dr.temp = 40.0f;
+    dt += 61000;
+    for (int i = 0; i < 200; i++, dt += 10) pass(d, dr, dt);   // 2 s of 10 ms passes
+    CHECK(dr.recals == 0 && dr.tries > 0 && dr.tries <= 2000 / (int)RXDC_RECAL_TRY_MS + 2);
+    for (int i = 0; i < 300; i++, dt += 1000) pass(d, dr, dt);   // five minutes: far past 60 s, still only trying
+    CHECK(dr.recals == 0 && dr.tries > 100 && d.agcResetPaused() && d.armed());
+    dr.recal_ok = true;
+    for (int i = 0; i < 5; i++, dt += 1000) pass(d, dr, dt);
+    CHECK(dr.recals == 1);
+    // It never tries while a window or a restart holds the receiver: calibration, pause and re-arm all defer it.
+    FakeRadio br;
+    RxdcEngine b;
+    br.eng = &b;
+    uint32_t bt = 10000;
+    settle(b, br, bt);
+    br.temp = 40.0f;
+    bt += 61000;
+    b.pauseState(bt);   // a reader asks for a window
+    b.loop(br, bt);     // the window opens; the radio is paused
+    const int tries = br.tries;
+    for (int i = 0; i < 5; i++, bt += 5) b.loop(br, bt);
+    CHECK(b.state() == RXDC_S_PAUSED && br.tries == tries && br.recals == 0);
+    b.resumeNow(br, bt);
+    CHECK(br.tries == tries);   // the restart holds it too
+    b.start(br, bt + 1);
+    CHECK(run(b, br, bt, 6) == 1);   // armed and clear: now it runs
+    // The receiver stopped for a transmit: not duty-cycling, so no attempt.
+    br.temp = 60.0f;
+    bt += 61000;
+    b.stop(br);
+    const int t2 = br.tries;
+    for (int i = 0; i < 40; i++, bt += 50) b.loop(br, bt);
+    CHECK(br.tries == t2 && br.recals == 1);
+  }
+
+  // Not engaged: no attempt and no temperature read, however long it runs.
+  {
+    FakeRadio or_;
+    RxdcEngine o;
+    or_.eng = &o;
+    uint32_t ot = 10000;
+    o.setRecal(true);
+    for (int i = 0; i < 600; i++, ot += 10000) pass(o, or_, ot);   // power saving off, 100 minutes
+    CHECK(or_.tries == 0 && or_.recals == 0 && or_.temp_reads <= 1);
+    FakeRadio qr;
+    RxdcEngine q;
+    qr.eng = &q;
+    uint32_t qt = 10000;
+    settle(q, qr, qt);
+    q.setRecal(false);   // the wiring switched off: the configured interval runs as usual
+    qr.temp = 90.0f;
+    CHECK(run(q, qr, qt, 4000) == 0 && qr.tries == 0 && !q.agcResetPaused());
+    // Engagement ending clears a due recalibration; it does not fire after power saving comes back on stale data.
+    FakeRadio pr;
+    RxdcEngine p;
+    pr.eng = &p;
+    uint32_t pt = 10000;
+    settle(p, pr, pt);
+    pr.temp = 90.0f;
+    pr.recal_ok = false;
+    pt += 61000;
+    pass(p, pr, pt);
+    pt += 1000;
+    p.setPowerSaving(false);
+    for (int i = 0; i < 20; i++, pt += 1000) pass(p, pr, pt);
+    const int tp = pr.tries;
+    for (int i = 0; i < 20; i++, pt += 1000) pass(p, pr, pt);
+    CHECK(pr.tries == tp && !p.agcResetPaused());
+  }
+  // A recalibration stops the cycle and calibrates again, as any AGC reset does.
+  {
+    FakeRadio ar;
+    RxdcEngine a;
+    ar.eng = &a;
+    uint32_t at = 10000;
+    settle(a, ar, at);
+    ar.temp = 40.0f;
+    at += 61000;
+    int fresh_after = 0;
+    for (int i = 0; i < 40; i++, at += 100) {
+      const int16_t f = pass(a, ar, at);
+      if (ar.recals == 1 && (f & RXDC_FRESH_FLOOR)) fresh_after++;
+    }
+    CHECK(ar.recals == 1 && fresh_after >= 1 && a.armed());   // calibrated afresh, then armed again
   }
   DONE();
 }

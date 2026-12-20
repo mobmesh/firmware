@@ -3,17 +3,17 @@
   "releaseCoveragePassed": false,
   "requirementsRevision": "console-requirements-2026-10-08-08",
   "upstreamCommit": "a2921870ce519bc05db29e1a8aa6d717ba19624c",
-  "mobmeshCommit": "e460aa80d655458ae47918504d11750dc9e1af1b",
-  "sourceRows": 338,
-  "effectiveSignatures": 342,
+  "mobmeshCommit": "f005bd7db6a8efcd9dc222a2bd3c4f04d45839c7",
+  "sourceRows": 341,
+  "effectiveSignatures": 345,
   "cliAdditionFiles": [
     {
       "path": "mods/core/docs/cli-additions.md",
-      "sha256": "03a54597c0cbe2fe0b8f23a83b2c220d9e7da54367221e645411ce6c6e28184e"
+      "sha256": "76855835b09091dee817b1f7259a861ca5d032186f785fad802ebabad77256ad"
     },
     {
       "path": "mods/diag-reports/docs/cli-additions.md",
-      "sha256": "75c7110bcd3fe1e033722fa62dc7291c1ae523ad52818bf3d5674a971155665a"
+      "sha256": "9057517d22570e46f00b8582025171dbdc2d968f988e545f652e0df54cca8170"
     },
     {
       "path": "mods/direct-retry/docs/cli-additions.md",
@@ -41,7 +41,7 @@
     },
     {
       "path": "mods/rx-duty-cycle/docs/cli-additions.md",
-      "sha256": "cd28fe089fd85e3fd7984feb58cc802afe0753e3092cc62548628a33f5aba292"
+      "sha256": "6992778afe0ce3a8c33c49eacf22ac84bd015181bed79471e597036dc3aa32b2"
     },
     {
       "path": "mods/sync-settings/docs/cli-additions.md",
@@ -1244,6 +1244,30 @@
     ],
     [
       "e460aa8",
+      "2026-12-20"
+    ],
+    [
+      "90e7fa5",
+      "2026-12-20"
+    ],
+    [
+      "851a00a",
+      "2026-12-20"
+    ],
+    [
+      "640a5a4",
+      "2026-12-20"
+    ],
+    [
+      "9a24fc4",
+      "2026-12-20"
+    ],
+    [
+      "fdba621",
+      "2026-12-20"
+    ],
+    [
+      "f005bd7",
       "2026-12-20"
     ]
   ]

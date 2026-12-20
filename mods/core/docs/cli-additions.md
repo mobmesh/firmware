@@ -20,6 +20,9 @@ Commands answered by `core` on every MobMesh build, over serial and authenticate
 | [`set tz <offset>`](#tz) | Set the local time offset |
 | [`set radio2.ulp <on\|off>`](#radio2ulp) | Let the ULP make second-channel hops while the CPU sleeps |
 | [`get radio2.ulp`](#radio2ulp) | ULP hop counters and timing |
+| [`get radio.missed`](#radiomissed) | Packets whose interrupt never arrived and were recovered |
+| [`get radio.recal`](#radiorecal) | Receiver recalibrations done in place of the AGC reset interval |
+| [`get radio.rxto`](#radiorxto) | Receive wakes that were a timeout or header error, not a packet |
 
 ## ver
 
@@ -179,3 +182,34 @@ With a second channel on and power saving on, the ULP coprocessor makes the hops
 | `rst`, `up` | Reset reason and seconds since boot |
 | `tick`, `corr`, `swap` | Measured tick, the correction applied to its timer, and the time one hop takes |
 | `guard` | Sleeps that found the AGC lock-up guard cleared and set it again |
+
+## radio.missed
+
+```text
+get radio.missed
+```
+
+Counts receive interrupts that never reached the radio driver, so the packet was found by the radio's interrupt line instead: after a light sleep or a ULP sleep. Each one is read and relayed as normal; a count that climbs fast points at the sleep path.
+
+**Response:** `> <n>`, the total since boot.
+
+## radio.recal
+
+```text
+get radio.recal
+```
+
+Counts receiver recalibrations: an AGC reset run on request instead of `agc.reset.interval`, which waits while rx duty cycle is armed, calibrating or paused. One runs every 30 minutes, or when the CPU die temperature has moved 5 °C either way since the last calibration, and only when the receiver is listening with no packet unread or arriving and none being sent; otherwise it is tried again until it can. The count stays 0 on builds without rx duty cycle and while the radio is not duty-cycling.
+
+**Response:** `> <n>`, the total since boot.
+
+## radio.rxto
+
+```text
+get radio.rxto
+```
+
+Counts the times the radio woke the driver without a packet to read: a receive timeout or a header error with no packet received. While rx duty cycle is armed these wake the driver, which reads nothing and restarts receive at once; before, a timeout left the radio idle until something else restarted it. `get radio.missed` counts only recovered packets, never these.
+
+**Response:** `> <n>`, the total since boot; stays 0 on builds without rx duty cycle.
+

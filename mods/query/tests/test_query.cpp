@@ -20,6 +20,9 @@ static void fake(char* command, char* out, void*) {
   if (!strcmp(command, "get name")) strcpy(out, "> Bench R8");
   else if (!strcmp(command, "get radio")) strcpy(out, "> 907.525,62.5,7,5");
   else if (!strcmp(command, "get tx")) strcpy(out, "> 22");
+  else if (!strcmp(command, "get radio.missed")) strcpy(out, "> 7");
+  else if (!strcmp(command, "get radio.recal")) strcpy(out, "> 3");
+  else if (!strcmp(command, "get radio.rxto")) strcpy(out, "> 5");
   else if (!strcmp(command, "diag")) strcpy(out, "link ok\nnoise floor -112 dBm, busy 3%\nbatt 4012 mV");
   else if (!strcmp(command, "get long")) { memset(out, 'x', 120); out[120] = 0; }
   else if (!strncmp(command, "get ", 4)) sprintf(out, "??: %s", command + 4);
@@ -46,6 +49,18 @@ int main() {
   queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);
   expect("batch", reply, "Bench R8\x1F" "907.525\x1F" "22\x1F" "-112\x1F" "?\x1F" "!\x1F" "!");
 
+  strcpy(items, "get name;get radio.missed");
+  queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);
+  expect("batch radio.missed", reply, "Bench R8\x1F" "7");
+
+  strcpy(items, "get radio.missed;get radio.recal");
+  queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);
+  expect("batch radio.recal", reply, "7\x1F" "3");
+
+  strcpy(items, "get radio.recal;get radio.rxto");
+  queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);
+  expect("batch radio.rxto", reply, "3\x1F" "5");
+
   strcpy(items, "get long;get long;get tx");
   queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);
   char want[200]; memset(want, 'x', 120); sprintf(want + 120, "\x1E" "2");
@@ -57,6 +72,9 @@ int main() {
   expect("allow sinkhole list from", queryAllowed("sinkhole list 9") ? "y" : "n", "y");
   expect("refuse sinkhole list text", queryAllowed("sinkhole list 9 x") ? "y" : "n", "n");
   expect("refuse sync.region publish", queryAllowed("sync.region publish") ? "y" : "n", "n");
+  expect("allow get radio.missed", queryAllowed("get radio.missed") ? "y" : "n", "y");
+  expect("allow get radio.recal", queryAllowed("get radio.recal") ? "y" : "n", "y");
+  expect("allow get radio.rxto", queryAllowed("get radio.rxto") ? "y" : "n", "y");
   expect("allow stats-radio", queryAllowed("stats-radio") ? "y" : "n", "y");
   expect("allow stats-packets", queryAllowed("stats-packets") ? "y" : "n", "y");
   expect("allow power", queryAllowed("power") ? "y" : "n", "y");

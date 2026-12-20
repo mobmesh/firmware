@@ -35,6 +35,9 @@ static bool onRadioTask() { return radio_task != nullptr && xTaskGetCurrentTaskH
 #define RXDC_WAKE_TRIES 3
 #define RXDC_WAKE_WAIT_US 10000   // per pulse; a warm wake restores well inside this
 
+// The last receive start used the duty-cycle interrupt mask, so a wake can be a timeout; a plain receive start clears it.
+static bool mask_dirty;
+
 class Sx1262Radio : public RxdcRadio {
 public:
   SX126x* r = nullptr;
@@ -52,10 +55,16 @@ public:
     }
     keepThroughSleep();
     // The preamble flag is reported as upstream's continuous receive does, so listen-before-talk sees a packet starting.
+    // DIO1 also reports a receive timeout and a header error, so the driver restarts receive instead of leaving the radio idle; continuous receive keeps RX done alone.
+    mask_dirty = true;
     return r->startReceiveDutyCycle(rx_us, sleep_us, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED),
-                                    RADIOLIB_IRQ_RX_DEFAULT_MASK);
+                                    RADIOLIB_IRQ_RX_DEFAULT_MASK | (1UL << RADIOLIB_IRQ_TIMEOUT) | (1UL << RADIOLIB_IRQ_HEADER_ERR));
   }
-  int16_t continuous() override { return ((PhysicalLayer*)r)->startReceive(); }
+  int16_t continuous() override {
+    mask_dirty = false;
+    return ((PhysicalLayer*)r)->startReceive();
+  }
+  bool restart(bool retry) override { return coreRadioRestartRx(retry); }
 
   // Every duty-cycle sleep is a warm sleep: the AGC lock-up guard (0x08B5 bit 0) joins the RX gain register (0x08AC) on the retention list.
   void keepThroughSleep() {
@@ -103,12 +112,12 @@ public:
 private:
   bool timeout_set = false;
 
+  // Zero clears both the symbol count and the 96-symbol sync timeout (mantissa 12, exponent 1) that rides with it; the first error wins, so a failed clear is retried.
   int16_t setSymbolTimeout(uint8_t symbols) {
     const int16_t err = r->getMod()->SPIwriteStream(RADIOLIB_SX126X_CMD_SET_LORA_SYMB_NUM_TIMEOUT, &symbols, 1);
-    if (err != RADIOLIB_ERR_NONE || symbols == 0) return err;
-    // The 96-symbol sync timeout encodes mantissa 12 and exponent 1.
-    const uint8_t sync_timeout = 0x61;
-    return r->writeRegister(RADIOLIB_SX126X_REG_LORA_SYNC_TIMEOUT, &sync_timeout, 1);
+    const uint8_t sync_timeout = symbols == 0 ? 0x00 : 0x61;
+    const int16_t err2 = r->writeRegister(RADIOLIB_SX126X_REG_LORA_SYNC_TIMEOUT, &sync_timeout, 1);
+    return err != RADIOLIB_ERR_NONE ? err : err2;
   }
 };
 
@@ -472,6 +481,7 @@ int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
   switch (event) {
     case MOD_RX_START: {
       const int16_t r = engine.start(radio_io, now);
+      if (r == MOD_RX_PASS) mask_dirty = false;   // the wrapper's startReceive follows with the default mask
 #if defined(RXDC_FEM_ULP)
       if (engine.armed() && engine.arms() != fem_arms_seen) { fem_arms_seen = engine.arms(); femArmed(); }
 #endif
@@ -504,6 +514,8 @@ int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
     case MOD_RX_FLOOR_DONE: engine.floorDone(now); return 0;
     case MOD_RX_BUSY:       return engine.busyHold() ? 1 : 0;
     case MOD_RX_ARMED:      return engine.armed() ? 1 : 0;
+    case MOD_RX_DONE_GATE:  return mask_dirty ? 1 : 0;
+    case MOD_RX_AGC_PAUSED: return 0;   // the portal keeps its own AGC reset interval
     case MOD_RX_SLEEP:      portalRxdcSleep(); return 0;
     case MOD_RX_WAKE:       portalRxdcWake(); return 0;
   }

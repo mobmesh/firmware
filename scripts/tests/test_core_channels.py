@@ -30,6 +30,31 @@ class CoreChannelsHostTestCase(unittest.TestCase):
             ran = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
+    def test_restart_host_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "test_restart"
+            built = subprocess.run(
+                ["g++", "-std=c++17", "-Wall", "-I", str(MOD / "tests" / "stubs"), "-I", str(MOD / "files" / "src"),
+                 "-I", str(SHIM / "files" / "src"), "-o", str(binary), str(MOD / "tests" / "test_restart.cpp"),
+                 str(MOD / "files" / "src" / "helpers" / "CoreRadioRestart.cpp")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_restart_fuzz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "test_restart_fuzz"
+            built = subprocess.run(
+                ["g++", "-std=c++17", "-Wall", "-I", str(MOD / "tests" / "stubs_fuzz"), "-I", str(MOD / "files" / "src"),
+                 "-I", str(SHIM / "files" / "src"), "-o", str(binary), str(MOD / "tests" / "test_restart_fuzz.cpp")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
     def test_ulp_plan_host_cases(self):
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "test_ulp_plan"

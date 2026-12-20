@@ -140,6 +140,11 @@ void     modBoardLightSleep(uint32_t micros_to_sleep) { (void)micros_to_sleep; }
 uint32_t modClockGet()                     { return rtc_clock.getCurrentTime(); }
 uint32_t modAirtimeFor(int len)            { return radio_driver.getEstAirtimeFor(len); }
 bool     modRadioIsReceiving()            { return radio_driver.isReceiving(); }
+uint8_t  modRadioRxState()                { return radio_driver.rxState(); }
+void     modRadioRxToIdle()               { radio_driver.rxToIdle(); }
+void     modRadioRxStart()                { radio_driver.rxStart(); }
+bool     modRadioRxArriving()             { return radio_driver.rxArriving(); }
+void     modRadioRxMarkReady()            { radio_driver.rxMarkReady(); }
 float    modRadioCurrentRssi()            { return radio_driver.getCurrentRSSI(); }
 void     modBeforeAgcReset() {
   coreAgcReset();
@@ -270,9 +275,11 @@ bool modRadioRawUlpMask() {
 }
 uint16_t modRadioRawIrqFlags()              { return (uint16_t)radio.getIrqFlags(); }
 #if defined(ESP32)
-bool     modRadioRawPacketWaiting()         { return gpio_get_level((gpio_num_t)board.getIRQGpio()) == HIGH; }
+bool     modRadioRawPacketWaiting()         { const int pin = (int)board.getIRQGpio(); return pin >= 0 && gpio_get_level((gpio_num_t)pin) == HIGH; }
+#elif defined(P_LORA_DIO_1)
+bool     modRadioRawPacketWaiting()         { return (int)P_LORA_DIO_1 >= 0 && digitalRead(P_LORA_DIO_1) == HIGH; }
 #else
-bool     modRadioRawPacketWaiting()         { return digitalRead(P_LORA_DIO_1) == HIGH; }
+bool     modRadioRawPacketWaiting()         { return false; }
 #endif
 bool     modRadioRawIsReceiving()           { return radio.isReceiving(); }
 bool     modRadioInRecvMode()               { return radio_driver.isInRecvMode(); }
