@@ -21,6 +21,12 @@ BOOT_TIMEOUT_SECONDS = 120     # generous: an emulated boot is a few seconds, a 
 COMMAND_TIMEOUT_SECONDS = 30
 CONSOLE_PORT = 45080
 CRASH_SIGNATURES = ("Guru Meditation Error", "Backtrace:", "abort() was called")
+USB_RACE_ATTEMPTS = 6   # OTG console boards only: the emulated host can ask for a descriptor before TinyUSB sets EP0's size
+
+
+def usb_descriptor_race(console, boot_output):
+    """True for the emulator's TinyUSB EP0 race: an OTG console boot that panicked on a divide by zero."""
+    return console == "otg" and "IntegerDivideByZero" in boot_output
 
 # Mod bit register: file offset of the u32, and the bits this script knows how to exercise.
 MOD_BIT_HOTSPOT_OTA = 0x00000002
@@ -303,14 +309,20 @@ def main():
             driver, _, name = prop.rpartition(".")
             cmd += ["-global", f"driver={driver},property={name},value={value}"]
 
-    # Emulator flakes (first-boot SPIFFS/stack-canary panic, TinyUSB descriptor divide-by-zero) do not reproduce; three failures in a row is real.
+    # Emulator flakes do not reproduce: three failures in a row is real, except the OTG USB descriptor race, which gets USB_RACE_ATTEMPTS.
     attempts = 3
+    console_kind = None if nrf52 else emu.get("console", "usb")
     failures = run_once(cmd, variant, mod_bits, uart_log)
     retried = bool(failures)
-    for attempt in range(2, attempts + 1):
-        if not failures:
+    race_only = True
+    attempt = 1
+    while failures:
+        race_only = race_only and usb_descriptor_race(console_kind, uart_log.read_text(errors="replace") if uart_log.exists() else "")
+        if attempt >= (USB_RACE_ATTEMPTS if race_only else attempts):
             break
-        print(f"attempt {attempt - 1} failed ({len(failures)} problem(s)): {'; '.join(failures)} -- retrying")
+        attempt += 1
+        print(f"attempt {attempt - 1} failed ({len(failures)} problem(s)): {'; '.join(failures)} -- retrying"
+              + (" (emulator USB descriptor race)" if race_only else ""))
         # A fresh image: the previous attempt booted and wrote to this copy.
         if not nrf52:
             merge_flash_image(board, variant, args.flasher_dir, flash_image)

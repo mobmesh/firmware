@@ -49,3 +49,21 @@ class SerialArgsTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsbDescriptorRaceTestCase(unittest.TestCase):
+    PANIC = "Guru Meditation Error: Core  1 panic'ed (IntegerDivideByZero). Exception was unhandled."
+
+    def test_otg_divide_by_zero_is_the_race(self):
+        self.assertTrue(qbc.usb_descriptor_race("otg", self.PANIC))
+
+    def test_other_consoles_are_not_the_race(self):
+        for console in ("usb", "uart0", None):
+            self.assertFalse(qbc.usb_descriptor_race(console, self.PANIC))
+
+    def test_other_otg_panics_are_not_the_race(self):
+        self.assertFalse(qbc.usb_descriptor_race("otg", "Guru Meditation Error: Core  1 panic'ed (LoadProhibited)."))
+        self.assertFalse(qbc.usb_descriptor_race("otg", ""))
+
+    def test_race_budget_exceeds_the_normal_three(self):
+        self.assertGreater(qbc.USB_RACE_ATTEMPTS, 3)
