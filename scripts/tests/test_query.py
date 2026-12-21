@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-MOD = REPO_ROOT / "mods" / "query"
+MOD = REPO_ROOT / "mods" / "core"
 
 
 @unittest.skipIf(shutil.which("g++") is None, "g++ not available")

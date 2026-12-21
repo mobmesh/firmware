@@ -2,8 +2,11 @@
 
 #include <helpers/ModHooks.h>
 
-// Runs after every other mod: names the build in `ver`, serves stats-* over the remote CLI and refuses a poweroff no mod can wake from.
+// Runs after every other mod: answers `q` and `qr`, names the build in `ver`, serves stats-* over the remote CLI and refuses a poweroff no mod can wake from.
 bool coreHandleCli(const ModCliContext& context, char* command, char* reply);
+
+// `q` batched read-only queries and `qr` to resend the last reply; claims only those two.
+bool coreQueryCli(const ModCliContext& context, char* command, char* reply);
 
 // ping and trace: CLI, plus the loop and receive hooks that time out and match the one TRACE in flight.
 bool coreProbeCli(const ModCliContext& context, char* command, char* reply);

@@ -12,6 +12,8 @@ static bool isStatsCommand(const char* command) {
 }
 
 bool coreHandleCli(const ModCliContext& context, char* command, char* reply) {
+  // First, so `q ` and `qr` never reach core's own commands; no mod handler claims either.
+  if (coreQueryCli(context, command, reply)) return true;
   if (coreProbeCli(context, command, reply)) return true;
   if (coreTzCli(command, reply)) return true;
   if (coreUlpCli(command, reply)) return true;

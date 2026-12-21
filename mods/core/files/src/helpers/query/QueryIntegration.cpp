@@ -1,4 +1,4 @@
-#include "QueryIntegration.h"
+#include <helpers/CoreIntegration.h>
 #include "QueryCore.h"
 
 #include <string.h>
@@ -10,7 +10,7 @@ static void runOne(char* command, char* out, void* ctx) {
   modRunCli(*(uint32_t*)ctx, command, out);
 }
 
-bool queryHandleCli(const ModCliContext& context, char* command, char* reply) {
+bool coreQueryCli(const ModCliContext& context, char* command, char* reply) {
   if (strcmp(command, "qr") == 0) {
     strcpy(reply, last_reply[0] ? last_reply : "?");
     return true;

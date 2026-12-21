@@ -17,6 +17,7 @@ target includes it, as it includes `shim`.
 | `ModIdle.h` | The ESP32 1 ms idle rest, inlined into the main loop |
 | `ModProbe.cpp`, `CoreProbe.cpp` | `ping` and `trace` over MeshCore TRACE: one probe at a time, results sent to serial or as a late reply to the admin who asked ([CLI reference](docs/cli-additions.md#ping)) |
 | `ModServices.cpp` | What mods ask of MeshCore: read settings and regions, send group and direct packets, sign, follow a tempradio trial. One copy serves the repeater and the room server, acting on what MyMesh hands over at startup. |
+| `query/QueryCore.cpp`, `query/QueryIntegration.cpp` | `q`: batched, filtered reads of settings and status, so an app fills a page in one round trip instead of one per field. It reuses every existing `get` and read command, other mods' included, so nothing is frozen per page in the firmware; the app sends the filters, so reply formats stay the app's concern; anything not on the read list is refused. `qr` resends the last reply when it is lost in transit, without running anything again ([CLI reference](docs/cli-additions.md#q)) |
 
 ## Where code goes
 
