@@ -30,25 +30,18 @@ static bool wrapper_refuses;
 void    modRadioResetAgc() { if (wrapper_refuses) return; resets++; modRadioToIdle(); }   // the wrapper's resetAGC: its guard, then the reset
 
 static void reset() { state = MOD_RXS_RX; arriving = dio1 = started = wrapper_refuses = gate_on = false; irq_flags = 0; arriving_reads = dio1_reads = resets = irq_reads = 0; }
-static unsigned long rxto() {
-  char reply[40] = {};
-  CHECK(coreRestartCli((char*)"get radio.rxto", reply));
-  CHECK(strncmp(reply, "> ", 2) == 0);
-  return strtoul(reply + 2, nullptr, 10);
+static unsigned long health(const char* key) {
+  char reply[64] = {};
+  CHECK(coreRestartCli((char*)"get radio.health", reply));
+  CHECK(strncmp(reply, "> missed=", 9) == 0);
+  const char* at = strstr(reply, key);
+  CHECK(at != nullptr);
+  return at ? strtoul(at + strlen(key), nullptr, 10) : 0;
 }
+static unsigned long rxto() { return health(" rxto="); }
 enum { IRQ_RX_DONE = 0x0002, IRQ_HEADER_ERR = 0x0020, IRQ_CRC_ERR = 0x0040, IRQ_TIMEOUT = 0x0200 };
-static unsigned long recals() {
-  char reply[40] = {};
-  CHECK(coreRestartCli((char*)"get radio.recal", reply));
-  CHECK(strncmp(reply, "> ", 2) == 0);
-  return strtoul(reply + 2, nullptr, 10);
-}
-static unsigned long missed() {
-  char reply[40] = {};
-  CHECK(coreRestartCli((char*)"get radio.missed", reply));
-  CHECK(strncmp(reply, "> ", 2) == 0);
-  return strtoul(reply + 2, nullptr, 10);
-}
+static unsigned long recals() { return health(" recal="); }
+static unsigned long missed() { return health("> missed="); }
 
 int main() {
   CHECK(missed() == 0);
@@ -208,15 +201,15 @@ int main() {
   }
   CHECK(!arduino_irq_masked);
 
-  // The counter's CLI: one key, a bare number, and no other command.
-  char reply[40] = {};
+  // The counters' CLI: one labeled key, no setting words, and no other command.
+  char reply[64] = {};
   CHECK(!coreRestartCli((char*)"get radio.rxdc", reply) && !coreRestartCli((char*)"get radio2.ulp", reply) && !coreRestartCli((char*)"stats-radio", reply));
-  CHECK(coreRestartCli((char*)"get radio.missed", reply));
+  CHECK(!coreRestartCli((char*)"get radio.missed", reply) && !coreRestartCli((char*)"get radio.recal", reply) && !coreRestartCli((char*)"get radio.rxto", reply));
+  CHECK(coreRestartCli((char*)"get radio.health", reply) && strstr(reply, " recal=") && strstr(reply, " rxto="));
   CHECK(!strstr(reply, "on") && !strstr(reply, "off") && !strstr(reply, "auto") && !strstr(reply, "enabled") && !strstr(reply, "disabled"));
-  CHECK(coreRestartCli((char*)"get radio.recal", reply) && strlen(reply) <= 20);
-  CHECK(coreRestartCli((char*)"get radio.rxto", reply) && strlen(reply) <= 20);
-  CHECK(!strstr(reply, "on") && !strstr(reply, "off") && !strstr(reply, "auto") && !strstr(reply, "enabled") && !strstr(reply, "disabled"));
-  CHECK(!strstr(reply, "on") && !strstr(reply, "off") && !strstr(reply, "auto") && !strstr(reply, "enabled") && !strstr(reply, "disabled"));
+  CHECK(missed() + recals() + rxto() > 0);   // earlier cases counted something, so the clear below is seen
+  CHECK(!coreRestartCli((char*)"clear stats", reply));   // falls through so upstream clears its own
+  CHECK(missed() == 0 && recals() == 0 && rxto() == 0);
 
   if (failures) { printf("%d failed\n", failures); return 1; }
   printf("ok\n");

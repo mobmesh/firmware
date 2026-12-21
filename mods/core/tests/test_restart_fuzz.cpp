@@ -289,13 +289,13 @@ int main() {
   for (uint32_t s : seeds) { run(s, 40000); total += 40000; }
   CHECK(missed_edges == (uint32_t)(marks - to_reclassified));   // the core counter counts the flags it set, less those that were timeouts
   CHECK(to_events > 100 && to_discarded > 50 && pkt_reads > 100 && marks_timeout > 0);
-  char rxto[24];
-  CHECK(coreRestartCli((char*)"get radio.rxto", rxto) && strtoull(rxto + 2, nullptr, 10) == (unsigned long long)to_discarded);
+  char health[64];
+  CHECK(coreRestartCli((char*)"get radio.health", health) && strstr(health, " rxto=") && strtoull(strstr(health, " rxto=") + 6, nullptr, 10) == (unsigned long long)to_discarded);
   CHECK(marks > 0 && (long long)marks <= inj_missed + 64);
   CHECK(tx_forced >= 8 && tx_deferred > 0 && cad_scans > 0);
   CHECK(recal_ok > 100 && recal_no > 100 && sched_ok > 100 && sched_no > 100);   // both reset paths both ran and refused
-  char reply[24];
-  CHECK(coreRestartCli((char*)"get radio.recal", reply) && strtoull(reply + 2, nullptr, 10) == (unsigned long long)recal_ok);
+  char reply[64];
+  CHECK(coreRestartCli((char*)"get radio.health", reply) && strstr(reply, " recal=") && strtoull(strstr(reply, " recal=") + 7, nullptr, 10) == (unsigned long long)recal_ok);
   printf("ok seeds=%zu steps=%d applied=%lld refused=%lld missed_edges=%lld marks=%lld tx=%lld deferred=%lld forced=%lld cad=%lld recal=%lld/%lld sched=%lld/%lld timeouts=%lld discarded=%lld\n",
          sizeof(seeds) / sizeof(*seeds), total, applied_total, refused_total, inj_missed, marks, tx_started, tx_deferred, tx_forced, cad_scans,
          recal_ok, recal_no, sched_ok, sched_no, to_events, to_discarded);

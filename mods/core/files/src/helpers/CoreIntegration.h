@@ -28,7 +28,7 @@ struct CoreIrqLock {
   CoreIrqLock() : saved(coreIrqSave()) {}
   ~CoreIrqLock() { coreIrqRestore(saved); }
 };
-bool coreRestartCli(char* command, char* reply);   // get radio.missed, get radio.recal, get radio.rxto
+bool coreRestartCli(char* command, char* reply);   // get radio.health; zeroes its counts on clear stats
 bool coreRadioRecalRx();   // one AGC reset, only on a listening, idle receiver; false = refused, nothing changed
 bool coreRadioRestartRx(bool retry);   // guarded receive restart; false = refused, nothing changed; retry keeps it queued for the loop
 void coreRadioScanEnter(float bw);

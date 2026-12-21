@@ -102,9 +102,12 @@ void modRadioToIdle() {
 }
 
 bool coreRestartCli(char* command, char* reply) {
-  if (strcmp(command, "get radio.missed") == 0) snprintf(reply, 24, "> %lu", (unsigned long)missed_edges);
-  else if (strcmp(command, "get radio.recal") == 0) snprintf(reply, 24, "> %lu", (unsigned long)recals);
-  else if (strcmp(command, "get radio.rxto") == 0) snprintf(reply, 24, "> %lu", (unsigned long)rx_timeouts);
-  else return false;
+  if (memcmp(command, "clear stats", 11) == 0) {   // same match as upstream; false so upstream still clears its own
+    CoreIrqLock lock;
+    missed_edges = recals = rx_timeouts = 0;
+    return false;
+  }
+  if (strcmp(command, "get radio.health") != 0) return false;
+  snprintf(reply, 64, "> missed=%lu recal=%lu rxto=%lu", (unsigned long)missed_edges, (unsigned long)recals, (unsigned long)rx_timeouts);
   return true;
 }
