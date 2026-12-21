@@ -404,11 +404,11 @@ static bool handleCommand(const ModCliContext& context, char* command, char* rep
     if (cfg.url[0] == 0) {
       strcpy(reply, "ERR: ota.fw.url not configured");
     } else {
-      modBoardStartOtaFromUrl(cfg.url, reply);
+      if (modBoardStartOtaFromUrl(cfg.url, reply) && HotspotOTA::followUpdate(context.sender_timestamp)) strcat(reply, "; progress follows");
     }
   } else if (memcmp(command, "start ota wan ", 14) == 0) {
     if (refuseWhileApUp(reply)) return true;
-    modBoardStartOtaFromUrl(&command[14], reply);
+    if (modBoardStartOtaFromUrl(&command[14], reply) && HotspotOTA::followUpdate(context.sender_timestamp)) strcat(reply, "; progress follows");
   } else if (memcmp(command, "start ota", 9) == 0) {
 #ifdef OTA_AP_OWNED
     // Consumed here rather than passed to upstream, which leaks its web server and cannot stop it.

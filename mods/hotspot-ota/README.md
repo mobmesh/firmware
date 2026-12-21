@@ -119,8 +119,9 @@ access point is up, the node is already joined, or an update is running.
 
 ## 3. How an Update Runs
 
-`start ota wan` replies `OK - OTA queued` right away and runs in the background, so the node
-keeps repeating while it works. It takes up to about two minutes. Cancel any time before
+`start ota wan` replies `OK - OTA queued; progress follows` right away and runs in the background, so the node
+keeps repeating while it works. It takes up to about two minutes. The admin who started it hears
+the download begin, each 25 % tier and the result; on success the node reboots 5 seconds later. Cancel any time before
 verifying with `ota cancel`; on a cancel or failure the current firmware keeps running and
 `get ota.status` shows what happened.
 

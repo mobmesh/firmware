@@ -24,6 +24,7 @@ namespace HotspotOTA {
   bool saveConfig(const HotspotOtaConfig& cfg);
 
   bool start(const HotspotOtaConfig& cfg, char reply[]);
+  bool followUpdate(uint32_t sender_timestamp);   // the started update's progress and end follow as late replies; false when the admin cannot be found
   bool cancel(char reply[]);
   bool isActive();
 

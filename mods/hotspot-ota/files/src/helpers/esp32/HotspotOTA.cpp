@@ -17,6 +17,7 @@
 #include "RollbackGuard.h"             // probation state -- see start()
 #include "OtaAutoPolicy.h"
 #include "ProbationPolicy.h"
+#include "OtaProgressPolicy.h"
 
 // The OTA_WIFI_*, OTA_HTTP_*, OTA_WAN_* and PIN_HOTSPOT_PWR values are injected as build flags
 // from variants/<board>/overrides.yaml, which carries each board's values and rationale.
@@ -184,6 +185,15 @@ static uint32_t wan_done_ms = 0;
 static ModReplyTarget verify_target, survey_target;
 static bool verify_late = false, survey_late = false;
 static char wan_done_text[MAX_TEXT_LEN] = {0};
+// Who started an update from the CLI, to hear its start, progress tiers and end.
+static ModReplyTarget update_target;
+static bool update_follow = false, update_started_sent = false;
+static uint8_t update_next_tier = 0;
+static uint32_t update_last_ms = 0;
+static bool reboot_armed = false;   // set once by a successful install
+static uint32_t reboot_at_ms = 0;
+#define OTA_PROGRESS_MIN_GAP_MS 15000UL
+#define OTA_REBOOT_DELAY_MS     5000UL
 #define OTA_VERIFY_RESULT_FRESH_MS 120000
 static WanRuntimeState service_wan_initial;
 
@@ -1382,6 +1392,45 @@ void HotspotOTA::survey(const char* argument, uint32_t sender_timestamp, char re
 
 static void autoFinish(bool installed, const AutoOutcome& outcome);
 
+bool HotspotOTA::followUpdate(uint32_t sender_timestamp) {
+  update_follow = modReplyCapture(sender_timestamp, &update_target);
+  update_started_sent = false;
+  update_next_tier = 0;
+  update_last_ms = millis();
+  return update_follow;
+}
+
+// Sends the followed update's start, tier crossings and end, each in `get ota.status` wording.
+static void updateFollowPoll(OtaServiceState state) {
+  if (!update_follow) return;
+  size_t written;
+  int total;
+  portENTER_CRITICAL(&service_mux);
+  written = service_written;
+  total = service_total;
+  portEXIT_CRITICAL(&service_mux);
+  bool ended = state == OtaServiceState::Succeeded || state == OtaServiceState::Failed
+               || state == OtaServiceState::Canceled || state == OtaServiceState::Done;
+  bool send = false;
+  if (ended) {
+    send = true;
+    update_follow = false;
+  } else if (state == OtaServiceState::Downloading && !update_started_sent) {
+    send = update_started_sent = true;
+  } else if (state == OtaServiceState::Downloading) {
+    OtaProgressStep step = otaProgressStep((uint32_t)written, (int32_t)total, update_next_tier,
+                                           millis() - update_last_ms, OTA_PROGRESS_MIN_GAP_MS);
+    update_next_tier = step.next_tier;
+    send = step.send;
+  }
+  if (!send) return;
+  char text[MAX_TEXT_LEN + 24];
+  HotspotOTA::status(text);
+  if (state == OtaServiceState::Succeeded) strncat(text, "; rebooting in 5 s", sizeof(text) - strlen(text) - 1);
+  modReplyLate(update_target, text, sizeof(text), 1);
+  update_last_ms = millis();
+}
+
 void HotspotOTA::poll() {
   HotspotOTA::surveyPoll();
   OtaServiceState state;
@@ -1428,13 +1477,20 @@ void HotspotOTA::poll() {
       modReplyLate(verify_target, text, sizeof(text), 1);
     }
   }
+  if (kind == ServiceKind::Ota) updateFollowPoll(state);
   if (release_sleep) session_ended = true;
   bool session_limit = false;
   if (session_ended && !HotspotOTA::isActive()) {
     session_ended = false;
     session_limit = WiFi.getMode() == WIFI_OFF && wpa2_sessions >= OTA_WPA2_SESSION_LIMIT;
   }
-  if (state == OtaServiceState::Succeeded || session_limit) {
+  // A fixed delay lets the admin's last message leave; nothing it waits on can hold the reboot back.
+  if (state == OtaServiceState::Succeeded && !reboot_armed) {
+    reboot_at_ms = millis();
+    reboot_armed = true;
+  }
+  bool reboot_due = otaRebootDue(reboot_armed, reboot_at_ms, millis(), OTA_REBOOT_DELAY_MS);
+  if (reboot_due || session_limit) {
     HotspotOTA::setPower(false);
     modBoardReboot();
   }

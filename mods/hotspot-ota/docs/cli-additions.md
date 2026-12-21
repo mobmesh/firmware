@@ -509,11 +509,20 @@ start ota wan update
 | `url` | HTTP(S) application `.bin` URL; up to 146 characters |
 | `update` | Use the URL saved with `set ota.fw.url` |
 
-**Response:** `OK - OTA queued` or `ERR: ...`.
+**Response:** `OK - OTA queued; progress follows`, `OK - OTA queued` when the caller cannot be found for follow-up, or `ERR: ...`.
 
 **Effect:** Joins WiFi if needed, downloads and verifies the image, installs it in the
-inactive slot, and reboots on success. Failure leaves the current firmware running.
+inactive slot, and reboots 5 seconds after success. Failure leaves the current firmware running.
 Progress is available through `get ota.status`.
+
+**Follow-up:** The admin who started it hears the run as late CLI replies, in `get ota.status` wording (serial prints them):
+
+| When | Reply |
+| --- | --- |
+| Download begins | `> downloading 0/<total>` (`> downloading 0 bytes` when the server gives no size) |
+| 25, 50 and 75 % downloaded | `> downloading <bytes>/<total>`; a tier within 15 s of the last reply is skipped |
+| Installed | `> succeeded: OK - update installed; rebooting in 5 s` |
+| Failed, canceled or nothing to install | `> failed: ERR: ...`, `> canceled: ...` or `> done: ...` |
 
 | Image check | Behavior |
 | --- | --- |
