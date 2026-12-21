@@ -3,13 +3,13 @@
   "releaseCoveragePassed": false,
   "requirementsRevision": "console-requirements-2026-10-08-08",
   "upstreamCommit": "a2921870ce519bc05db29e1a8aa6d717ba19624c",
-  "mobmeshCommit": "d88ab1dbf63d7ce36b8d9773c89f1235d83dc6e0",
+  "mobmeshCommit": "ce86c8847830d4a9be84950bd1857ee251aa512d",
   "sourceRows": 339,
-  "effectiveSignatures": 343,
+  "effectiveSignatures": 346,
   "cliAdditionFiles": [
     {
       "path": "mods/core/docs/cli-additions.md",
-      "sha256": "a9dcb2ed6feed0a231c63ebef69610d19d4170e8cbfd8c8099687ac2d764bbbb"
+      "sha256": "209fe0f1a50c42f27261d085e92438280cf3482b0e34eb9b60d894a1b1355285"
     },
     {
       "path": "mods/diag-reports/docs/cli-additions.md",
@@ -25,7 +25,7 @@
     },
     {
       "path": "mods/hotspot-ota/docs/cli-additions.md",
-      "sha256": "48e26e234b13141dcdc5ded0a4069a94f9c580203144e05d6e50365786cdd636"
+      "sha256": "c0932508acaa0b52fff79a9eda54f513ff6d1dca3d389f3af72722d4c928c5f3"
     },
     {
       "path": "mods/media-mesh/docs/cli-additions.md",
@@ -34,10 +34,6 @@
     {
       "path": "mods/power-guard/docs/cli-additions.md",
       "sha256": "5cc5d602e13d18d9d3169d77724578b9f8395a29a1967744c1b17b06c8920a5d"
-    },
-    {
-      "path": "mods/query/docs/cli-additions.md",
-      "sha256": "bedf3b7401613e13dce4735c93c8ae6a2ff5a7eab5bdb4f7e8da5303907fa56e"
     },
     {
       "path": "mods/rx-duty-cycle/docs/cli-additions.md",
@@ -1277,6 +1273,54 @@
     [
       "d88ab1d",
       "2026-12-20"
+    ],
+    [
+      "65c987b",
+      "2026-12-20"
+    ],
+    [
+      "a80f5fe",
+      "2026-12-20"
+    ],
+    [
+      "6427247",
+      "2026-12-20"
+    ],
+    [
+      "8b35926",
+      "2026-12-21"
+    ],
+    [
+      "8ca28d8",
+      "2026-12-21"
+    ],
+    [
+      "7dab3a1",
+      "2026-12-21"
+    ],
+    [
+      "f1842e7",
+      "2026-12-21"
+    ],
+    [
+      "0adcbf6",
+      "2026-12-21"
+    ],
+    [
+      "9201a40",
+      "2026-12-21"
+    ],
+    [
+      "0092737",
+      "2026-12-21"
+    ],
+    [
+      "1c4c2f0",
+      "2026-12-21"
+    ],
+    [
+      "ce86c88",
+      "2026-12-21"
     ]
   ]
 }
