@@ -682,6 +682,7 @@ static bool runService(const HotspotOtaConfig& cfg, bool bypass_marker_check, bo
 
   setServiceState(OtaServiceState::Opening);
   HTTPClient http;
+  http.setReuse(false);   // end() must close the socket: a kept-alive one closed by the destructor after WiFi is down crashes in lwip
   http.setTimeout(OTA_HTTP_TIMEOUT_MS);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);   // GitHub release URLs 302 to a presigned link
   if (!http.begin(cfg.url)) {
@@ -694,7 +695,7 @@ static bool runService(const HotspotOtaConfig& cfg, bool bypass_marker_check, bo
   int code = http.GET();
   if (serviceCancelRequested()) {
     strcpy(reply, "ERR: canceled");
-    http.end();
+    closeNow(http);
     digitalWrite(PIN_HOTSPOT_PWR, PIN_HOTSPOT_PWR_OFF);
     WiFi.disconnect(true);
     return false;
@@ -705,7 +706,7 @@ static bool runService(const HotspotOtaConfig& cfg, bool bypass_marker_check, bo
     } else {
       sprintf(reply, "ERR: HTTP GET failed (%d)", code);
     }
-    http.end();
+    closeNow(http);
     digitalWrite(PIN_HOTSPOT_PWR, PIN_HOTSPOT_PWR_OFF);
     WiFi.disconnect(true);
     return false;
@@ -714,7 +715,7 @@ static bool runService(const HotspotOtaConfig& cfg, bool bypass_marker_check, bo
   int len = http.getSize();   // -1 if no Content-Length
   if (!Update.begin(len > 0 ? (size_t)len : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
     strcpy(reply, "ERR: Update.begin failed");
-    http.end();
+    closeNow(http);
     digitalWrite(PIN_HOTSPOT_PWR, PIN_HOTSPOT_PWR_OFF);
     WiFi.disconnect(true);
     return false;
@@ -816,7 +817,7 @@ static bool runService(const HotspotOtaConfig& cfg, bool bypass_marker_check, bo
       }
     }
   }
-  http.end();
+  closeNow(http);
 
   if (!advanceServiceState(OtaServiceState::Verifying)) {
     strcpy(reply, "ERR: canceled");
