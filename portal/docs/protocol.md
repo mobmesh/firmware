@@ -9,7 +9,7 @@ A portal speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, 
 | Link | Index in GetPortalInfo | Notes |
 | --- | --- | --- |
 | USB serial | 0 | Always present |
-| BLE KISS service | 1–3 (one per phone) | Service `E8700001-2EA8-4ACD-B7EB-B50DC56FF1FA`: write to RX `E8700002-…`, notifications on TX `E8700003-…`. Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with the Nordic UART Service UUID and manufacturer data `FF FF 'P' <0x10 \| board kind> <max dBm>`; the KISS service is found by service discovery |
+| BLE KISS service | 1–3 (one per phone) | Service `E8700001-2EA8-4ACD-B7EB-B50DC56FF1FA`: write to RX `E8700002-…`, notifications on TX `E8700003-…`. Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with the Nordic UART Service UUID and manufacturer data `FF FF 'P' <0x10 \| board kind> <power byte>`; the KISS service is found by service discovery |
 | Wi-Fi TCP (ESP32) | 2, 3 | Port 5055; see Wi-Fi below |
 
 - USB hosts open the port with DTR on and RTS off: an ESP32-S3 resets on some RTS changes.
@@ -74,7 +74,7 @@ Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <c
 | 0x60 | SetNetworks | MediaMesh setting as text: `off`, `mediamesh`, `mediamesh-range`, or `<freq>,<bw>,<sf>,<cr>,<rx\|rxtx>[,<preamble>]` | 0xE0: media-mesh's reply text (`OK…` or `Error…`) |
 | 0x61 | GetNetworks | – | 0xE1: text, as `get radio2` |
 | 0x62 | GetNetworkStats | – | 0xE2: text, as `get radio2.status` |
-| 0x65 | GetBufferInfo | – | 0xE5: oldest seq, next seq, count, bytes used, capacity, dropped (6 × u32) |
+| 0x65 | GetBufferInfo | – | 0xE5: oldest seq, next seq, count, bytes used, capacity, dropped (6 × u32); oldest and count include the flash log, bytes and capacity are the RAM ring's, dropped counts records lost from both |
 | 0x66 | ReadBuffer | since seq u32, optional max bytes u16 (≤ 400) | 0xE6: count u8, next seq u32, then records: len u8, seq u32, rx epoch u32 (0 = clock unknown), age s u32 (0xFFFFFFFF = unknown), port u8, SNR×4 i8, RSSI i8, packet |
 | 0x67 | SetTime | epoch seconds u32 | OK |
 | 0x6E | GetDebug | – | 0xEE: loop health text since the last read, the counters reset by each read (passes, longest pass including time asleep in Battery mode, max_awake_us = longest pass with its sleep left out (0.2.23+), max_awake_at = the loop section that took longest in that pass and max_radio_us = longest time one pass spent in radio receive and upkeep (0.2.25+), max_gate_us = longest time one pass spent engaging and releasing the FEM gate (0.2.26+), received per channel), then heap= heap_min= heap_boot= (free heap bytes now, lowest since boot, at boot end), ble_slots=, ble_conns=, comp= (companion clients), then on boards with the ESP32 FEM gate fem_waits=, fem_wait_ms=, fem_loops=, fem_listens=, fem_stalled=, fem_rx_waits=, fem_late=, fem_early= (gate counters since boot, not reset by a read; 0.2.25+), fem_lead_us= and the CTX pad as left while awake: ctx_in= (pin level), ctx_out= (output latch), ctx_oe= (output enable), ctx_rtc= (1 = on the RTC IO mux), ctx_hold=, csd_in= (0.2.26+) |
@@ -112,6 +112,8 @@ Unsolicited frames (sent to every link):
 ## Companion clients (Bluetooth)
 
 The primary advertisement carries the Nordic UART service UUID and Portal manufacturer data on ESP32 and nRF52. The scan response carries the device name.
+
+The manufacturer data's last byte (0.2.38+) is `0x80 | mains << 6 | max dBm (0–63)`: bit 7 set means the power mode is present, bit 6 is the manual Mains (1) or Battery (0) setting from SetPowerMode. The advertisement changes at once when the mode does. Before 0.2.38 the byte is the max dBm alone (bit 7 clear): no mode.
 
 Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal over Bluetooth with no setup. They use the Nordic UART Service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`): each write is one MeshCore companion command, answered in one notification (upstream `examples/companion_radio` layouts). This protocol never uses NUS, so an app on the KISS service and a companion app can share one connection (Android shares one link between apps on the same phone). Each Bluetooth slot (one phone) holds at most one companion session. The session starts at APP_START, which copies the identity the MobMesh app on the same connection set with SetCompanionId; it keeps that copy, its own 8 channel slots and its own clock until the connection ends or EndCompanion ends it. A new APP_START on the slot replaces the session. A companion client gets received-packet pushes while its session runs and it has NUS notifications on.
 
@@ -202,8 +204,9 @@ Ratatosk's portal build adds Reticulum as a third radio network. MobMesh never u
 
 - Every packet heard is kept, on any port, oldest dropped first. Nothing is removed when read.
 - A client reads with ReadBuffer from the last seq it saw, repeating with `next` until count is 0. The portal keeps no per-client state.
-- RAM ring: 1 MB in PSRAM where present, else up to 96 KB (ESP32) or 32 KB (nRF52).
-- Unsaved records go to flash in batches: every minute on mains, every 10 minutes on battery, or once 64 records wait. After a reboot they come back with their seq and rx epoch; ages need SetTime.
+- RAM ring: 1 MB in PSRAM where present, else 32 KB (nRF52) or, on an ESP32 without PSRAM, up to 16 KB with 48 KB of heap left free for Wi-Fi and BLE (0.2.39+; up to 96 KB before).
+- ESP32 without PSRAM (0.2.38+): records also go to a flash log on SPIFFS, a 4 KB sector at a time, about 700 KB (at most 45 % of the partition) in 32 KB segments, oldest deleted first. ReadBuffer serves seqs older than the RAM ring from it, in the same seq space, and GetBufferInfo's oldest seq and count include it. The log's index is rebuilt at boot and seqs carry on after a reboot, 8192 past the log's last record (0.2.39+), so a seq lost from RAM in the reboot is never reused; ages of records from an earlier boot need SetTime.
+- Everywhere else the buffer is RAM only: a reboot or power loss empties it (0.2.37+; earlier builds saved it to flash).
 
 ## Wi-Fi (ESP32)
 

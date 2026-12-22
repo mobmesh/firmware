@@ -184,17 +184,25 @@ int BlePort::beginAll(BlePort* ports, int n, const char* name, const uint8_t* ma
   bas_svc.begin();
   bas_svc.write(0);
 
-  Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
-  Bluefruit.Advertising.addTxPower();
-  Bluefruit.Advertising.addService(nus_svc);
-  // flags 3 + TX power 3 + NUS 18 + mark 2+5 = 31, the whole packet
-  if (mark && mark_len) Bluefruit.Advertising.addManufacturerData(mark, mark_len);
+  setMark(mark, mark_len);
   Bluefruit.ScanResponse.addName();
   Bluefruit.Advertising.restartOnDisconnect(false);   // loopAll restarts it while a slot is free
   restartAdvertising();
 
   g_next_watchdog = millis() + ADV_WATCHDOG_MS;
   return n;
+}
+
+void BlePort::setMark(const uint8_t* mark, uint8_t mark_len) {
+  const bool running = Bluefruit.Advertising.isRunning();
+  if (running) Bluefruit.Advertising.stop();
+  Bluefruit.Advertising.clearData();
+  Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
+  Bluefruit.Advertising.addTxPower();
+  Bluefruit.Advertising.addService(nus_svc);
+  // flags 3 + TX power 3 + NUS 18 + mark 2+5 = 31, the whole packet
+  if (mark && mark_len) Bluefruit.Advertising.addManufacturerData(mark, mark_len);
+  if (running) startAdvertising(g_adv_units);
 }
 
 void BlePort::setQuiet(bool quiet) {

@@ -173,6 +173,8 @@ static BLECharacteristic* addService(BlePort::Chan c, const char* svc_uuid, cons
   return rx;
 }
 
+static void setAdvertisementData();
+
 int BlePort::beginAll(BlePort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing) {
   if (ports == nullptr || n < 1) return 0;
   if (n > PORTAL_BLE_LINKS) n = PORTAL_BLE_LINKS;
@@ -198,17 +200,30 @@ int BlePort::beginAll(BlePort* ports, int n, const char* name, const uint8_t* ma
 
   // Nordic UART and the Portal marker identify the device before the scan response.
   BLEAdvertising* adv = g_server->getAdvertising();
-  BLEAdvertisementData primary;
-  primary.setFlags(ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT);
-  primary.setCompleteServices(BLEUUID(RBM_NUS_SERVICE_UUID));
-  if (mark && mark_len) primary.setManufacturerData(std::string((const char*)mark, mark_len));
-  adv->setAdvertisementData(primary);
+  setAdvertisementData();
   adv->setScanResponse(true);
   BLEAdvertisementData sr;
   sr.setName(name);
   adv->setScanResponseData(sr);
   restartAdvertising();
   return n;
+}
+
+// The advertisement with the current mark; the scan response keeps the name.
+static void setAdvertisementData() {
+  BLEAdvertisementData primary;
+  primary.setFlags(ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT);
+  primary.setCompleteServices(BLEUUID(RBM_NUS_SERVICE_UUID));
+  if (g_mark_len) primary.setManufacturerData(std::string((const char*)g_mark, g_mark_len));
+  g_server->getAdvertising()->setAdvertisementData(primary);
+}
+
+void BlePort::setMark(const uint8_t* mark, uint8_t mark_len) {
+  g_mark_len = mark_len > sizeof(g_mark) ? sizeof(g_mark) : mark_len;
+  memcpy(g_mark, mark, g_mark_len);
+  if (!g_server || g_quiet) return;   // the next begin uses it
+  setAdvertisementData();
+  if (g_adv_running) restartAdvertising();
 }
 
 void BlePort::setTiming(const BleTiming& timing) {

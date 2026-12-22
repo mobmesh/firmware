@@ -7,12 +7,33 @@ static void putU32(uint8_t* p, uint32_t v) {
   p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
 }
 
+static uint32_t getU32(const uint8_t* p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+uint16_t formatBufferRecord(const uint8_t* hdr, const uint8_t* pkt, uint8_t* out, uint32_t now_ms, uint32_t now_epoch, bool rx_ms_valid) {
+  const uint32_t seq = getU32(hdr), epoch = getU32(hdr + 4), rx_ms = getU32(hdr + 8);
+  const uint8_t len = hdr[15];
+  uint32_t age;
+  if (epoch && now_epoch) age = now_epoch >= epoch ? now_epoch - epoch : 0;
+  else if (rx_ms_valid && rx_ms != 0xFFFFFFFFu) age = (now_ms - rx_ms) / 1000;   // this boot only
+  else age = AGE_UNKNOWN;
+  uint16_t w = 0;
+  out[w++] = len;
+  putU32(out + w, seq); w += 4;
+  putU32(out + w, epoch); w += 4;
+  putU32(out + w, age); w += 4;
+  out[w++] = hdr[12]; out[w++] = hdr[13]; out[w++] = hdr[14];
+  memcpy(out + w, pkt, len); w += len;
+  return w;
+}
+
 uint32_t RollingBuffer::u32At(uint32_t off) const {
   return (uint32_t)at(off) | ((uint32_t)at(off + 1) << 8) | ((uint32_t)at(off + 2) << 16) | ((uint32_t)at(off + 3) << 24);
 }
 
 void RollingBuffer::clear(uint32_t next_seq) {
-  _head = 0; _used = 0; _count = 0; _dropped = 0;
+  _head = 0; _used = 0; _count = 0; _dropped = 0; _lost = 0;
   _next_seq = next_seq ? next_seq : 1;
   _saved_seq = _next_seq;
 }
@@ -20,6 +41,7 @@ void RollingBuffer::clear(uint32_t next_seq) {
 void RollingBuffer::dropOldest() {
   if (_count == 0) return;
   uint32_t rec = BUF_REC_HDR + at(15);
+  if (u32At(0) >= _saved_seq) _lost++;
   _head = (_head + rec) % _size;
   _used -= rec;
   _count--;
@@ -76,17 +98,11 @@ uint16_t RollingBuffer::read(uint32_t since, uint8_t* out, uint16_t max_bytes, u
     uint8_t len = at(off + 15);
     uint16_t need = (uint16_t)(1 + BUF_OUT_HDR + len);
     if (w + need > max_bytes) break;
-    uint32_t seq = u32At(off), epoch = u32At(off + 4), rx_ms = u32At(off + 8);
-    uint32_t age;
-    if (epoch && now_epoch) age = now_epoch >= epoch ? now_epoch - epoch : 0;
-    else if (rx_ms != 0xFFFFFFFFu) age = (now_ms - rx_ms) / 1000;   // this boot only
-    else age = AGE_UNKNOWN;
-    out[w++] = len;
-    putU32(out + w, seq); w += 4;
-    putU32(out + w, epoch); w += 4;
-    putU32(out + w, age); w += 4;
-    out[w++] = at(off + 12); out[w++] = at(off + 13); out[w++] = at(off + 14);
-    for (uint16_t i = 0; i < len; i++) out[w++] = at(off + BUF_REC_HDR + i);
+    uint8_t hdr[BUF_REC_HDR], pkt[255];
+    for (uint16_t i = 0; i < BUF_REC_HDR; i++) hdr[i] = at(off + i);
+    for (uint16_t i = 0; i < len; i++) pkt[i] = at(off + BUF_REC_HDR + i);
+    const uint32_t seq = getU32(hdr);
+    w += formatBufferRecord(hdr, pkt, out + w, now_ms, now_epoch, true);
     n++;
     *next = seq + 1;
     off += BUF_REC_HDR + len;

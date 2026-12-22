@@ -300,9 +300,10 @@ int bleName(const uint8_t* chip_id, int id_len, char* out, int out_size);
 // test company id 0xFFFF (little-endian FF FF), then 'T', a class byte (high
 // nibble = format version 1, low nibble = board kind) and the board's highest
 // LoRa TX power in dBm (signed). The app finds portals by it. out must hold
-// 5 bytes. Returns 5, or 0 on bad arguments.
+// 5 bytes. Returns 5, or 0 on bad arguments. With power_mode 0 (battery) or 1
+// (mains) the last byte is 0x80 | mains << 6 | dBm (0-63); -1 leaves it out.
 enum : uint8_t { PORTAL_BOARD_OTHER = 0, PORTAL_BOARD_HELTEC_V4 = 1, PORTAL_BOARD_T096 = 2, PORTAL_BOARD_V4_R8 = 3, PORTAL_BOARD_TRACKER_V2 = 4,
                  PORTAL_BOARD_T1000E = 5, PORTAL_BOARD_WISMESH_TAG = 6, PORTAL_BOARD_HELTEC_T1 = 7 };
-int classMark(uint8_t board, int8_t max_dbm, uint8_t* out, int out_size);
+int classMark(uint8_t board, int8_t max_dbm, uint8_t* out, int out_size, int power_mode = -1);
 
 }  // namespace rbm

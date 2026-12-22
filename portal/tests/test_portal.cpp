@@ -19,6 +19,9 @@
 #include "PortalRxdc.h"
 #include "PortalPrefs.h"
 #include "RxSeqMap.h"
+#include "FlashLog.h"
+#include <map>
+#include <vector>
 #include <cstddef>
 
 static int failures = 0, checks = 0;
@@ -187,6 +190,10 @@ static void testNames() {
   uint8_t mark[5];
   CHECK(rbm::classMark(2, 22, mark, sizeof(mark)) == 5);
   CHECK(mark[0] == 0xFF && mark[1] == 0xFF && mark[2] == 'P' && mark[3] == 0x12 && mark[4] == 22);
+  // The power mode rides in the last byte: bit 7 present, bit 6 mains, the dBm below; the class byte stays as the app filters it.
+  CHECK(rbm::classMark(4, 22, mark, sizeof(mark), 1) == 5 && mark[3] == 0x14 && mark[4] == (0x80 | 0x40 | 22));
+  CHECK(rbm::classMark(4, 22, mark, sizeof(mark), 0) == 5 && mark[4] == (0x80 | 22));
+  CHECK(rbm::classMark(1, 28, mark, sizeof(mark), 1) == 5 && (mark[4] & 0x3F) == 28);
 }
 
 static void testRollingBuffer() {
@@ -923,7 +930,148 @@ static void testRxSeq() {
   CHECK(portal::commandPolicy(portal::CMD_SET_RX_SEQ, true, false) == portal::POLICY_PORTAL);
 }
 
+// The flash log behind the RAM ring: append in chunks, roll the oldest segment off, serve older seqs, rebuild at boot.
+namespace {
+struct MemStore : portal::LogStore {
+  std::map<uint32_t, std::vector<uint8_t>> files;
+  int fail_appends = 0;          // the next n appends write half and fail
+  uint32_t list(uint32_t* numbers, uint32_t cap) override {
+    uint32_t n = 0;
+    for (auto& f : files) if (n < cap) numbers[n++] = f.first;
+    return n;
+  }
+  uint32_t size(uint32_t number) override { auto it = files.find(number); return it == files.end() ? 0 : (uint32_t)it->second.size(); }
+  uint32_t read(uint32_t number, uint32_t offset, uint8_t* out, uint32_t len) override {
+    auto it = files.find(number);
+    if (it == files.end() || offset >= it->second.size()) return 0;
+    uint32_t n = std::min<uint32_t>(len, (uint32_t)it->second.size() - offset);
+    std::memcpy(out, it->second.data() + offset, n);
+    return n;
+  }
+  bool append(uint32_t number, const uint8_t* data, uint32_t len) override {
+    auto& f = files[number];
+    if (fail_appends > 0) { fail_appends--; f.insert(f.end(), data, data + len / 2); return false; }
+    f.insert(f.end(), data, data + len);
+    return true;
+  }
+  void remove(uint32_t number) override { files.erase(number); }
+};
+
+// Pushes count packets of len bytes into the ring and saves them to the log in chunks of chunk bytes.
+void fill(RollingBuffer& r, FlashLog& log, uint32_t count, uint8_t len, uint32_t chunk) {
+  static uint8_t pkt[255], buf[8192];
+  for (uint32_t i = 0; i < count; i++) {
+    pkt[0] = (uint8_t)i;
+    r.push(0, 4, -90, pkt, len, 1000 + i, 0);
+    uint32_t last = 0;
+    uint32_t n = r.unsaved(buf, chunk, &last);
+    if (n + BUF_REC_HDR + len > chunk && log.append(buf, n)) r.markSaved(last + 1);
+  }
+}
+
+// Reads every record from since through the log then the ring, as the app does; returns the seqs in order.
+std::vector<uint32_t> readAll(RollingBuffer& r, FlashLog& log, uint32_t since) {
+  std::vector<uint32_t> seqs;
+  static uint8_t out[400];
+  for (int guard = 0; guard < 10000; guard++) {
+    uint16_t used = 0; uint32_t next = since; uint16_t n = 0;
+    BufferInfo in = r.info();
+    uint32_t ring_oldest = in.count ? in.oldest_seq : in.next_seq;
+    if (since < ring_oldest && log.count() && log.lastSeq() >= since) n = log.read(since, ring_oldest, out, 400, &used, &next, 0, 0, 1);
+    if (!n) n = r.read(since, out, 400, &used, &next, 0, 0);
+    uint16_t off = 0;
+    for (uint16_t i = 0; i < n; i++) {
+      uint32_t seq = (uint32_t)out[off + 1] | ((uint32_t)out[off + 2] << 8) | ((uint32_t)out[off + 3] << 16) | ((uint32_t)out[off + 4] << 24);
+      seqs.push_back(seq);
+      off += 1 + BUF_OUT_HDR + out[off];
+    }
+    if (n == 0) break;
+    since = next;
+  }
+  return seqs;
+}
+}  // namespace
+
+static void testFlashLog() {
+  MemStore st;
+  FlashLog log;
+  log.begin(&st, 1024, 4);                                    // four 1 KB segments
+  static uint8_t mem[600];
+  RollingBuffer r(mem, sizeof(mem));
+  fill(r, log, 200, 40, 512);                                 // 56-byte records: ~11 KB through a 600-byte ring
+  CHECK(log.segments() == 4);                                 // rolled: never more than four
+  CHECK(st.files.size() == 4);
+  CHECK(log.dropped() > 0);
+  CHECK(log.oldestSeq() > 1 && log.lastSeq() < 201);
+  CHECK(log.oldestSeq() < r.info().oldest_seq);               // the log holds what the ring lost
+  // A client from before the log's start gets everything from the log's oldest on, without gaps or repeats.
+  std::vector<uint32_t> seqs = readAll(r, log, 1);
+  CHECK(!seqs.empty() && seqs.front() == log.oldestSeq() && seqs.back() == 200);
+  bool contiguous = true;
+  for (size_t i = 1; i < seqs.size(); i++) if (seqs[i] != seqs[i - 1] + 1) contiguous = false;
+  CHECK(contiguous);
+  // From the middle of the log.
+  uint32_t mid = log.oldestSeq() + 10;
+  seqs = readAll(r, log, mid);
+  CHECK(!seqs.empty() && seqs.front() == mid && seqs.back() == 200);
+  // The log stops where the ring starts: nothing served twice.
+  uint16_t used = 0; uint32_t next = 0; static uint8_t out[400];
+  uint32_t ring_oldest = r.info().oldest_seq;
+  log.read(ring_oldest - 1, ring_oldest, out, 400, &used, &next, 0, 0, 1);
+  CHECK(next == ring_oldest);
+
+  // Rebuilt at boot from the files alone.
+  FlashLog again;
+  again.begin(&st, 1024, 4);
+  CHECK(again.oldestSeq() == log.oldestSeq() && again.lastSeq() == log.lastSeq() && again.count() == log.count());
+  // Fewer segments allowed now: the oldest go.
+  FlashLog fewer;
+  fewer.begin(&st, 1024, 2);
+  CHECK(fewer.segments() == 2 && st.files.size() == 2 && fewer.lastSeq() == log.lastSeq());
+  // None allowed (a PSRAM board): every segment goes.
+  FlashLog none;
+  none.begin(&st, 1024, 0);
+  CHECK(!none.enabled() && st.files.empty());
+
+  // A failed write: a new segment's partial file is removed; an old segment's partial tail is ignored and sealed.
+  MemStore fs;
+  FlashLog flog;
+  flog.begin(&fs, 4096, 4);
+  static uint8_t mem2[4096];
+  RollingBuffer r2(mem2, sizeof(mem2));
+  fill(r2, flog, 30, 40, 512);
+  uint32_t before = flog.count(), segs = flog.segments();
+  fs.fail_appends = 1;
+  static uint8_t pkt[40] = { 0 }, buf[1024];
+  for (int i = 0; i < 9; i++) r2.push(0, 0, 0, pkt, 40, 0, 0);
+  uint32_t last = 0, n = r2.unsaved(buf, 512, &last);
+  CHECK(!flog.append(buf, n));
+  CHECK(flog.count() == before && flog.segments() == segs);
+  CHECK(flog.append(buf, n));                                  // the retry goes to a new segment
+  CHECK(flog.segments() == segs + 1 && flog.count() == before + n / 56);
+  FlashLog rebuilt;
+  rebuilt.begin(&fs, 4096, 4);                                 // the partial tail is skipped at boot
+  CHECK(rebuilt.count() == flog.count() && rebuilt.lastSeq() == flog.lastSeq());
+  // Out-of-order chunks are refused.
+  CHECK(!flog.append(buf, n));
+
+  // Ages: rx_ms counts only for this boot's seqs.
+  MemStore as;
+  FlashLog alog;
+  alog.begin(&as, 4096, 2);
+  static uint8_t mem3[2048];
+  RollingBuffer r3(mem3, sizeof(mem3));
+  fill(r3, alog, 20, 40, 512);
+  alog.read(1, 100, out, 400, &used, &next, 11000, 0, 5);
+  uint32_t age_old = (uint32_t)out[9] | ((uint32_t)out[10] << 8) | ((uint32_t)out[11] << 16) | ((uint32_t)out[12] << 24);
+  CHECK(age_old == AGE_UNKNOWN);                               // seq 1: an earlier boot
+  alog.read(5, 100, out, 400, &used, &next, 11004, 0, 5);
+  uint32_t age_now = (uint32_t)out[9] | ((uint32_t)out[10] << 8) | ((uint32_t)out[11] << 16) | ((uint32_t)out[12] << 24);
+  CHECK(age_now == 10);                                        // received at 1004 ms, read at 11004
+}
+
 int main() {
+  testFlashLog();
   testRxSeq();
   testRollingBuffer();
   testRouterCommands();

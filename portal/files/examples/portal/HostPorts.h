@@ -78,6 +78,7 @@ public:
   // nRF52 SoftDevice RAM is short.
   static int beginAll(BlePort* ports, int n, const char* name, const uint8_t* mark, uint8_t mark_len, const BleTiming& timing);
   static void setTiming(const BleTiming& timing);
+  static void setMark(const uint8_t* mark, uint8_t mark_len);   // new advertised manufacturer data, live at once
   // Quiet while a USB host is in use: ESP32 powers BLE down, nRF52 stops advertising. Connected phones stay.
   static void setQuiet(bool quiet);
   static uint32_t powerCycles();

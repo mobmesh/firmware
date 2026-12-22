@@ -35,6 +35,7 @@
 #include "PortalRxdc.h"
 #if defined(ESP32)
 #include <esp_pm.h>
+#include <esp_log.h>
 #include <driver/gpio.h>
 #endif
 
@@ -260,8 +261,16 @@ static void startWifi() {
 }
 #endif
 
+// The portal class mark with this power mode, for the advertisement.
+static int powerMark(uint8_t* mark) {
+  return rbm::classMark(PORTAL_BOARD_KIND, (int8_t)MAX_LORA_TX_POWER, mark, 5, prefs.power_mode == portal::POWER_MAINS ? 1 : 0);
+}
+
 static void applyPowerMode() {
   BlePort::setTiming(portal::bleTimingFor(prefs.power_mode));
+  // Phones see the mode in the advertisement before they connect.
+  uint8_t mark[5];
+  BlePort::setMark(mark, (uint8_t)powerMark(mark));
   node_prefs.powersaving_enabled = prefs.power_mode == portal::POWER_BATTERY ? 1 : 0;
 #if defined(ESP32)
   // Battery: automatic light sleep between loop passes (the BLE controller keeps the link); mains: full speed, no sleep.
@@ -691,7 +700,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case portal::CMD_GET_BUFFER_INFO: {
-      portal::BufferInfo in = portal::buffer().info();
+      portal::BufferInfo in = portal::bufferInfo();
       uint32_t v[6] = { in.oldest_seq, in.next_seq, in.count, in.bytes_used, in.capacity, in.dropped };
       answer(sub, (const uint8_t*)v, sizeof(v));
       return true;
@@ -706,7 +715,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       static uint8_t out[5 + 400];
       uint16_t used = 0;
       uint32_t next = since;
-      uint16_t n = portal::buffer().read(since, out + 5, max, &used, &next, millis(), portal::bufferEpoch());
+      uint16_t n = portal::bufferRead(since, out + 5, max, &used, &next);
       out[0] = (uint8_t)n;
       memcpy(out + 1, &next, 4);
       answer(sub, out, (uint16_t)(5 + used));
@@ -1046,6 +1055,10 @@ static void idle() {
 }
 
 void setup() {
+#if defined(ESP32)
+  // No one reads the UART console, and a first log line while the heap is spent aborts creating its lock.
+  esp_log_level_set("*", ESP_LOG_NONE);
+#endif
   board.begin();
   if (!modRadioInit("portal-" PORTAL_VERSION "-" OTA_MOD_SHORT_SHA)) halt();
   radio_driver.begin();
@@ -1095,7 +1108,7 @@ void setup() {
   snprintf(host_name, sizeof(host_name), "portal-%.4s", name_len >= 12 ? ble_name + 8 : "0000");   // "portal-ad1d" for mDNS
   for (char* c = host_name; *c; c++) *c = (char)tolower(*c);
   uint8_t mark[5];
-  int mark_len = rbm::classMark(PORTAL_BOARD_KIND, (int8_t)MAX_LORA_TX_POWER, mark, sizeof(mark));
+  int mark_len = powerMark(mark);
   BlePort::beginAll(ble_ports, PORTAL_BLE_LINKS, ble_name, mark, (uint8_t)mark_len, portal::bleTimingFor(prefs.power_mode));
 
   modem = new KissModem(host, no_identity, rng, radio_driver, board, sensors);
@@ -1202,8 +1215,7 @@ void loop() {
     if (!scan.active && !modem->isActuallyTransmitting() && !modem->isHostOutputBackedUp() && !mux.backedUp()) pollRadioRx());
 
   SECTION(SEC_BOARD, board.loop(); battLoop());
-  SECTION(SEC_BUFFER, if (!modem->isTxBusy()) portal::bufferLoop(prefs.power_mode == portal::POWER_BATTERY));
-
+  SECTION(SEC_BUFFER, if (!modem->isTxBusy()) portal::bufferLoop());
   SECTION(SEC_RADIO,
     rxdcPolicyLoop();
     if (!scan.active) {

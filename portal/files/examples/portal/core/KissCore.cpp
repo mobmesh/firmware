@@ -282,12 +282,14 @@ uint16_t notifyChunk(uint16_t mtu, uint16_t avail) {
   return avail < max ? avail : max;
 }
 
-int classMark(uint8_t board, int8_t max_dbm, uint8_t* out, int out_size) {
+int classMark(uint8_t board, int8_t max_dbm, uint8_t* out, int out_size, int power_mode) {
   if (out == nullptr || out_size < 5) return 0;
   out[0] = 0xFF; out[1] = 0xFF;            // company id 0xFFFF, little-endian
   out[2] = 'P';                            // MobMesh portal (Ratatosk uses 'R')
   out[3] = (uint8_t)(0x10 | (board & 0x0F));
-  out[4] = (uint8_t)max_dbm;
+  // With a power mode: bit 7 says it is there, bit 6 is mains, bits 0-5 keep the dBm (0-63).
+  out[4] = power_mode < 0 ? (uint8_t)max_dbm
+                          : (uint8_t)(0x80 | (power_mode ? 0x40 : 0) | ((uint8_t)max_dbm & 0x3F));
   return 5;
 }
 
