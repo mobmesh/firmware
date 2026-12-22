@@ -14,6 +14,7 @@ void portalRxdcConfigure(uint8_t mode, uint8_t flags);              // saved mod
 void portalRxdcSetHolds(uint8_t holds);                              // once per loop pass
 bool portalRxdcArmed();                                              // the radio is duty-cycling now
 bool portalRxdcAsleep();                                             // the radio sleeps: no SPI until it wakes
+uint32_t portalRxdcMsUntilDue(uint32_t now_ms);                     // until the engine has timed work; 0 = every pass
 void portalRxdcSleep();                                              // the loop is about to block
 void portalRxdcWake();                                               // the loop is running again
 void portalRxdcStatus(portal::RxdcStatus* out);

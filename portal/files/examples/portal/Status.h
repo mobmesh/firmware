@@ -55,4 +55,20 @@ inline portal::ButtonAction loop(uint8_t hosts, bool mains, uint8_t light_mode) 
   return action;
 }
 
+// Milliseconds until loop() must run again for the light or a held button; a press itself wakes the loop.
+inline uint32_t msUntilDue(uint8_t hosts, bool mains, uint8_t light_mode) {
+  uint32_t now = millis(), best = gesture.msUntilDue();
+#ifdef PIN_STATUS_LED
+  int16_t state = (int16_t)((hosts << 3) | (mains ? 4 : 0) | (light_mode & 3));
+  if (state != led_state) return 0;
+  uint32_t d;
+  if ((int32_t)(confirm_until - now) > 0) d = 100 - now % 100;
+  else d = portal::ledMsToChange((uint32_t)(now - cycle_start) % portal::ledCycleMs(hosts, light_mode), hosts, mains, light_mode);
+  if (d < best) best = d;
+#else
+  (void)hosts; (void)mains; (void)light_mode; (void)now;
+#endif
+  return best;
+}
+
 }  // namespace portal_status

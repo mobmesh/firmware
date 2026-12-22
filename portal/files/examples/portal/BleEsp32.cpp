@@ -132,6 +132,7 @@ public:
       sl.params_pending = true;
       sl.connected = true;
       kickAdvertising();   // keep advertising while a slot is free
+      portalWake();
       return;
     }
     s->disconnect(param->connect.conn_id);   // every slot taken
@@ -147,6 +148,7 @@ public:
       g_slots[i].gate.reset();
     }
     kickAdvertising();
+    portalWake();
   }
   void onWrite(BLECharacteristic* c, esp_ble_gatts_cb_param_t* param) override {
     int i = slotOf(param->write.conn_id);
@@ -165,11 +167,13 @@ static void gattsEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_b
   if (event == ESP_GATTS_CONF_EVT) {
     int i = slotOf(param->conf.conn_id);
     if (i >= 0) g_slots[i].gate.confirmed(millis());
+    portalWake();
     return;
   }
   if (event == ESP_GATTS_CONGEST_EVT) {
     int i = slotOf(param->congest.conn_id);
     if (i >= 0) g_slots[i].congested = param->congest.congested;
+    portalWake();
     return;
   }
   if (event != ESP_GATTS_WRITE_EVT || param->write.len < 1) return;
@@ -177,6 +181,7 @@ static void gattsEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_b
     if (!g_cccd[c] || param->write.handle != g_cccd[c]->getHandle()) continue;
     int i = slotOf(param->write.conn_id);
     if (i >= 0) g_slots[i].notify[c] = (param->write.value[0] & 0x01) != 0;
+    portalWake();
   }
 }
 
@@ -310,6 +315,21 @@ void BlePort::loopAll() {
                                (uint16_t)((setup ? BLE_SETUP_MAX_MS : g_timing.conn_max_ms) * 4 / 5),
                                setup ? 0 : g_timing.conn_latency, 400);
   }
+}
+
+uint32_t BlePort::msUntilDue(uint32_t now) {
+  auto until = [now](uint32_t due) { const int32_t d = (int32_t)(due - now); return d <= 0 ? 0u : (uint32_t)d; };
+  uint32_t best = 0xFFFFFFFFu;
+  const uint32_t t = g_adv_restart_at;
+  if (t != 0) best = until(t);
+  if (!g_quiet && g_adv_running) { const uint32_t d = g_timing.msToNextStep(now - g_adv_started_ms); if (d < best) best = d; }
+  for (int i = 0; i < g_nslots; i++) {
+    const Slot& sl = g_slots[i];
+    if (!sl.connected) continue;
+    if (sl.params_pending) return 0;
+    if (sl.fast_until && until(sl.fast_until) < best) best = until(sl.fast_until);
+  }
+  return best;
 }
 
 void BlePort::onRx(Chan c, const uint8_t* data, uint16_t len) {

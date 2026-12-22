@@ -1,0 +1,44 @@
+diff --git a/examples/kiss_modem/KissModem.cpp b/examples/kiss_modem/KissModem.cpp
+--- a/examples/kiss_modem/KissModem.cpp
++++ b/examples/kiss_modem/KissModem.cpp
+@@ -275,6 +275,29 @@
+   }
+ }
+ 
++// Portal: CSMA slot and TX delay waits and the AGC reset are timed; the channel check, sending and done replies poll.
++uint32_t KissModem::msUntilDue(uint32_t now) const {
++  if (_fem_op_count > 0) return 0;
++  switch (_tx_state) {
++    case TX_IDLE:
++      if (_has_pending_tx) return 0;
++      break;
++    case TX_SLOT_WAIT: {
++      const uint32_t e = now - _tx_timer, p = (uint32_t)_slottime * 10;
++      return e >= p ? 0 : p - e;
++    }
++    case TX_DELAY: {
++      const uint32_t e = now - _tx_timer, p = (uint32_t)_txdelay * 10;
++      return e >= p ? 0 : p - e;
++    }
++    default:
++      return 0;
++  }
++  if (_agc_reset_interval_sec == 0) return 0xFFFFFFFFu;
++  const int32_t d = (int32_t)(_next_agc_reset_ms - now);
++  return d <= 0 ? 0 : (uint32_t)d;
++}
++
+ void KissModem::processFrame() {
+   if (_rx_len < 1) return;
+ 
+diff --git a/examples/kiss_modem/KissModem.h b/examples/kiss_modem/KissModem.h
+--- a/examples/kiss_modem/KissModem.h
++++ b/examples/kiss_modem/KissModem.h
+@@ -313,5 +313,7 @@
+   }
+   /** True only when radio is actually transmitting; use to skip recvRaw in main loop. */
+   bool isActuallyTransmitting() const { return _tx_state == TX_SENDING; }
++  // Portal: ms until loop() next has timed work with nothing new from a host or the radio; 0 = keep calling it.
++  uint32_t msUntilDue(uint32_t now) const;
+   bool isHostOutputBackedUp() const { return _tx_frame_count > 0 || _tx_busy_error_pending || _tx_done_pending; }
+ };

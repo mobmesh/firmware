@@ -32,11 +32,15 @@
 #include "WifiPort.h"
 #include "core/PortalProtocol.h"
 #include "core/PortalLinks.h"
+#include "core/LoopWait.h"
 #include "PortalRxdc.h"
+#include "PortalGps.h"
 #if defined(ESP32)
 #include <esp_pm.h>
 #include <esp_log.h>
+#include <esp_sleep.h>
 #include <driver/gpio.h>
+#include <hal/gpio_ll.h>
 #endif
 
 #if defined(ESP32)
@@ -112,7 +116,7 @@ static bool link_ready[portal::OwnerAuth::MAX_LINKS];
 static uint32_t next_noise_floor_calib_ms = 0;
 static uint32_t next_batt_ms = 0;
 // Loop health for GetDebug (0x6E), reset on each read: pass rate, longest pass, longest awake part of a pass, DIO1 seen high with nothing read.
-static struct { uint32_t passes, max_pass_us, max_awake_us, max_awake_at, max_radio_us, max_gate_us, dio_high_passes, dio_high_max_us, rx_read, rx_ch1; uint32_t dio_since; } dbg;
+static struct { uint32_t passes, max_pass_us, max_awake_us, max_awake_at, max_radio_us, max_gate_us, dio_high_passes, dio_high_max_us, rx_read, rx_ch1; uint32_t dio_since, blocks, woken; } dbg;
 // Awake time per loop section in the current pass; GetDebug names the longest section of the longest awake pass.
 enum { SEC_MOD, SEC_LINKS, SEC_MODEM, SEC_HOSTS, SEC_RX, SEC_BOARD, SEC_BUFFER, SEC_RADIO, SEC_IDLE, SEC_N };
 static const char* const sec_names[SEC_N] = { "mod", "links", "modem", "hosts", "rx", "board", "buffer", "radio", "idle" };
@@ -742,9 +746,9 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
     case 0x6E: {   // GetDebug: loop health since the last read, as text
       char text[rbm::MAX_FRAME - 1];   // type and command bytes plus the text fit one KISS frame; a longer reply is dropped unrouted
       const rbm::LinkStats& us = mux.stats(LINK_USB);
-      snprintf(text, sizeof(text), "passes=%lu max_pass_us=%lu max_awake_us=%lu max_awake_at=%s max_radio_us=%lu max_gate_us=%lu dio_high=%lu dio_high_max_us=%lu rx=%lu rx_ch1=%lu ch=%u "
+      snprintf(text, sizeof(text), "passes=%lu blocks=%lu woken=%lu max_pass_us=%lu max_awake_us=%lu max_awake_at=%s max_radio_us=%lu max_gate_us=%lu dio_high=%lu dio_high_max_us=%lu rx=%lu rx_ch1=%lu ch=%u "
                "usb_out=%lu usb_skip=%lu usb_stalls=%lu usb_blips=%lu",
-               (unsigned long)dbg.passes, (unsigned long)dbg.max_pass_us, (unsigned long)dbg.max_awake_us, sec_names[dbg.max_awake_at],
+               (unsigned long)dbg.passes, (unsigned long)dbg.blocks, (unsigned long)dbg.woken, (unsigned long)dbg.max_pass_us, (unsigned long)dbg.max_awake_us, sec_names[dbg.max_awake_at],
                (unsigned long)dbg.max_radio_us, (unsigned long)dbg.max_gate_us, (unsigned long)dbg.dio_high_passes,
                (unsigned long)dbg.dio_high_max_us, (unsigned long)dbg.rx_read, (unsigned long)dbg.rx_ch1, modRadioChannelNow(),
                (unsigned long)us.frames_out, (unsigned long)us.rx_skipped, (unsigned long)us.stalls, (unsigned long)usb_unplug_blips);
@@ -920,14 +924,15 @@ static bool usbCableHost() {
   return false;
 #endif
 }   // a USB host has the port open or sent recently: native USB does not survive light sleep
+static uint32_t usb_last_seen_ms = 0;
+static bool usb_seen = false, usb_session = false;
 static void bleQuietLoop() {
-  static uint32_t last_frames = 0, last_seen_ms = 0;
-  static bool seen = false, session = false;
+  static uint32_t last_frames = 0;
   uint32_t frames = mux.stats(LINK_USB).frames_in;
   bool present = mux.hostPresent(LINK_USB);
-  if (frames != last_frames) { last_frames = frames; last_seen_ms = millis(); seen = true; if (present) session = true; }
-  if (!present) session = false;
-  bool usb_in_use = session || (seen && (uint32_t)(millis() - last_seen_ms) < USB_IN_USE_MS);
+  if (frames != last_frames) { last_frames = frames; usb_last_seen_ms = millis(); usb_seen = true; if (present) usb_session = true; }
+  if (!present) usb_session = false;
+  bool usb_in_use = usb_session || (usb_seen && (uint32_t)(millis() - usb_last_seen_ms) < USB_IN_USE_MS);
   usb_busy = usb_in_use || present || usbCableHost();
   if (!usb_in_use) usb_claimed = false;   // the claim ends with the USB session
   BlePort::setQuiet(portal::bleQuiet(usb_claimed, usb_in_use, prefs.power_mode == portal::POWER_MAINS));
@@ -971,16 +976,99 @@ static void battLoop() {
   BlePort::setBattery((uint8_t)(pct < 0 ? 0 : pct > 100 ? 100 : pct));
 }
 
-#if defined(ESP32)
+// ---- battery-mode wait: the loop blocks until its nearest timer or a wake source (DIO1, BLE, USB, button) notifies it
 static TaskHandle_t loop_task = nullptr;
-#define IDLE_WAIT_MS 20           // longest block per pass: a packet finished during sleep waits at most this long to be read
+#if defined(ESP32)
+#define PORTAL_ISR_ATTR IRAM_ATTR
+#else
+#define PORTAL_ISR_ATTR
+#endif
+
+// Wakes the loop early; safe from any task.
+void portalWake() { if (loop_task) xTaskNotifyGive(loop_task); }
+
+static void PORTAL_ISR_ATTR portalWakeFromIsr() {
+  if (!loop_task) return;
+  BaseType_t woken = pdFALSE;
+  vTaskNotifyGiveFromISR(loop_task, &woken);
+#if defined(ESP32)
+  if (woken) portYIELD_FROM_ISR();
+#else
+  portYIELD_FROM_ISR(woken);
+#endif
+}
+
+#if defined(P_LORA_DIO_1)
+// Replaces the driver's DIO1 handler, which is not reachable from here: this one only wakes the loop, and latchDio1 sets the driver's flag.
+static void PORTAL_ISR_ATTR dio1Isr() {
+#if defined(ESP32)
+  gpio_ll_set_intr_type(&GPIO, (gpio_num_t)P_LORA_DIO_1, GPIO_INTR_POSEDGE);   // armed as a level wake before a block; an edge from here, or it storms
+#endif
+  portalWakeFromIsr();
+}
+#endif
+
+// First in each pass: DIO1 high while receiving or sending is the driver's packet or send-done flag, as its own handler set it on the edge.
+static void latchDio1() {
+  if (!modRadioRawPacketWaiting()) return;
+  const uint8_t st = modRadioRxState();
+  if (st == MOD_RXS_RX || st == MOD_RXS_TX_WAIT) modRadioRxMarkReady();
+}
+
+#if defined(PIN_USER_BTN)
+static void PORTAL_ISR_ATTR buttonIsr() {
+#if defined(ESP32)
+  gpio_ll_set_intr_type(&GPIO, (gpio_num_t)PIN_USER_BTN, GPIO_INTR_DISABLE);   // a level wake: off until the button is up again
+#endif
+  portalWakeFromIsr();
+}
+#endif
+
+#if defined(ESP32) && ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
+static void usbRxEvent(void*, esp_event_base_t, int32_t, void*) { portalWake(); }
+#endif
+#if defined(NRF52_PLATFORM)
+extern "C" void tud_cdc_rx_cb(uint8_t itf) { (void)itf; portalWake(); }   // TinyUSB task: host bytes arrived
+#endif
+
+// DIO1, the button and USB input wake a blocked loop; on ESP32, DIO1 and the button also end light sleep.
+static void wakeSourcesBegin() {
+#if defined(P_LORA_DIO_1)
+  attachInterrupt(digitalPinToInterrupt(P_LORA_DIO_1), dio1Isr, RISING);
+#endif
+#if defined(PIN_USER_BTN)
+  attachInterrupt(digitalPinToInterrupt(PIN_USER_BTN), buttonIsr, CHANGE);
+#endif
+#if defined(ESP32)
+#if defined(P_LORA_DIO_1)
+  gpio_wakeup_enable((gpio_num_t)P_LORA_DIO_1, GPIO_INTR_HIGH_LEVEL);
+  gpio_set_intr_type((gpio_num_t)P_LORA_DIO_1, GPIO_INTR_POSEDGE);
+#endif
+#if defined(PIN_USER_BTN)
+  gpio_wakeup_enable((gpio_num_t)PIN_USER_BTN, USER_BTN_PRESSED == LOW ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
+  gpio_set_intr_type((gpio_num_t)PIN_USER_BTN, GPIO_INTR_DISABLE);
+#endif
+  esp_sleep_enable_gpio_wakeup();
+#if ARDUINO_USB_CDC_ON_BOOT && !ARDUINO_USB_MODE
+  Serial.onEvent(ARDUINO_USB_CDC_RX_EVENT, usbRxEvent);
+#endif
+#endif
+}
+
+// Blocks until notified or wait_ms passes.
+static void loopBlock(uint32_t wait_ms) {
+  uint32_t t0 = micros();
+  dbg.blocks++;
+  if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms) + 1) != 0) dbg.woken++;   // one tick over: never wake just short of a deadline
+  pass_wait_us += micros() - t0;
+}
+
+#if defined(ESP32)
+#define IDLE_WAIT_MS 20           // the ULP waiter's poll for the end of a ULP session
 #define IDLE_BOOT_GRACE_MS 60000
 #ifndef PORTAL_ULP_SESSION_US
 #define PORTAL_ULP_SESSION_US 1000000UL   // longest ULP session; a packet, a host write or BLE traffic ends it sooner
 #endif  // no sleep right after boot, so a flasher can still reach the USB port
-
-// Wakes the loop early (BLE writes); safe from any task.
-void portalWake() { if (loop_task) xTaskNotifyGive(loop_task); }
 
 static bool radio2On() {
   uint8_t t[MM_TRAILER_LEN];
@@ -997,28 +1085,33 @@ static void ulpWait(uint32_t max_us) {
 }
 
 // Whether anything needs the loop to keep spinning; otherwise it blocks and the power manager can light-sleep.
-static bool espBusy() {
+// tx_wait: only a KISS slot or TX delay wait is under way, which may block without the FEM gate.
+static bool espBusy(bool* tx_wait) {
+  *tx_wait = false;
   if (prefs.power_mode != portal::POWER_BATTERY || millis() < IDLE_BOOT_GRACE_MS) return true;
   if (usb_busy || wifi.joined() || scan.active) return true;
-  if (modem->isTxBusy() || modem->isHostOutputBackedUp() || mux.anyOutputPending() || mux.backedUp()) return true;
+  if (modem->isHostOutputBackedUp() || mux.anyOutputPending() || mux.backedUp()) return true;
   if (modSleepBusy() || modRxMode(MOD_RX_BUSY, nullptr)) return true;
   if (modRadioRawPacketWaiting() || (!portalRxdcAsleep() && modRadioRawIsReceiving())) return true;   // no SPI while a duty-cycled radio sleeps
   if (radio2On() && !coreUlpHopsOn()) return true;   // Radio2 on without the ULP: hops need the loop's timing
   for (int i = 0; i < PORTAL_BLE_LINKS; i++) if (comp_out[i].count) return true;
+  if (modem->isTxBusy()) {
+    if (modem->msUntilDue(millis()) == 0) return true;   // channel check, sending and done replies poll
+    *tx_wait = true;
+  }
   return false;
 }
 
-// A packet that finished while asleep raised DIO1 with no edge interrupt: latch the driver's interrupt from the level.
-static void espRearmDio1() {
+// Before a block: DIO1 and the button become level wakes. False when DIO1 is already high (a packet to read).
+static bool espArmWakes() {
 #if defined(P_LORA_DIO_1)
-  static portMUX_TYPE m = portMUX_INITIALIZER_UNLOCKED;
-  portENTER_CRITICAL(&m);
-  if (gpio_get_level((gpio_num_t)P_LORA_DIO_1)) {
-    gpio_set_intr_type((gpio_num_t)P_LORA_DIO_1, GPIO_INTR_HIGH_LEVEL);
-    gpio_set_intr_type((gpio_num_t)P_LORA_DIO_1, GPIO_INTR_POSEDGE);
-  }
-  portEXIT_CRITICAL(&m);
+  if (gpio_get_level((gpio_num_t)P_LORA_DIO_1)) return false;
+  gpio_set_intr_type((gpio_num_t)P_LORA_DIO_1, GPIO_INTR_HIGH_LEVEL);
 #endif
+#if defined(PIN_USER_BTN)
+  if (digitalRead(PIN_USER_BTN) != USER_BTN_PRESSED) gpio_set_intr_type((gpio_num_t)PIN_USER_BTN, USER_BTN_PRESSED == LOW ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
+#endif
+  return true;
 }
 #endif
 
@@ -1040,13 +1133,40 @@ static void rxdcPolicyLoop() {
   portalRxdcSetHolds(portal::rxdcHolds(in));
 }
 
-// Battery mode on nRF52: WFE sleep between passes, which the SoftDevice keeps BLE alive through.
-// Battery mode on ESP32: the loop blocks for up to IDLE_WAIT_MS and the power manager light-sleeps (BLE kept by its controller).
+// How long the loop may block: the nearest loop-owned timer, capped at portal::LOOP_WAIT_CAP_MS; 0 = run again now.
+static uint32_t loopWaitMs() {
+  if (scan.active) return 0;
+  const uint32_t now = millis();
+  portal::NextWake w;
+  w.in(portal_status::msUntilDue(hostCount(), prefs.power_mode == portal::POWER_MAINS, prefs.light_mode));
+  w.in(BlePort::msUntilDue(now));
+  w.in(modem->msUntilDue(now));
+  w.in(portalRxdcMsUntilDue(now));
+  w.in(transfer_hold.msLeft(now));
+  w.in(portal::msUntil(next_batt_ms, now));
+  w.in(portal::bufferMsUntilDue(now));
+  if (comp_tx.len) w.in(portal::msLeft(comp_tx_ms, COMP_TX_WAIT_MS, now));
+  if (usb_seen && !usb_session && (uint32_t)(now - usb_last_seen_ms) < USB_IN_USE_MS) w.in(USB_IN_USE_MS - (now - usb_last_seen_ms));   // the USB-in-use window ends
+#if defined(ESP32)
+  if (wifi.battery()) w.in(wifi.retry().remaining(now));
+#endif
+  return w.wait_ms;
+}
+
+// Battery mode: block until the nearest loop timer or a wake source; mains never blocks.
+// ESP32: the power manager light-sleeps through the block (BLE kept by its controller). nRF52: FreeRTOS idles the SoftDevice through it.
 static void idle() {
   if (portal_buzzer::busy()) return;   // Find my portal times its beeps from the loop
 #if defined(ESP32)
   if (!loop_task) { loop_task = xTaskGetCurrentTaskHandle(); coreUlpSetWaiter(ulpWait, PORTAL_ULP_SESSION_US); }
-  if (espBusy()) return;
+  bool tx_wait;
+  if (espBusy(&tx_wait)) return;
+  const uint32_t wait_ms = loopWaitMs();
+  if (wait_ms == 0 || !espArmWakes()) return;
+  if (tx_wait) {   // the radio sends next: no FEM gate and no ULP session
+    loopBlock(wait_ms);
+    return;
+  }
   if (radio2On()) {
     mediaMeshUlpHop();   // the ULP hops while the loop waits; it rearms DIO1 itself
     return;
@@ -1054,22 +1174,33 @@ static void idle() {
   uint32_t g0 = micros();
   portalRxdcSleep();   // FEM gate: the ULP bypasses the LNA while the radio sleeps; only the loop task transmits
   uint32_t t0 = micros();
-  ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
+  loopBlock(wait_ms);
   uint32_t t1 = micros();
-  pass_wait_us += t1 - t0;
   portalRxdcWake();
   uint32_t gate_us = (t0 - g0) + (micros() - t1);
   if (gate_us > dbg.max_gate_us) dbg.max_gate_us = gate_us;
-  espRearmDio1();
 #endif
 #if defined(NRF52_PLATFORM)
   if (prefs.power_mode != portal::POWER_BATTERY) return;
-  if (modem->isTxBusy() || modem->isHostOutputBackedUp() || mux.anyOutputPending()) return;
+  if (modem->isHostOutputBackedUp() || mux.anyOutputPending()) return;
   if (modSleepBusy() || modRxMode(MOD_RX_BUSY, nullptr)) return;
+  if (!loop_task) loop_task = xTaskGetCurrentTaskHandle();
+  const uint32_t wait_ms = loopWaitMs();
+  if (modem->isTxBusy()) {   // a KISS slot or TX delay wait blocks without the FEM hooks; the rest polls as before
+    if (wait_ms) loopBlock(wait_ms);
+    return;
+  }
+  // Radio2 hops on the loop's timing (its visit end is not exposed), and work due now: WFE until the next interrupt, as before.
+  if (wait_ms == 0 || modRadioChannelsActive() || modRadioRawPacketWaiting()) {
+    modRxMode(MOD_RX_SLEEP, nullptr);
+    uint32_t t0 = micros();
+    board.sleep(0);
+    pass_wait_us += micros() - t0;
+    modRxMode(MOD_RX_WAKE, nullptr);
+    return;
+  }
   modRxMode(MOD_RX_SLEEP, nullptr);
-  uint32_t t0 = micros();
-  board.sleep(0);
-  pass_wait_us += micros() - t0;
+  loopBlock(wait_ms);
   modRxMode(MOD_RX_WAKE, nullptr);
 #endif
 }
@@ -1086,7 +1217,7 @@ void setup() {
   if (!modRadioInit("portal-" PORTAL_VERSION "-" OTA_MOD_SHORT_SHA)) halt();
   radio_driver.begin();
   rng.begin(radio_driver.getRngSeed());
-  sensors.begin();
+  portalSensorsBegin(sensors);
 
   portal::prefsLoad(prefs);
   portalRxdcConfigure(prefs.rxdc_mode, prefs.rxdc_flags);
@@ -1173,6 +1304,7 @@ void setup() {
   portal::bufferBegin();
   portal_status::begin();
   portal_buzzer::begin();
+  wakeSourcesBegin();
   board.onBootComplete();
   heap_boot = heapFree();
 }
@@ -1196,6 +1328,7 @@ void loop() {
   memset(sec_us, 0, sizeof(sec_us));
   static uint32_t heap_at = 0;
   if (millis() - heap_at >= 1000) { heap_at = millis(); heapFree(); }
+  latchDio1();
   if (modRadioRawPacketWaiting()) {
     portalRxdcPacketWaiting();   // first thing in the pass: the cycle timer is stopped before it can put the chip to sleep under the packet
     dbg.dio_high_passes++;

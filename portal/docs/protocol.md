@@ -49,13 +49,13 @@ GetCapabilities (0x1B) adds:
 | 19 | MediaMesh second network |
 | 20 | ULP channel switching |
 | 21 | Frequency scanner |
-| 24 | Buzzer (Beep works) (0.2.17+) |
+| 24 | Buzzer (Beep works): T1000-E and RAK WisMesh Tag (0.2.17+) |
 | 25 | Status light (SetLight has an effect) (0.2.17+) |
 | 26 | Link list: GetLinks, Hello and DropLink (0.2.20+) |
 | 27 | Companion sessions per Bluetooth slot: per-link SetCompanionId, APP_START refusal, EndCompanion (0.2.22+) |
 | 28 | RX duty cycle: SetRxDutyCycle and GetRxDutyCycle (0.2.23+) |
 | 29 | FEM gate: the LNA is bypassed while the duty-cycled radio sleeps (0.2.23+) |
-| 30 | Location: SetLocation and GetLocation (0.2.32+) |
+| 30 | Location: SetLocation and GetLocation (0.2.32+). Portals have no GPS (compiled out, module held unpowered, 0.2.45+); the location is the one the host sets. |
 | 31 | Received-packet seq: SetRxSeq and RX_SEQ (0.2.34+) |
 
 ## MobMesh commands (0x60–0x6F)

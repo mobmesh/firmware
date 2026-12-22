@@ -47,6 +47,11 @@ struct ButtonGesture {
     }
     return ButtonAction::None;
   }
+
+  static const uint32_t HELD_POLL_MS = 20;   // while held, release and hold times are read by polling
+
+  // Milliseconds until update() must run again with no new press: a press itself wakes the loop.
+  uint32_t msUntilDue() const { return down ? HELD_POLL_MS : 0xFFFFFFFFu; }
 };
 
 }  // namespace portal

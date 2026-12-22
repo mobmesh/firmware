@@ -78,6 +78,7 @@ public:
   void agcReset(RxdcRadio& r);
   bool engaged() const { const RxdcState s = state(); return s == RXDC_S_ARMED || s == RXDC_S_CALIBRATING || s == RXDC_S_PAUSED; }
   bool agcResetPaused() const { return _recal_on && !_recalling && engaged(); }   // the scheduled AGC reset waits; the recalibration's own passes
+  uint32_t msUntilDue(uint32_t now_ms) const;   // until loop() next has timed work; 0 = run every pass
   bool busyHold() const { return _calib || _paused || _pause_req || _restart || _rearm; }
 
   RxdcState state() const;

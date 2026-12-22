@@ -18,6 +18,14 @@ struct BleTiming {
     if (elapsed_ms < slow_after_ms) return adv_mid_units;
     return adv_slow_units;
   }
+
+  // Milliseconds until advertisingInterval changes; 0xFFFFFFFF once it never will.
+  uint32_t msToNextStep(uint32_t elapsed_ms) const {
+    if (!fast_window_ms) return 0xFFFFFFFFu;
+    if (elapsed_ms < fast_window_ms) return fast_window_ms - elapsed_ms;
+    if (elapsed_ms < slow_after_ms) return slow_after_ms - elapsed_ms;
+    return 0xFFFFFFFFu;
+  }
 };
 
 namespace portal {

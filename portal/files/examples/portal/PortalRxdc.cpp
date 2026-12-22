@@ -298,7 +298,7 @@ static void femRelease(bool observe_bypass) {
     fem_listens += listens;
     fem_early += *femWord(FEM_ULP_FLAG_W + FEM_W_EARLY) & 0xFFFF;
     if (listens != 0 && (*femWord(FEM_ULP_FLAG_W + FEM_W_HAVE) & 0xFFFF) != 0) fem_wake_us = micros();   // the ULP saw a listen window this wait
-    if (us >= 5000 && loops < (us - 2500) / 100) fem_stalled++;   // a running loop takes about 10 us; allow 2.5 ms for the ULP start
+    if (us >= 5000 && us < 600000 && loops < (us - 2500) / 100) fem_stalled++;   // about 10 us a loop, 2.5 ms for the ULP start; the 16-bit count wraps past 0.65 s
 #if defined(P_LORA_DIO_1)
     if (digitalRead(P_LORA_DIO_1) == HIGH) fem_rx_waits++;   // a packet finished while the gate owned CTX
 #endif
@@ -556,6 +556,8 @@ bool portalRxdcArmed() { return radio_io.r != nullptr && engine.armed(); }
 
 bool portalRxdcAsleep() { return radio_io.r != nullptr && engine.asleep(radio_io); }
 
+uint32_t portalRxdcMsUntilDue(uint32_t now_ms) { return radio_io.r != nullptr ? engine.msUntilDue(now_ms) : 0xFFFFFFFFu; }
+
 void portalRxdcSleep() {
 #if defined(RXDC_FEM_GATE)
   femSleep();
@@ -633,6 +635,7 @@ void portalRxdcConfigure(uint8_t mode, uint8_t flags) { (void)mode; (void)flags;
 void portalRxdcSetHolds(uint8_t h) { (void)h; }
 bool portalRxdcArmed() { return false; }
 bool portalRxdcAsleep() { return false; }
+uint32_t portalRxdcMsUntilDue(uint32_t now_ms) { (void)now_ms; return 0xFFFFFFFFu; }
 void portalRxdcSleep() {}
 void portalRxdcWake() {}
 void portalRxdcFemDebug(char* out, size_t cap) {

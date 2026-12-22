@@ -22,6 +22,8 @@
 #include "FlashLog.h"
 #include "LinkFlow.h"
 #include "WifiRetry.h"
+#include "LoopWait.h"
+#include "rxdc/RxdcEngine.h"
 #include <map>
 #include <vector>
 #include <cstddef>
@@ -1189,6 +1191,100 @@ static void testWifiRetry() {
   CHECK(w.step(false, u + WifiRetry::FIRST_GAP_MS) == WifiRetry::START);
 }
 
+// Fake radio for the duty-cycle engine: arms and restarts always succeed.
+struct WaitRadio : RxdcRadio {
+  int16_t arm(uint32_t, uint32_t) override { return 0; }
+  int16_t continuous() override { return 0; }
+  void stop() override {}
+  bool busy() override { return false; }
+  bool restart(bool) override { return true; }
+  uint8_t sf() override { return 7; }
+  float bw() override { return 62.5f; }
+  uint32_t transitionUs() override { return 6000; }
+  bool recalibrate() override { return true; }
+  float temperatureC() override { return 25.0f; }
+};
+
+static void testLoopWait() {
+  using namespace portal;
+  // the nearest timer wins, capped at 1 s
+  NextWake w;
+  CHECK(w.wait_ms == LOOP_WAIT_CAP_MS);
+  w.in(LOOP_NOT_DUE); CHECK(w.wait_ms == 1000);
+  w.in(300); w.in(700); CHECK(w.wait_ms == 300 && !w.now());
+  w.in(0); CHECK(w.now());
+  CHECK(msLeft(100, 50, 120) == 30 && msLeft(100, 50, 150) == 0 && msLeft(100, 50, 400) == 0);
+  CHECK(msLeft(0xFFFFFFF0u, 100, 0x10) == 68);   // across the millis() wrap
+  CHECK(msUntil(500, 200) == 300 && msUntil(200, 500) == 0 && msUntil(0x10, 0xFFFFFFF0u) == 32);
+
+  // the light: the wait lands exactly on the next change of ledOnAt, for every mode, host count and moment of the cycle
+  int bad = 0;
+  for (uint8_t mode : {LIGHT_NORMAL, LIGHT_QUIET, LIGHT_OFF})
+    for (int mains = 0; mains < 2; mains++)
+      for (uint8_t hosts : {0, 1, 3, 8, 12}) {
+        const uint32_t cycle = ledCycleMs(hosts, mode);
+        for (uint32_t t = 0; t < cycle; t++) {
+          const uint32_t d = ledMsToChange(t, hosts, mains, mode);
+          const bool on = ledOnAt(t, hosts, mains, mode);
+          if (d == 0 || t + d > cycle) { bad++; continue; }
+          for (uint32_t k = t + 1; k < t + d; k++) if (ledOnAt(k, hosts, mains, mode) != on) { bad++; break; }
+          if (t + d < cycle && ledOnAt(t + d, hosts, mains, mode) == on) bad++;   // a wake that changes nothing
+        }
+      }
+  CHECK(bad == 0);
+  CHECK(ledMsToChange(0, 0, false, LIGHT_NORMAL) == LED_ON_MS);
+  CHECK(ledMsToChange(LED_ON_MS, 0, false, LIGHT_NORMAL) == 60000 - LED_ON_MS);   // alone: one wake a minute after the blink
+  CHECK(ledMsToChange(60000, 0, false, LIGHT_NORMAL) == 0);
+
+  // the button: a press wakes the loop; while held it is polled for release and hold times
+  ButtonGesture g;
+  CHECK(g.msUntilDue() == LOOP_NOT_DUE);
+  g.update(false, 900);
+  g.update(true, 1000);
+  CHECK(g.msUntilDue() == ButtonGesture::HELD_POLL_MS);
+  g.update(false, 1100);
+  CHECK(g.msUntilDue() == LOOP_NOT_DUE);
+
+  // advertising steps: 20 ms for 30 s, 152.5 ms to 120 s, then 318.75 ms; mains never steps
+  const BleTiming b = bleTiming(false);
+  CHECK(b.msToNextStep(0) == 30000 && b.msToNextStep(29999) == 1);
+  CHECK(b.msToNextStep(30000) == 90000 && b.msToNextStep(119000) == 1000);
+  CHECK(b.msToNextStep(120000) == LOOP_NOT_DUE);
+  for (uint32_t e : {0u, 12345u, 29999u, 30000u, 77777u, 119999u})
+    CHECK(b.advertisingInterval(e) == b.advertisingInterval(e + b.msToNextStep(e) - 1) && b.advertisingInterval(e) != b.advertisingInterval(e + b.msToNextStep(e)));
+  CHECK(bleTiming(true).msToNextStep(0) == LOOP_NOT_DUE);
+
+  // the transfer hold ends on time
+  TransferHold h;
+  CHECK(h.msLeft(5000) == LOOP_NOT_DUE);
+  h.note(1000);
+  CHECK(h.msLeft(1000) == TransferHold::HOLD_MS && h.msLeft(16000 - 1) == 1 && h.msLeft(16000) == LOOP_NOT_DUE);
+
+  // the duty-cycle engine: every pass while it holds the CPU, then the calibration and recalibration clocks
+  WaitRadio r;
+  RxdcEngine e;
+  CHECK(e.msUntilDue(0) == LOOP_NOT_DUE);   // off: nothing timed
+  e.setPowerSaving(true);
+  CHECK(e.msUntilDue(0) == 0);              // switching on is pending
+  e.loop(r, 0);
+  CHECK(e.msUntilDue(1) == 0);              // held until the restart re-arms
+  e.start(r, 2);
+  CHECK(e.armed() && e.msUntilDue(2) == 0);   // first calibration due
+  e.loop(r, 3);
+  CHECK(e.msUntilDue(4) == 0);              // calibrating
+  e.floorDone(100);
+  e.loop(r, 101);
+  e.start(r, 102);
+  CHECK(e.armed() && e.msUntilDue(102) == RXDC_CALIB_EVERY_MS - 2);
+  CHECK(e.msUntilDue(100 + RXDC_CALIB_EVERY_MS) == 0);
+  e.setRecal(true);
+  CHECK(e.msUntilDue(200) == 0);            // the first recalibration base is taken on the next pass
+  e.loop(r, 200);
+  CHECK(e.msUntilDue(200) == RXDC_CALIB_EVERY_MS - 100);   // the batch comes before the temperature read
+  e.agcReset(r);
+  CHECK(e.msUntilDue(300) == 0);
+}
+
 int main() {
   testFlashLog();
   testLinkFlow();
@@ -1212,6 +1308,7 @@ int main() {
   testRxdc();
   testBleTiming();
   testLocation();
+  testLoopWait();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

@@ -31,4 +31,19 @@ inline bool ledOnAt(uint32_t t, uint8_t hosts, bool mains, uint8_t mode) {
   return mains ? !inPulse : inPulse;
 }
 
+// Milliseconds from t into a cycle until ledOnAt can next change: a pulse edge or the cycle's end.
+inline uint32_t ledMsToChange(uint32_t t, uint8_t hosts, bool mains, uint8_t mode) {
+  const uint32_t cycle = ledCycleMs(hosts, mode);
+  if (t >= cycle) return 0;
+  if (mode == LIGHT_OFF) return cycle - t;
+  if (mode != LIGHT_NORMAL) return !hosts && t < LED_ON_MS ? LED_ON_MS - t : cycle - t;
+  const uint32_t pulses = hosts ? (hosts < LED_MAX_PULSES ? hosts : LED_MAX_PULSES) : 1;
+  const uint32_t pulse = mains ? LED_DARK_MS : LED_ON_MS;
+  const uint32_t period = pulse + (mains ? LED_DARK_GAP_MS : LED_GAP_MS);
+  if (t >= pulses * period) return cycle - t;
+  const uint32_t r = t % period;
+  if (r < pulse) return pulse - r;
+  return t / period + 1 < pulses ? period - r : cycle - t;   // after the last pulse nothing changes until the cycle ends
+}
+
 }  // namespace portal

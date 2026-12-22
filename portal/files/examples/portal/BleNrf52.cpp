@@ -93,6 +93,7 @@ static void onConnect(uint16_t conn) {
     fillConnParams(&p, true);
     sd_ble_gap_conn_param_update(conn, &p);
     g_adv_kick = true;   // advertising stops on connect; loop starts it again while a slot is free
+    portalWake();
     return;
   }
   // No free slot (the SoftDevice allows only g_nslots): refuse it.
@@ -107,6 +108,7 @@ static void onDisconnect(uint16_t conn, uint8_t reason) {
   g_conn[i] = BLE_CONN_HANDLE_INVALID;
   g_fast_until[i] = 0;
   g_adv_kick = true;
+  portalWake();
 }
 
 static void onRxWrite(uint16_t conn, BLECharacteristic* chr, uint8_t* data, uint16_t len) {
@@ -114,10 +116,14 @@ static void onRxWrite(uint16_t conn, BLECharacteristic* chr, uint8_t* data, uint
   if (g_ports && i >= 0) g_ports[i].onRx(chr == &nus_rx ? BlePort::COMP : BlePort::KISS, data, len);
 }
 
+// A phone turned notifications on or off: the loop recounts hosts now.
+static void onCccd(uint16_t conn, BLECharacteristic* chr, uint16_t value) { (void)conn; (void)chr; (void)value; portalWake(); }
+
 // One notify characteristic and one write characteristic for a service.
 static void beginPair(BLEService& svc, BLECharacteristic& tx, BLECharacteristic& rx) {
   svc.begin();
   tx.setProperties(CHR_PROPS_NOTIFY);
+  tx.setCccdWriteCallback(onCccd, false);   // direct from the BLE task
   tx.setPermission(SECMODE_OPEN, SECMODE_NO_ACCESS);
   tx.setMaxLen(RBM_BLE_MTU - 3);
   tx.begin();
@@ -270,6 +276,16 @@ void BlePort::setBattery(uint8_t pct) {
 
 void BlePort::onRx(Chan c, const uint8_t* data, uint16_t len) {
   if (!rxAccept(c, data, len)) _rx_dropped += len;
+  portalWake();
+}
+
+uint32_t BlePort::msUntilDue(uint32_t now) {
+  auto until = [now](uint32_t due) { const int32_t d = (int32_t)(due - now); return d <= 0 ? 0u : (uint32_t)d; };
+  if (g_adv_kick) return 0;
+  uint32_t best = until(g_next_watchdog);
+  if (!g_quiet && Bluefruit.Advertising.isRunning()) { const uint32_t d = g_timing.msToNextStep(now - g_adv_started_ms); if (d < best) best = d; }
+  for (int i = 0; i < g_nslots; i++) if (g_fast_until[i] && until(g_fast_until[i]) < best) best = until(g_fast_until[i]);
+  return best;
 }
 
 int BlePort::readFrame(uint8_t* buf, int max) { return popFrame(buf, max); }

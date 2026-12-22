@@ -197,6 +197,18 @@ uint16_t bufferRead(uint32_t since, uint8_t* out, uint16_t max_bytes, uint16_t* 
   return ring->read(since, out, max_bytes, out_len, next, now_ms, now_epoch);
 }
 
+uint32_t bufferMsUntilDue(uint32_t now) {
+#if HAS_FLASH_LOG
+  if (!flash_log.enabled() || !ring || ring->info().next_seq <= ring->savedSeq()) return 0xFFFFFFFFu;
+  const uint32_t due = held && (int32_t)(hold_until_ms - next_check_ms) > 0 ? hold_until_ms : next_check_ms;
+  const int32_t d = (int32_t)(due - now);
+  return d <= 0 ? 0 : (uint32_t)d;
+#else
+  (void)now;
+  return 0xFFFFFFFFu;
+#endif
+}
+
 void bufferLoop() {
 #if HAS_FLASH_LOG
   if (!flash_log.enabled() || !ring) return;

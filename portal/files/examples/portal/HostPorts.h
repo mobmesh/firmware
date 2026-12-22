@@ -66,7 +66,7 @@ static const uint32_t BLE_SETUP_FAST_MS = 10000;
 static const uint16_t BLE_SETUP_MIN_MS = 15, BLE_SETUP_MAX_MS = 30;
 inline bool bleSetupIsFast(const BleTiming& t) { return t.conn_min_ms <= BLE_SETUP_MIN_MS && t.conn_latency == 0; }
 
-// Wakes the main loop early from its idle wait (ESP32 battery mode); defined in main.cpp.
+// Wakes the main loop early from its battery-mode wait; safe from any task, not from an ISR. Defined in main.cpp.
 void portalWake();
 
 class BlePort : public rbm::HostPort {
@@ -83,6 +83,7 @@ public:
   static void setQuiet(bool quiet);
   static uint32_t powerCycles();
   static void loopAll();   // advertising while a slot is free, watchdog, fast-to-slow switch
+  static uint32_t msUntilDue(uint32_t now);   // until loopAll next has timed work: an advertising step, a setup window's end, the watchdog
   // Standard BLE Battery Service (0x180F): every subscribed phone gets it. No KISS command. pct 0-100.
   static void setBattery(uint8_t pct);
   static int slots();            // slots granted at begin

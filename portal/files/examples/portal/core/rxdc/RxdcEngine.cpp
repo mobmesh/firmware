@@ -190,3 +190,28 @@ RxdcState RxdcEngine::state() const {
   if (_fails >= RXDC_MAX_ARM_FAILS) return RXDC_S_FALLBACK;
   return RXDC_S_ARMED;
 }
+
+// Mirrors loop() and recalStep(): the soonest of the calibration batch, the recalibration clock and its temperature read.
+uint32_t RxdcEngine::msUntilDue(uint32_t now_ms) const {
+  if (busyHold() || wanted() != _active) return 0;
+  uint32_t best = 0xFFFFFFFFu;
+  auto left = [now_ms](uint32_t start, uint32_t period) { const uint32_t e = now_ms - start; return e >= period ? 0u : period - e; };
+  if (_active && _armed) {
+    if (_calib_due) return 0;
+    best = left(_calib_last, RXDC_CALIB_EVERY_MS);
+  }
+  if (_recal_on) {
+    if (_recal_base) return 0;
+    if (engaged()) {
+      uint32_t r;
+      if (_recal_due) r = _armed ? left(_recal_try, RXDC_RECAL_TRY_MS) : 0xFFFFFFFFu;
+      else {
+        r = left(_recal_last, RXDC_RECAL_EVERY_MS);
+        const uint32_t t = left(_temp_at, RXDC_RECAL_TEMP_MS);
+        if (t < r) r = t;
+      }
+      if (r < best) best = r;
+    }
+  }
+  return best;
+}

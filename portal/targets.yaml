@@ -1,7 +1,7 @@
 # MobMesh portal builds. Read by portal/build.py; built by .github/workflows/build-portal.yml.
 upstream_repo: https://github.com/meshcore-dev/MeshCore.git
 upstream_ref: repeater-v1.19.0
-version: 0.2.44
+version: 0.2.45
 
 # Read-only from mods/: the repeater's radio switching (core) and MediaMesh profile, the shim's
 # radiolib hook hunks only, and the hook glue the repo's own generator writes for them.
@@ -24,6 +24,10 @@ build_flags:
   - -D RBM_MAX_LINKS=6
   - -D PORTAL_BLE_LINKS=3
 
+# Removed from every portal env: GPS is compiled out (the portal keeps a host-set location instead).
+build_unflags:
+  - -D ENV_INCLUDE_GPS=1
+
 targets:
   - board: heltec_v4
     label: Heltec V4
@@ -41,9 +45,10 @@ targets:
 
   - board: heltec_v4_r8
     label: Heltec V4 R8
+    # No buzzer on the base board: upstream sets PIN_BUZZER only for the TFT kit.
     base_env: heltec_v4_r8_kiss_modem
     esp32_framework: true
-    build_flags: [-D PORTAL_BOARD_KIND=3, -D MOBMESH_HAS_SX1262, -D PORTAL_RXDC, -D MOBMESH_HAS_FEM_LNA, -D PIN_STATUS_LED=46, -D LED_STATE_ON=HIGH, -D PORTAL_BUZZER]
+    build_flags: [-D PORTAL_BOARD_KIND=3, -D MOBMESH_HAS_SX1262, -D PORTAL_RXDC, -D MOBMESH_HAS_FEM_LNA, -D PIN_STATUS_LED=46, -D LED_STATE_ON=HIGH]
 
   - board: heltec_tracker_v2
     label: Heltec Wireless Tracker V2

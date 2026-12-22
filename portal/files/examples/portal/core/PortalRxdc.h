@@ -39,6 +39,7 @@ public:
   static const uint32_t HOLD_MS = 15000;   // outlasts the app's 10-15 s remote CLI reply wait
   void note(uint32_t now_ms) { _last = now_ms; _seen = true; }
   bool active(uint32_t now_ms) const { return _seen && (uint32_t)(now_ms - _last) < HOLD_MS; }
+  uint32_t msLeft(uint32_t now_ms) const { return active(now_ms) ? HOLD_MS - (uint32_t)(now_ms - _last) : 0xFFFFFFFFu; }   // until the hold ends
 private:
   uint32_t _last = 0;
   bool _seen = false;
