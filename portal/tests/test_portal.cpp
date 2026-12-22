@@ -21,6 +21,7 @@
 #include "RxSeqMap.h"
 #include "FlashLog.h"
 #include "LinkFlow.h"
+#include "WifiRetry.h"
 #include <map>
 #include <vector>
 #include <cstddef>
@@ -1147,9 +1148,51 @@ static void testLinkFlow() {
   CHECK(portal::idlestSlot(last, 0, 1000) == -1);
 }
 
+static void testWifiRetry() {
+  using portal::WifiRetry;
+  WifiRetry r;
+  uint32_t t = 1000;
+  r.reset(t);
+  CHECK(r.phase() == WifiRetry::TRYING && r.tries() == 1);
+  // No AP: each try ends after TRY_MS with the radio off; gaps go 15, 30, 60, 120, 240, 300, 300 s.
+  const uint32_t want[] = { 15000, 30000, 60000, 120000, 240000, 300000, 300000 };
+  for (uint32_t w : want) {
+    CHECK(r.step(false, t + WifiRetry::TRY_MS - 1) == WifiRetry::NONE);
+    t += WifiRetry::TRY_MS;
+    CHECK(r.step(false, t) == WifiRetry::STOP && r.phase() == WifiRetry::WAITING);
+    CHECK(r.remaining(t) == w);
+    CHECK(r.step(false, t + w - 1) == WifiRetry::NONE);
+    t += w;
+    CHECK(r.step(false, t) == WifiRetry::START && r.phase() == WifiRetry::TRYING);
+  }
+  CHECK(r.tries() == 8);
+  // A join resets the gap; a drop retries after FIRST_GAP_MS, then doubles again.
+  CHECK(r.step(true, t + 5000) == WifiRetry::NONE && r.phase() == WifiRetry::JOINED && r.gap() == WifiRetry::FIRST_GAP_MS);
+  CHECK(r.remaining(t + 5000) == 0);
+  CHECK(r.step(true, t + 100000) == WifiRetry::NONE);
+  t += 200000;
+  CHECK(r.step(false, t) == WifiRetry::STOP && r.remaining(t) == WifiRetry::FIRST_GAP_MS);
+  t += WifiRetry::FIRST_GAP_MS;
+  CHECK(r.step(false, t) == WifiRetry::START);
+  t += WifiRetry::TRY_MS;
+  CHECK(r.step(false, t) == WifiRetry::STOP && r.remaining(t) == 30000);
+  // Reset (boot, setting change, power mode change) tries at once with the first gap.
+  r.reset(t + 1);
+  CHECK(r.phase() == WifiRetry::TRYING && r.gap() == WifiRetry::FIRST_GAP_MS && r.tries() == 1);
+  // Across the millis() wrap.
+  WifiRetry w;
+  uint32_t u = 0xFFFFF000u;
+  w.reset(u);
+  u += WifiRetry::TRY_MS;
+  CHECK(w.step(false, u) == WifiRetry::STOP);
+  CHECK(w.step(false, u + WifiRetry::FIRST_GAP_MS - 1) == WifiRetry::NONE);
+  CHECK(w.step(false, u + WifiRetry::FIRST_GAP_MS) == WifiRetry::START);
+}
+
 int main() {
   testFlashLog();
   testLinkFlow();
+  testWifiRetry();
   testRxSeq();
   testRollingBuffer();
   testRouterCommands();

@@ -11,6 +11,7 @@
 #include <WiFi.h>
 #include "core/KissCore.h"
 #include "core/LinkFlow.h"
+#include "core/WifiRetry.h"
 
 #define PORTAL_TCP_PORT 5055
 #define TCP_WRITE_MAX 1460   // one segment per link per pass
@@ -41,9 +42,20 @@ public:
   bool joined() const;
   uint32_t ip() const;
   int8_t rssi() const;
+  // Battery joins: the schedule, and whether the radio is on now (mains keeps it on).
+  bool battery() const { return _enabled && _battery; }
+  const portal::WifiRetry& retry() const { return _retry; }
+  bool radioOn() const { return _radio_on; }
 private:
   WiFiServer* _server = nullptr;
   WiFiClient _pending;   // accepted while full; adopted next pass into the evicted slot
+  bool _battery = false;    // battery: no auto-reconnect, radio off between scheduled tries
+  bool _radio_on = false;
+  bool _listening = false;
+  portal::WifiRetry _retry;
+  void radioStart();
+  void radioStop();
+  void dropClients();
   bool _enabled = false;
   bool _mdns = false;
   char _host[24];

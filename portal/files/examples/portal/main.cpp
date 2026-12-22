@@ -730,7 +730,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       return true;
     }
     case 0x6E: {   // GetDebug: loop health since the last read, as text
-      char text[512];
+      char text[rbm::MAX_FRAME - 1];   // type and command bytes plus the text fit one KISS frame; a longer reply is dropped unrouted
       const rbm::LinkStats& us = mux.stats(LINK_USB);
       snprintf(text, sizeof(text), "passes=%lu max_pass_us=%lu max_awake_us=%lu max_awake_at=%s max_radio_us=%lu max_gate_us=%lu dio_high=%lu dio_high_max_us=%lu rx=%lu rx_ch1=%lu ch=%u "
                "usb_out=%lu usb_skip=%lu usb_stalls=%lu usb_blips=%lu",
@@ -742,6 +742,13 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
 #if defined(ESP32)
       used = strlen(text);
       snprintf(text + used, sizeof(text) - used, " ble_cycles=%lu", (unsigned long)BlePort::powerCycles());
+      // Battery Wi-Fi schedule: radio on or off, the phase (0 trying, 1 joined, 2 waiting), tries since reset, s left, next gap s.
+      if (wifi.battery()) {
+        used = strlen(text);
+        snprintf(text + used, sizeof(text) - used, " wifi_radio=%d wifi_phase=%d wifi_tries=%lu wifi_left_s=%lu wifi_gap_s=%lu", wifi.radioOn() ? 1 : 0,
+                 (int)wifi.retry().phase(), (unsigned long)wifi.retry().tries(), (unsigned long)(wifi.retry().remaining(millis()) / 1000),
+                 (unsigned long)(wifi.retry().gap() / 1000));
+      }
 #endif
       used = strlen(text);
       uint32_t heap_now = heapFree();
