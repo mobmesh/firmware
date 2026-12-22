@@ -1,7 +1,7 @@
 # MobMesh portal builds. Read by portal/build.py; built by .github/workflows/build-portal.yml.
 upstream_repo: https://github.com/meshcore-dev/MeshCore.git
 upstream_ref: repeater-v1.19.0
-version: 0.2.43
+version: 0.2.44
 
 # Read-only from mods/: the repeater's radio switching (core) and MediaMesh profile, the shim's
 # radiolib hook hunks only, and the hook glue the repo's own generator writes for them.
@@ -37,7 +37,7 @@ targets:
     # so the portal extends the board section and adds KissModem.cpp itself.
     base_section: Heltec_t096
     nrf52: true
-    build_flags: [-D PORTAL_BOARD_KIND=2, -D MOBMESH_HAS_SX1262, -D PORTAL_RXDC, -D MOBMESH_HAS_FEM_LNA, -UDISPLAY_CLASS]
+    build_flags: [-D PORTAL_BOARD_KIND=2, -D MOBMESH_HAS_SX1262, -D PORTAL_RXDC, -D MOBMESH_HAS_FEM_LNA, -D PORTAL_DCDC, -UDISPLAY_CLASS]
 
   - board: heltec_v4_r8
     label: Heltec V4 R8
@@ -69,4 +69,4 @@ targets:
     # Upstream's Heltec_t1_kiss_modem has the same bare "-U DISPLAY_CLASS" split as the T096.
     base_section: Heltec_t1
     nrf52: true
-    build_flags: [-D PORTAL_BOARD_KIND=7, -D MOBMESH_HAS_SX1262, -D PORTAL_RXDC, -UDISPLAY_CLASS]
+    build_flags: [-D PORTAL_BOARD_KIND=7, -D MOBMESH_HAS_SX1262, -D PORTAL_RXDC, -D PORTAL_DCDC, -UDISPLAY_CLASS]

@@ -308,6 +308,16 @@ static portal::LinkTable links;
 extern "C" char __HeapLimit[];
 extern "C" void* _sbrk(ptrdiff_t);
 #endif
+#if defined(NRF52_PLATFORM) && defined(PORTAL_DCDC)
+#include <nrf_soc.h>
+// Upstream's T096 and T1 boards are DC-DC boards whose begin() skips the DC-DC step; switch REG1 to DC-DC here.
+static void portalDcdcOn() {
+  uint8_t sd_on = 0;
+  sd_softdevice_is_enabled(&sd_on);
+  if (sd_on) sd_power_dcdc_mode_set(NRF_POWER_DCDC_ENABLE);
+  else NRF_POWER->DCDCEN = 1;
+}
+#endif
 static uint32_t heap_min = UINT32_MAX;
 static uint32_t heap_boot = 0;   // free heap at the end of setup()
 static uint32_t heapFree() {
@@ -749,6 +759,9 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
                  (int)wifi.retry().phase(), (unsigned long)wifi.retry().tries(), (unsigned long)(wifi.retry().remaining(millis()) / 1000),
                  (unsigned long)(wifi.retry().gap() / 1000));
       }
+#elif defined(NRF52_PLATFORM)
+      used = strlen(text);
+      snprintf(text + used, sizeof(text) - used, " dcdc=%lu", (unsigned long)NRF_POWER->DCDCEN);   // 1 = REG1 on DC-DC
 #endif
       used = strlen(text);
       uint32_t heap_now = heapFree();
@@ -1067,6 +1080,9 @@ void setup() {
   esp_log_level_set("*", ESP_LOG_NONE);
 #endif
   board.begin();
+#if defined(NRF52_PLATFORM) && defined(PORTAL_DCDC)
+  portalDcdcOn();
+#endif
   if (!modRadioInit("portal-" PORTAL_VERSION "-" OTA_MOD_SHORT_SHA)) halt();
   radio_driver.begin();
   rng.begin(radio_driver.getRngSeed());
