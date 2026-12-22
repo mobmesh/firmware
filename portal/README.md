@@ -45,7 +45,3 @@ Firmware lands in `~/.cache/mobmesh/portal-build/out/` as `<board>_portal_mobmes
 | Seeed T1000-E | – |
 | RAK WisMesh Tag | – |
 | Heltec T1 | – |
-
-## Credits
-
-Host links, KISS framing and the mux come from Ratatosk Modem (MIT). The modem protocol is upstream MeshCore's (MIT).
