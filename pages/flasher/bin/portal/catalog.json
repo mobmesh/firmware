@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "kind": "portal",
- "generated": "2026-12-22T17:42:50Z",
+ "generated": "2026-12-22T21:13:48Z",
  "boards": [
   {
    "key": "heltec_v4",
@@ -10,11 +10,11 @@
    "engine": "esptool",
    "file": "heltec_v4_portal_mobmesh.factory.bin",
    "address": 0,
-   "size": 1769376,
-   "sha256": "437f1d13b5d68839d782fa952252a57e65b8f139059f76a165fafd9239137a60",
-   "version": "0.2.45",
-   "commit": "46eea516c46d+dirty",
-   "built": "2026-12-22T17:42:50Z"
+   "size": 1769680,
+   "sha256": "e0bd2e5069d57b0947a10850516c347ef07600a632b413a44b4e4d2c109d52f7",
+   "version": "0.2.46",
+   "commit": "3a87f13b3192+dirty",
+   "built": "2026-12-22T21:13:48Z"
   },
   {
    "key": "heltec_t096",
@@ -22,11 +22,11 @@
    "chip": "nrf52840",
    "engine": "dfu",
    "file": "heltec_t096_portal_mobmesh.zip",
-   "size": 426943,
-   "sha256": "6498297b532ef737fc43c187c9182d061927448946aace7e6bf9fa281bf06a25",
-   "version": "0.2.45",
-   "commit": "46eea516c46d+dirty",
-   "built": "2026-12-22T17:42:50Z"
+   "size": 427407,
+   "sha256": "dc6dfecacf88627851600c9adb03a215f49e207c474e50b93fcfb1e51d41c00f",
+   "version": "0.2.46",
+   "commit": "3a87f13b3192+dirty",
+   "built": "2026-12-22T21:13:48Z"
   },
   {
    "key": "heltec_v4_r8",
@@ -35,11 +35,11 @@
    "engine": "esptool",
    "file": "heltec_v4_r8_portal_mobmesh.factory.bin",
    "address": 0,
-   "size": 1772960,
-   "sha256": "5db5357a93c63e9adf1087b74763d1a8138f99ca18707cab8c0e286678c1c59a",
-   "version": "0.2.45",
-   "commit": "46eea516c46d+dirty",
-   "built": "2026-12-22T17:42:50Z"
+   "size": 1773280,
+   "sha256": "7738377428a110db3f1768c295f9183def38c117c143b5628149120b31fc8435",
+   "version": "0.2.46",
+   "commit": "3a87f13b3192+dirty",
+   "built": "2026-12-22T21:13:48Z"
   },
   {
    "key": "heltec_tracker_v2",
@@ -48,11 +48,11 @@
    "engine": "esptool",
    "file": "heltec_tracker_v2_portal_mobmesh.factory.bin",
    "address": 0,
-   "size": 1793152,
-   "sha256": "e36c628bdfd7b332757b0104b2958d3b665123b7655cb1acefe98d051870bdaa",
-   "version": "0.2.45",
-   "commit": "46eea516c46d+dirty",
-   "built": "2026-12-22T17:42:50Z"
+   "size": 1793424,
+   "sha256": "de6c407af0857caf1091f2f3be84e28bddd68bcbdd30e76df823857d7750f41c",
+   "version": "0.2.46",
+   "commit": "3a87f13b3192+dirty",
+   "built": "2026-12-22T21:13:48Z"
   },
   {
    "key": "t1000e",
@@ -60,11 +60,11 @@
    "chip": "nrf52840",
    "engine": "dfu",
    "file": "t1000e_portal_mobmesh.zip",
-   "size": 337679,
-   "sha256": "ff87c44adf9286f77fb819f3dbc2c1701087090a0ae0bd4f8af717b6f704bc76",
-   "version": "0.2.45",
-   "commit": "46eea516c46d+dirty",
-   "built": "2026-12-22T17:42:50Z"
+   "size": 337487,
+   "sha256": "9b1a119dd7928d5eb5f7e548966aa9f483e3a2c4b02b1ee067ebbb45aa713914",
+   "version": "0.2.46",
+   "commit": "3a87f13b3192+dirty",
+   "built": "2026-12-22T21:13:48Z"
   },
   {
    "key": "rak_wismesh_tag",
@@ -72,11 +72,11 @@
    "chip": "nrf52840",
    "engine": "dfu",
    "file": "rak_wismesh_tag_portal_mobmesh.zip",
-   "size": 402187,
-   "sha256": "f7a3f0054321eff6326821074c75679bfab97b5588a705f0b0a043343b7e316d",
-   "version": "0.2.45",
-   "commit": "46eea516c46d+dirty",
-   "built": "2026-12-22T17:42:50Z"
+   "size": 402827,
+   "sha256": "4223c89a03432ffdb7bab3ec1f348bf166004fcf1910410e30cb8084acc99500",
+   "version": "0.2.46",
+   "commit": "3a87f13b3192+dirty",
+   "built": "2026-12-22T21:13:48Z"
   },
   {
    "key": "heltec_t1",
@@ -84,11 +84,11 @@
    "chip": "nrf52840",
    "engine": "dfu",
    "file": "heltec_t1_portal_mobmesh.zip",
-   "size": 425363,
-   "sha256": "3a8afa04fb4cb5bfd00a6140481d67856e9af6ee5bb74f3a4ba1536651f0940a",
-   "version": "0.2.45",
-   "commit": "46eea516c46d+dirty",
-   "built": "2026-12-22T17:42:50Z"
+   "size": 426018,
+   "sha256": "f8e02042c8b38d5937fbeb820b9abde007ae1495e8674a38aa56542e4c5e3415",
+   "version": "0.2.46",
+   "commit": "3a87f13b3192+dirty",
+   "built": "2026-12-22T21:13:48Z"
   }
  ]
 }
