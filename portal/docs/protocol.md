@@ -17,6 +17,16 @@ A portal speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, 
 - Each link gets at most one write per loop pass (0.2.41+). A link that stays nearly full for 2 s while taking only a trickle stops holding the other links until it drains to half; its own replies and pushes are dropped meanwhile (0.2.42+). On ESP32 BLE, at most 4 notifications per phone wait in the stack for its confirm (cleared after 1 s with none), and none are sent while Bluedroid reports the link congested.
 - Received radio packets (DATA, then RX_META) go to every connected link; a link that turned on SetRxSeq also gets RX_SEQ after them.
 
+## AGC reset (0.2.46+)
+
+The portal no longer resets the radio's AGC on a timer. Codes 0x1C and 0x1D (formerly SetAgcResetInterval and GetAgcResetInterval) are reserved and answer `ERROR 0x05` (UnknownCmd), locked or not.
+
+- SX1262 boards (Heltec V4, V4 R8, Wireless Tracker V2, T096, T1, RAK WisMesh Tag) keep the AGC lock-up guard on: register 0x08B5 bit 0, set at init, after SetRadio, after a scan and after every AGC reset, and kept through duty-cycle sleep. The T1000-E (LR1110) does not need it.
+- Lock watch: at most once a minute, only on a pass where the radio is already in continuous receive (never waking a duty-cycled radio), the portal reads 0x08B5 and 0x08BF. 0x08BF reading 08 12 twice, 2 s apart, is a lock: one AGC reset, the guard set again, `agc_locks` counted. A guard found off is set again and counted in `agc_fixes`.
+- The AGC is still reset when a scan ends, as the radio is restored.
+- Noise floor (GetNoiseFloor): samples wait 20 ms after every receive start (after a send, a retune, an AGC reset), so with no periodic reset to clear it the floor cannot latch at -120 dBm.
+- SetRadio and the scan's restore put the radio in standby while they retune; receive restarts at once on the new settings.
+
 ## Removed upstream commands
 
 Answer `ERROR 0x08` (unsupported). The user's identity and keys live only in the app; the portal stores none.
@@ -32,14 +42,14 @@ Answer `ERROR 0x08` (unsupported). The user's identity and keys live only in the
 
 Once the portal is claimed (an owner key is set), these answer `ERROR 0x09` (locked) until the link has unlocked:
 
-- 0x09 SetRadio, 0x0A SetTxPower, 0x18 Reboot, 0x1C SetAgcResetInterval, 0x1E SetFemState, 0x20 SetRxBoostedGain
+- 0x09 SetRadio, 0x0A SetTxPower, 0x18 Reboot, 0x1E SetFemState, 0x20 SetRxBoostedGain
 - 0x60 SetNetworks, 0x63 SetWifi, 0x6B SetPowerMode, 0x5C SetRxDutyCycle, 0x5E SetLocation
 
 DATA, every Get command and the KISS parameter frames stay open.
 
 ## Capabilities
 
-GetCapabilities (0x1B) adds:
+GetCapabilities (0x1B) adds the bits below. Bit 0 (formerly AGC reset interval control) is reserved and sent as 0 (0.2.46+).
 
 | Bit | Meaning |
 | --- | --- |
@@ -78,7 +88,7 @@ Answers are the command code | 0x80 (0xE0–0xEF), or `OK 0xF0` / `ERROR 0xF1 <c
 | 0x65 | GetBufferInfo | – | 0xE5: oldest seq, next seq, count, bytes used, capacity, dropped (6 × u32); oldest and count include the flash log, bytes and capacity are the RAM ring's, dropped counts records lost from both |
 | 0x66 | ReadBuffer | since seq u32, optional max bytes u16 (≤ 400) | 0xE6: count u8, next seq u32, then records: len u8, seq u32, rx epoch u32 (0 = clock unknown), age s u32 (0xFFFFFFFF = unknown), port u8, SNR×4 i8, RSSI i8, packet |
 | 0x67 | SetTime | epoch seconds u32 | OK |
-| 0x6E | GetDebug | – | 0xEE: loop health text since the last read, the counters reset by each read (passes, longest pass including time asleep in Battery mode, max_awake_us = longest pass with its sleep left out (0.2.23+), max_awake_at = the loop section that took longest in that pass and max_radio_us = longest time one pass spent in radio receive and upkeep (0.2.25+), max_gate_us = longest time one pass spent engaging and releasing the FEM gate (0.2.26+), received per channel), then heap= heap_min= heap_boot= (free heap bytes now, lowest since boot, at boot end), ble_slots=, ble_conns=, comp= (companion clients; on ESP32 in battery mode with Wi-Fi set, wifi_radio=, wifi_phase=, wifi_tries=, wifi_left_s=, wifi_gap_s= come just before heap=, 0.2.43+, see Wi-Fi; on nRF52 dcdc= instead, 1 = the core runs on the DC-DC regulator, 0.2.44+), then on boards with the ESP32 FEM gate fem_waits=, fem_wait_ms=, fem_loops=, fem_listens=, fem_stalled=, fem_rx_waits=, fem_late=, fem_early= (gate counters since boot, not reset by a read; 0.2.25+), fem_lead_us= and the CTX pad as left while awake: ctx_in= (pin level), ctx_out= (output latch), ctx_oe= (output enable), ctx_rtc= (1 = on the RTC IO mux), ctx_hold=, csd_in= (0.2.26+) |
+| 0x6E | GetDebug | – | 0xEE: loop health text since the last read, the counters reset by each read (passes, longest pass including time asleep in Battery mode, max_awake_us = longest pass with its sleep left out (0.2.23+), max_awake_at = the loop section that took longest in that pass and max_radio_us = longest time one pass spent in radio receive and upkeep (0.2.25+), max_gate_us = longest time one pass spent engaging and releasing the FEM gate (0.2.26+), received per channel), then heap= heap_min= heap_boot= (free heap bytes now, lowest since boot, at boot end), ble_slots=, ble_conns=, comp= (companion clients; on ESP32 in battery mode with Wi-Fi set, wifi_radio=, wifi_phase=, wifi_tries=, wifi_left_s=, wifi_gap_s= come just before heap=, 0.2.43+, see Wi-Fi; on nRF52 dcdc= instead, 1 = the core runs on the DC-DC regulator, 0.2.44+), then on boards with the ESP32 FEM gate fem_waits=, fem_wait_ms=, fem_loops=, fem_listens=, fem_stalled=, fem_rx_waits=, fem_late=, fem_early= (gate counters since boot, not reset by a read; 0.2.25+), the CTX pad as left while awake: ctx_in= (pin level), ctx_out= (output latch), ctx_oe= (output enable), ctx_rtc= (1 = on the RTC IO mux), ctx_hold=, csd_in= (0.2.26+; fem_lead_us= dropped in 0.2.46). On SX1262 boards agc_guard= (0x08B5 bit 0 read back from the radio; `-` while a scan or a send has it) and agc_locks= come just before the FEM counters, then agc_fixes= once any (since boot, not reset by a read; see AGC reset, 0.2.46+) |
 
 The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/docs/cli-additions.md). MediaMesh is off until set; the setting is saved.
 
@@ -89,7 +99,7 @@ The networks commands use media-mesh's own `radio2` grammar (mods/media-mesh/doc
 
 ## Frequency scanner (0x50–0x51)
 
-Receive only: the scanner never transmits. While it runs the radio is out of service: no packets are received, DATA frames are refused, and SetRadio, SetTxPower, SetAgcResetInterval, SetFemState, SetRxBoostedGain and SetNetworks answer `ERROR 0x0B` (retry later). It ends at its time limit, on StopScan, or when the link count changes, and the radio, MediaMesh and channel switching return exactly as they were.
+Receive only: the scanner never transmits. While it runs the radio is out of service: no packets are received, DATA frames are refused, and SetRadio, SetTxPower, SetFemState, SetRxBoostedGain and SetNetworks answer `ERROR 0x0B` (retry later). It ends at its time limit, on StopScan, or when the link count changes, and the radio, MediaMesh and channel switching return exactly as they were.
 
 | Code | Name | Request | Answer |
 | --- | --- | --- | --- |
@@ -152,13 +162,13 @@ In Battery mode the SX1262 sleeps between short listen windows instead of receiv
 - Auto (the default) runs it in Battery mode with none of these holds; Mains keeps continuous receive.
 - Holds (continuous receive while any is set): Mains, frequency scanner running, MediaMesh switching channels, a send in the last 15 s (DATA or a companion send; outlasts a remote CLI reply wait), a USB host (ESP32: the cable enumerated by a host; nRF52: the port open; both: USB frames in the last 15 s), Wi-Fi joined and the first 60 s after boot (ESP32 only).
 - Senders on MeshCore v1.15 or older (16-symbol preamble) can be missed while it runs.
-- Received packets keep their real RSSI and SNR. GetCurrentRssi opens a ~20 ms continuous window first. The noise floor is measured only in continuous windows: after each AGC reset and at least once a minute.
+- Received packets keep their real RSSI and SNR. GetCurrentRssi opens a ~20 ms continuous window first. The noise floor is measured only in continuous windows: after each AGC reset and at least once a minute. The lock watch reads the radio only in these windows.
 - FEM gate (capability bit 29; V4, V4 R8, Tracker V2, T096): the LNA is bypassed while the radio sleeps and the CPU waits; FEM power is never switched.
 
 | Code | Name | Request | Answer |
 | --- | --- | --- | --- |
 | 0x5C | SetRxDutyCycle | `[mode]` or `[mode, flags]`. mode: 0 auto, 1 off. flags: bit 0 FEM gate off, bit 1 false-preamble timeout on (96 symbols); other bits 0. One byte keeps the saved flags | OK; ERROR 0x01 (length), 0x02 (value), 0x08 (no duty cycle on this board), 0x09 (locked). Saved |
-| 0x5D | GetRxDutyCycle | – | 0xDD: mode u8, flags u8, state u8, holds u8, listen µs u32, sleep µs u32, arms u32, arm failures u32, last arm error i16, s since the last noise-floor window u16 (0xFFFF never), FEM state u8, FEM bypasses u32 (29 bytes), then from 0.2.28 packets caught armed u32, of those caught asleep u32, wake retries u32, failed wakes u32, s since the last packet read u16 (0xFFFF none) (47 bytes), then from 0.2.29 longest AGC reset µs u32 (since the last read), AGC wakes that needed a retry u32 (55 bytes); ERROR 0x08 on boards without it |
+| 0x5D | GetRxDutyCycle | – | 0xDD: mode u8, flags u8, state u8, holds u8, listen µs u32, sleep µs u32, arms u32, arm failures u32, last arm error i16, s since the last noise-floor window u16 (0xFFFF never), FEM state u8, FEM bypasses u32 (29 bytes), then from 0.2.28 packets caught armed u32, of those caught asleep u32, wake retries u32, failed wakes u32, s since the last packet read u16 (0xFFFF none) (47 bytes), then from 0.2.29 longest AGC reset µs u32 (since the last read), AGC wakes that needed a retry u32 (55 bytes; from 0.2.46 AGC resets happen only when a scan ends or on a confirmed lock); ERROR 0x08 on boards without it |
 
 - state: 0 off, 1 held (see holds), 2 armed, 3 measuring the noise floor, 4 paused for a reading, 5 continuous (no safe timing at these radio settings), 6 continuous (arming failed), 7 inactive while MediaMesh switches channels.
 - holds: bit 0 Mains, 1 scanner, 2 MediaMesh, 3 recent send, 4 USB host, 5 Wi-Fi, 6 boot.

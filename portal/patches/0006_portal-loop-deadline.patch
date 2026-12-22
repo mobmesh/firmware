@@ -1,11 +1,11 @@
 diff --git a/examples/kiss_modem/KissModem.cpp b/examples/kiss_modem/KissModem.cpp
 --- a/examples/kiss_modem/KissModem.cpp
 +++ b/examples/kiss_modem/KissModem.cpp
-@@ -275,6 +275,29 @@
+@@ -275,6 +275,27 @@
    }
  }
  
-+// Portal: CSMA slot and TX delay waits and the AGC reset are timed; the channel check, sending and done replies poll.
++// Portal: CSMA slot and TX delay waits are timed; the channel check, sending and done replies poll.
 +uint32_t KissModem::msUntilDue(uint32_t now) const {
 +  if (_fem_op_count > 0) return 0;
 +  switch (_tx_state) {
@@ -23,9 +23,7 @@ diff --git a/examples/kiss_modem/KissModem.cpp b/examples/kiss_modem/KissModem.c
 +    default:
 +      return 0;
 +  }
-+  if (_agc_reset_interval_sec == 0) return 0xFFFFFFFFu;
-+  const int32_t d = (int32_t)(_next_agc_reset_ms - now);
-+  return d <= 0 ? 0 : (uint32_t)d;
++  return 0xFFFFFFFFu;
 +}
 +
  void KissModem::processFrame() {

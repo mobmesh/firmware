@@ -41,6 +41,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Host tests
         run: python3 portal/build.py test
+      - name: Patched modem tests
+        run: |
+          pip install --quiet pyyaml==6.0.3 platformio==6.1.19
+          python3 portal/build.py modem-test --work "$RUNNER_TEMP/portal" --reference ""
 
   build:
     # One job per board, all in parallel; a failing board does not cancel the others.

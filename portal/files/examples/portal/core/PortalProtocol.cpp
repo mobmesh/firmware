@@ -9,8 +9,8 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked) {
     // Identity and crypto live in the app.
     case 0x01: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x08:
       return POLICY_UNSUPPORTED;
-    // Configuration: radio, TX power, reboot, AGC interval, FEM, boosted gain.
-    case 0x09: case 0x0A: case 0x18: case 0x1C: case 0x1E: case 0x20:
+    // Configuration: radio, TX power, reboot, FEM, boosted gain; 0x1C/0x1D (former AGC interval) fall through to UnknownCmd.
+    case 0x09: case 0x0A: case 0x18: case 0x1E: case 0x20:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_UPSTREAM;
     case CMD_SET_NETWORKS: case CMD_SET_WIFI: case CMD_SET_POWER_MODE: case CMD_START_SCAN: case CMD_SET_LIGHT: case CMD_DROP_LINK: case CMD_SET_RXDC:
     case CMD_SET_LOCATION:

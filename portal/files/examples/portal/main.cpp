@@ -34,6 +34,7 @@
 #include "core/PortalLinks.h"
 #include "core/LoopWait.h"
 #include "PortalRxdc.h"
+#include "PortalAgc.h"
 #include "PortalGps.h"
 #if defined(ESP32)
 #include <esp_pm.h>
@@ -168,6 +169,7 @@ static void noteMainRadio(float freq, float bw, uint8_t sf, uint8_t cr) {
 void onSetRadio(float freq, float bw, uint8_t sf, uint8_t cr) {
   noteMainRadio(freq, bw, sf, cr);
   radio_driver.setParams(freq, bw, sf, cr);
+  portalAgcGuardApply();   // the retune left the radio in standby
   prefs.freq_hz = (uint32_t)(freq * 1000.0f + 0.5f) * 1000;   // float MHz: round to the nearest kHz
   prefs.bw_hz = (uint32_t)(bw * 1000.0f + 0.5f);
   prefs.sf = sf;
@@ -491,6 +493,7 @@ static void scanFinish(uint8_t reason) {
   if (!scan.active) return;
   scanFlush();
   coreRadioScanLeave(node_prefs.freq, node_prefs.bw, node_prefs.sf, node_prefs.cr);
+  portalAgcGuardApply();   // the restore's AGC reset sets it too, unless a packet arriving refused the reset
   scan.active = false;
   modem->sendHardwareFrame(portal::HW_SUB_SCAN_ENDED, &reason, 1);
 }
@@ -560,7 +563,7 @@ static void dropLink(int slot) {
 static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
   int link = host.currentLink();
   bool claimed = prefs.claimed != 0;
-  if (scan.active && (sub == 0x09 || sub == 0x0A || sub == 0x1C || sub == 0x1E || sub == 0x20
+  if (scan.active && (sub == 0x09 || sub == 0x0A || sub == 0x1E || sub == 0x20
                       || sub == portal::CMD_SET_NETWORKS)) { fail(portal::ERR_RETRY_LATER); return true; }
   switch (portal::commandPolicy(sub, claimed, auth.unlocked(link))) {
     case portal::POLICY_UPSTREAM: return false;
@@ -771,6 +774,13 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       uint32_t heap_now = heapFree();
       snprintf(text + used, sizeof(text) - used, " heap=%lu heap_min=%lu heap_boot=%lu ble_slots=%d ble_conns=%d comp=%d", (unsigned long)heap_now,
                (unsigned long)heapMin(), (unsigned long)heap_boot, BlePort::slots(), BlePort::connectedCount(), companionCount());
+      {
+        // The guard is read back from the radio: a duty-cycled one opens a continuous window first, as boosted gain does.
+        const bool readable = !scan.active && !modem->isActuallyTransmitting() && (!portalRxdcArmed() || rxdcWindowOpen());
+        used = strlen(text);
+        portalAgcDebug(text + used, sizeof(text) - used, readable);
+        if (readable) modRxMode(MOD_RX_RESUME, nullptr);
+      }
       used = strlen(text);
       portalRxdcFemDebug(text + used, sizeof(text) - used);
       memset(&dbg, 0, sizeof(dbg));
@@ -1380,6 +1390,7 @@ void loop() {
         next_noise_floor_calib_ms = millis();
       }
       radio_driver.loop();
+      portalAgcLoop(millis(), !modem->isTxBusy() && !portalRxdcArmed() && modRadioInRecvMode());   // never wakes a duty-cycled radio
     });
   SECTION(SEC_IDLE, idle());
 }

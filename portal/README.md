@@ -26,6 +26,7 @@ Protocol: [docs/protocol.md](docs/protocol.md).
 
 ```text
 python3 portal/build.py test                       # host tests
+python3 portal/build.py modem-test                 # upstream's KissModem tests on the patched modem
 python3 portal/build.py build                      # every board
 python3 portal/build.py build heltec_t096          # one board
 python3 portal/build.py build --default-freq 907.525   # bench: test frequency until a host sets the radio

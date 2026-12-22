@@ -23,6 +23,8 @@
 #include "LinkFlow.h"
 #include "WifiRetry.h"
 #include "LoopWait.h"
+#include "AgcWatch.h"
+#include "RxSettle.h"
 #include "rxdc/RxdcEngine.h"
 #include <map>
 #include <vector>
@@ -96,6 +98,10 @@ static void testPolicy() {
     CHECK(commandPolicy(sub, true, true) == POLICY_UNSUPPORTED);
   }
   CHECK(commandPolicy(0x02, true, false) == POLICY_UPSTREAM);   // random stays
+  for (uint8_t sub : {0x1C, 0x1D}) {   // former AGC interval: KissModem answers UnknownCmd, never LOCKED
+    CHECK(commandPolicy(sub, true, false) == POLICY_UPSTREAM);
+    CHECK(commandPolicy(sub, false, false) == POLICY_UPSTREAM);
+  }
   CHECK(commandPolicy(0x09, false, false) == POLICY_UPSTREAM);  // unclaimed: open
   CHECK(commandPolicy(0x09, true, false) == POLICY_LOCKED);
   CHECK(commandPolicy(0x09, true, true) == POLICY_UPSTREAM);
@@ -1285,6 +1291,87 @@ static void testLoopWait() {
   CHECK(e.msUntilDue(300) == 0);
 }
 
+static void testAgcWatch() {
+  using namespace portal;
+  const uint8_t calm[2] = {0x00, 0x00}, busy[2] = {0x08, 0x12}, half[2] = {0x08, 0x00};
+  AgcWatch w;
+  CHECK(!w.due(1000, true));                                   // the first pass only starts the clock
+  CHECK(!w.due(1000 + AGC_CHECK_EVERY_MS - 1, true));
+  CHECK(!w.due(1000 + AGC_CHECK_EVERY_MS, false));             // never on a pass where the radio is not ready
+  CHECK(w.due(1000 + AGC_CHECK_EVERY_MS + 5000, true));        // a late ready pass still checks
+  uint32_t t = 1000 + AGC_CHECK_EVERY_MS + 5000;
+  CHECK(w.read(t, 0x01, calm) == AGC_NONE);
+  CHECK(!w.due(t + AGC_CHECK_EVERY_MS - 1, true) && w.due(t + AGC_CHECK_EVERY_MS, true));   // once a minute at most
+  CHECK(agcBusyState(busy) && !agcBusyState(half) && !agcBusyState(calm));
+
+  // guard off: re-applied and counted, no reset
+  t += AGC_CHECK_EVERY_MS;
+  CHECK(w.read(t, 0x00, calm) == AGC_FIX_GUARD && w.guard_fixes == 1 && w.locks == 0);
+  CHECK(w.read(t, 0xFE, calm) == AGC_FIX_GUARD && w.guard_fixes == 2);   // other bits kept by the caller's read-modify-write
+
+  // busy once, then calm: a strong signal on air, never a reset
+  t += AGC_CHECK_EVERY_MS;
+  CHECK(w.read(t, 0x01, busy) == AGC_NONE);
+  CHECK(!w.due(t + AGC_CONFIRM_MS - 1, true) && w.due(t + AGC_CONFIRM_MS, true));   // re-read soon
+  CHECK(w.read(t + AGC_CONFIRM_MS, 0x01, calm) == AGC_NONE && w.locks == 0);
+  CHECK(!w.due(t + AGC_CONFIRM_MS + 1, true));                 // back to the minute clock
+
+  // busy twice: one reset; refused (packet arriving) retries shortly; done counts one lock
+  t += AGC_CHECK_EVERY_MS;
+  CHECK(w.read(t, 0x01, busy) == AGC_NONE);
+  t += AGC_CONFIRM_MS;
+  CHECK(w.read(t, 0x01, busy) == AGC_RESET);
+  w.resetDone(t, false);
+  CHECK(w.locks == 0 && !w.due(t + AGC_RETRY_MS - 1, true) && w.due(t + AGC_RETRY_MS, true));
+  t += AGC_RETRY_MS;
+  CHECK(w.read(t, 0x00, busy) == (AGC_RESET | AGC_FIX_GUARD));
+  w.resetDone(t, true);
+  CHECK(w.locks == 1 && !w.due(t + AGC_CHECK_EVERY_MS - 1, true) && w.due(t + AGC_CHECK_EVERY_MS, true));
+  // after a reset the next busy read starts a fresh confirmation
+  t += AGC_CHECK_EVERY_MS;
+  CHECK(w.read(t, 0x01, busy) == AGC_NONE && w.locks == 1);
+
+  // fuzz: over random reads a reset only ever follows two busy reads in a row, and checks never come closer than the retry
+  AgcWatch f;
+  uint32_t seed = 12345, now = 0, last_check = 0, resets = 0, bad = 0;
+  bool prev_busy = false, have_prev = false;
+  f.due(now, true);
+  for (int i = 0; i < 200000; i++) {
+    seed = seed * 1103515245u + 12345u;
+    now += (seed >> 16) % 3000;
+    const bool ready = ((seed >> 8) & 3) != 0;
+    if (!f.due(now, ready)) continue;
+    if (have_prev && now - last_check < AGC_RETRY_MS) bad++;
+    last_check = now;
+    seed = seed * 1103515245u + 12345u;
+    const bool b = ((seed >> 20) & 3) == 0;
+    const uint8_t act = f.read(now, (seed >> 4) & 1, b ? busy : calm);
+    if (act & AGC_RESET) {
+      if (!(b && have_prev && prev_busy)) bad++;
+      const bool done = (seed >> 12) & 1;
+      f.resetDone(now, done);
+      if (done) resets++;
+      prev_busy = !done;
+    } else {
+      prev_busy = b;
+    }
+    have_prev = true;
+  }
+  CHECK(bad == 0 && resets > 0 && f.locks == resets);
+}
+
+static void testRxSettle() {
+  using namespace portal;
+  RxSettle st;
+  CHECK(!st.ok(0) && !st.ok(100000));          // no receive started yet: no samples
+  st.start(1000);
+  CHECK(!st.ok(1000) && !st.ok(1000 + RX_SETTLE_MS) && st.ok(1000 + RX_SETTLE_MS + 1));
+  st.start(5000);                                // every restart (after TX, CAD, AGC reset, retune) settles again
+  CHECK(!st.ok(5010) && st.ok(5021));
+  st.start(0xFFFFFFF8u);                         // across the millis() wrap
+  CHECK(!st.ok(0x0Bu) && st.ok(0x0Du));
+}
+
 int main() {
   testFlashLog();
   testLinkFlow();
@@ -1309,6 +1396,8 @@ int main() {
   testBleTiming();
   testLocation();
   testLoopWait();
+  testAgcWatch();
+  testRxSettle();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

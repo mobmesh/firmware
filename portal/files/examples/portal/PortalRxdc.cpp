@@ -1,9 +1,13 @@
 // Portal copy of rx-duty-cycle's integration: SX1262 duty cycle, ESP32-S3 ULP and nRF52 PPI FEM gates; any change here gets a review of mods/rx-duty-cycle, and the reverse.
 #include "PortalRxdc.h"
+#include "core/RxSettle.h"
 
 #include <Arduino.h>
 #include <stdio.h>
 #include <string.h>
+
+// Portal: every receive start, armed or not, holds noise-floor sampling until the receiver settles, so the floor cannot ratchet to -120.
+static portal::RxSettle rx_settle;
 
 #if defined(PORTAL_RXDC) && defined(MOBMESH_HAS_SX1262)
 #define PRXDC 1
@@ -480,6 +484,7 @@ int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
   uint32_t now = millis();
   switch (event) {
     case MOD_RX_START: {
+      rx_settle.start(now);
       const int16_t r = engine.start(radio_io, now);
       if (r == MOD_RX_PASS) mask_dirty = false;   // the wrapper's startReceive follows with the default mask
 #if defined(RXDC_FEM_ULP)
@@ -494,7 +499,7 @@ int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
       engine.stop(radio_io);
       return 0;
     case MOD_RX_ASLEEP:     return engine.asleep(radio_io) ? 1 : 0;
-    case MOD_RX_SAMPLE_OK:  return engine.sampleOk(now) ? 1 : 0;
+    case MOD_RX_SAMPLE_OK:  return engine.sampleOk(now) && rx_settle.ok(now) ? 1 : 0;
     case MOD_RX_LOOP:
       radio_task = xTaskGetCurrentTaskHandle();
       notePackets(now);
@@ -515,7 +520,7 @@ int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
     case MOD_RX_BUSY:       return engine.busyHold() ? 1 : 0;
     case MOD_RX_ARMED:      return engine.armed() ? 1 : 0;
     case MOD_RX_DONE_GATE:  return mask_dirty ? 1 : 0;
-    case MOD_RX_AGC_PAUSED: return 0;   // the portal keeps its own AGC reset interval
+    case MOD_RX_AGC_PAUSED: return 0;   // no reset schedule to pause: the portal resets only after a scan or a confirmed lock
     case MOD_RX_SLEEP:      portalRxdcSleep(); return 0;
     case MOD_RX_WAKE:       portalRxdcWake(); return 0;
   }
@@ -581,10 +586,10 @@ void portalRxdcFemDebug(char* out, size_t cap) {
   const int hold = rtc >= 0 ? (REG_READ(RTC_CNTL_PAD_HOLD_REG) & rtc_io_desc[rtc].hold_force) != 0 : -1;
   const int csd = gpio_get_level((gpio_num_t)P_LORA_KCT8103L_PA_CSD);
   snprintf(out, cap, " fem_waits=%lu fem_wait_ms=%lu fem_loops=%lu fem_listens=%lu fem_stalled=%lu fem_rx_waits=%lu fem_late=%lu fem_early=%lu"
-           " fem_lead_us=%u ctx_in=%d ctx_out=%d ctx_oe=%d ctx_rtc=%d ctx_hold=%d csd_in=%d",
+           " ctx_in=%d ctx_out=%d ctx_oe=%d ctx_rtc=%d ctx_hold=%d csd_in=%d",
            (unsigned long)fem_waits, (unsigned long)fem_wait_ms, (unsigned long)fem_loops, (unsigned long)fem_listens,
            (unsigned long)fem_stalled, (unsigned long)fem_rx_waits, (unsigned long)fem_late, (unsigned long)fem_early,
-           (unsigned)PORTAL_FEM_LEAD_US, in, lat, oe, mux, hold, csd);
+           in, lat, oe, mux, hold, csd);
 #else
   if (cap) out[0] = 0;
 #endif
@@ -625,7 +630,11 @@ void portalRxdcStatus(portal::RxdcStatus* out) {
 
 int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
   (void)radio;
-  return event == MOD_RX_START ? MOD_RX_PASS : event == MOD_RX_SAMPLE_OK ? 1 : 0;
+  if (event == MOD_RX_START) {
+    rx_settle.start(millis());
+    return MOD_RX_PASS;
+  }
+  return event == MOD_RX_SAMPLE_OK && rx_settle.ok(millis()) ? 1 : 0;
 }
 void portalRxdcAgcReset() {}
 void portalRxdcPacketWaiting() {}

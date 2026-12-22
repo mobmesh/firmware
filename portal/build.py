@@ -317,7 +317,7 @@ def host_tests():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["prepare", "build", "test", "matrix", "catalog"])
+    ap.add_argument("command", choices=["prepare", "build", "test", "modem-test", "matrix", "catalog"])
     ap.add_argument("boards", nargs="*", help="board names from targets.yaml (default: all)")
     ap.add_argument("--work", default=os.environ.get("PORTAL_WORK", os.path.expanduser("~/.cache/mobmesh/portal-build")))
     ap.add_argument("--out", default=None, help="output folder (default: <work>/out)")
@@ -349,6 +349,10 @@ def main():
     up = checkout(cfg, args.work, args.reference)
     apply_shared(cfg, up)
     apply_portal(up)
+    if args.command == "modem-test":
+        # Upstream's KissModem tests on the patched modem (googletest, native).
+        run([pio_bin(), "test", "-e", "native_kiss_modem"], cwd=up)
+        return
     extra = [f"-D PORTAL_DEFAULT_FREQ={args.default_freq}"] if args.default_freq else []
     targets = [t for t in cfg["targets"] if not args.boards or t["board"] in args.boards]
     framework = fetch_framework(cfg, args.work) if any(t.get("esp32_framework") for t in targets) else None
