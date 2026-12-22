@@ -13,10 +13,12 @@
  *
  * TX (radio -> phone): notifications of at most MTU-3 bytes, only when the
  * Bluedroid stack reports a free send buffer (esp_ble_get_cur_sendable_packets_num),
- * so loop() never blocks. RX (phone -> radio): onWrite runs in the BLE task,
+ * the link is not congested and fewer than InflightGate::MAX await confirmation,
+ * so loop() never blocks and queued copies cannot fill the heap. RX (phone -> radio): onWrite runs in the BLE task,
  * so the ring is guarded by a portMUX critical section on both sides.
  */
 #include "HostPorts.h"
+#include "core/LinkFlow.h"
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
@@ -53,6 +55,8 @@ struct Slot {
   volatile bool params_pending;
   volatile uint32_t fast_until;   // setup timing until this millis(); 0 = the mode's timing
   volatile uint16_t conn_id;
+  volatile bool congested;        // Bluedroid's L2CAP queue for this phone is full (ESP_GATTS_CONGEST_EVT)
+  portal::InflightGate gate;      // notifications handed to the stack and not yet confirmed
   esp_bd_addr_t peer;
 };
 
@@ -121,6 +125,8 @@ public:
       memcpy(sl.peer, param->connect.remote_bda, sizeof(esp_bd_addr_t));
       sl.conn_id = param->connect.conn_id;
       sl.notify[0] = sl.notify[1] = false;
+      sl.congested = false;
+      sl.gate.reset();
       uint32_t until = millis() + BLE_SETUP_FAST_MS;
       sl.fast_until = until ? until : 1;
       sl.params_pending = true;
@@ -137,6 +143,8 @@ public:
       g_slots[i].connected = false;
       g_slots[i].notify[0] = g_slots[i].notify[1] = false;
       g_slots[i].fast_until = 0;
+      g_slots[i].congested = false;
+      g_slots[i].gate.reset();
     }
     kickAdvertising();
   }
@@ -153,6 +161,17 @@ static PortalBleCallbacks g_cb;
 // Raw GATT events: each phone's own CCCD write (BLE2902 keeps one value for every peer).
 static void gattsEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t* param) {
   if (event == ESP_GATTS_REG_EVT || (event == ESP_GATTS_CONNECT_EVT && gatts_if != ESP_GATT_IF_NONE)) g_gatts_if = gatts_if;
+  // Flow control: each sent notification is confirmed once the stack has taken it; congestion pauses the phone's link.
+  if (event == ESP_GATTS_CONF_EVT) {
+    int i = slotOf(param->conf.conn_id);
+    if (i >= 0) g_slots[i].gate.confirmed(millis());
+    return;
+  }
+  if (event == ESP_GATTS_CONGEST_EVT) {
+    int i = slotOf(param->congest.conn_id);
+    if (i >= 0) g_slots[i].congested = param->congest.congested;
+    return;
+  }
   if (event != ESP_GATTS_WRITE_EVT || param->write.len < 1) return;
   for (int c = 0; c < 2; c++) {
     if (!g_cccd[c] || param->write.handle != g_cccd[c]->getHandle()) continue;
@@ -333,11 +352,16 @@ bool BlePort::notifyOn(Chan c) { return g_server && isConnected() && g_slots[_sl
 
 int BlePort::writeRaw(Chan c, const uint8_t* buf, int len) {
   if (!notifyOn(c) || !g_tx[c] || g_gatts_if == ESP_GATT_IF_NONE || len <= 0) return 0;
-  uint16_t conn_id = g_slots[_slot].conn_id;
+  Slot& sl = g_slots[_slot];
+  uint16_t conn_id = sl.conn_id;
+  // Each notification is copied onto the heap until sent: a few in flight per phone, none while congested.
+  const uint32_t now = millis();
+  if (sl.congested || !sl.gate.canSend(now)) return 0;
   if (esp_ble_get_cur_sendable_packets_num(conn_id) == 0) return 0;   // stack busy, try next loop
   uint16_t n = rbm::notifyChunk(mtu(), (uint16_t)(len > 0xFFFF ? 0xFFFF : len));
   if (n == 0) return 0;
   if (esp_ble_gatts_send_indicate(g_gatts_if, conn_id, g_tx[c]->getHandle(), n, (uint8_t*)buf, false) != ESP_OK) return 0;
+  sl.gate.sent(now);
   return n;
 }
 

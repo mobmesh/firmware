@@ -165,6 +165,9 @@ struct LinkStats {
 //    DATA frame (+ RX_META) or not at all for that link; never a partial frame
 //  - a ready link that accepts nothing for RBM_STALL_MS has its output
 //    cleared and is ignored for back-pressure until it accepts bytes again
+//  - a link that stays nearly full for RBM_STALL_MS while still taking a
+//    trickle is slow: it is ignored for back-pressure until it drains to half,
+//    so one slow host never holds the others' replies
 class HostMux {
   struct Link {
     HostPort* port;
@@ -172,6 +175,8 @@ class HostMux {
     ByteRing<RBM_LINK_OUT_SIZE> out;
     uint32_t last_progress_ms;
     bool stalled;
+    bool slow;               // nearly full for RBM_STALL_MS while still draining a little
+    uint32_t full_since_ms;  // when out last went nearly full; 0 = not full
     bool busy_error_pending;
     bool was_ready;
     bool rx_seq;   // SetRxSeq: received packets carry their buffer seq (RX_SEQ after RX_META)
@@ -215,7 +220,7 @@ public:
   void setRxSeq(int li, bool on) { if (li >= 0 && li < _count) _links[li].rx_seq = on; }
   bool rxSeq(int li) const { return li >= 0 && li < _count && _links[li].rx_seq; }
 
-  // Pushes queued output to the ports; detects stalls.
+  // Pushes queued output to the ports, one write per link per call; detects stalls.
   void flush(uint32_t now_ms);
   // Drops queued output for links that are no longer ready (disconnects).
   // Done inside flush() as well.
@@ -232,6 +237,7 @@ public:
   uint16_t outUsed(int li) const { return _links[li].out.used(); }
   const LinkStats& stats(int li) const { return _links[li].stats; }
   bool stalled(int li) const { return _links[li].stalled; }
+  bool slow(int li) const { return _links[li].slow; }
 
   // Worst-case bytes for a 255-byte radio packet + RX_META + RX_SEQ, fully escaped.
   static uint16_t worstRxPair() { return (uint16_t)(2 + 2 * (1 + 255) + 2 + 2 * (2 + 2) + 2 + 2 * (2 + 4)); }

@@ -10,10 +10,11 @@ A portal speaks upstream MeshCore's KISS modem protocol (`examples/kiss_modem`, 
 | --- | --- | --- |
 | USB serial | 0 | Always present |
 | BLE KISS service | 1–3 (one per phone) | Service `E8700001-2EA8-4ACD-B7EB-B50DC56FF1FA`: write to RX `E8700002-…`, notifications on TX `E8700003-…`. Pairing requests are refused (no bonds kept). Advertised as `MobMesh XXXX 📡` (last two bytes of the BLE address) with the Nordic UART Service UUID and manufacturer data `FF FF 'P' <0x10 \| board kind> <power byte>`; the KISS service is found by service discovery |
-| Wi-Fi TCP (ESP32) | 2, 3 | Port 5055; see Wi-Fi below |
+| Wi-Fi TCP (ESP32) | 4, 5 | Port 5055; see Wi-Fi below |
 
 - USB hosts open the port with DTR on and RTS off: an ESP32-S3 resets on some RTS changes.
 - Replies go to the link that sent the request.
+- Each link gets at most one write per loop pass (0.2.41+). A link that stays nearly full for 2 s while taking only a trickle stops holding the other links until it drains to half; its own replies and pushes are dropped meanwhile (0.2.42+). On ESP32 BLE, at most 4 notifications per phone wait in the stack for its confirm (cleared after 1 s with none), and none are sent while Bluedroid reports the link congested.
 - Received radio packets (DATA, then RX_META) go to every connected link; a link that turned on SetRxSeq also gets RX_SEQ after them.
 
 ## Removed upstream commands
@@ -210,7 +211,10 @@ Ratatosk's portal build adds Reticulum as a third radio network. MobMesh never u
 
 ## Wi-Fi (ESP32)
 
-- KISS over TCP port 5055, up to 2 clients, each its own link (index 2 and 3).
+- KISS over TCP port 5055, up to 2 clients, each its own link (index 4 and 5).
+- Writes to a client never block (0.2.41+): at most 1460 bytes per link per loop pass, and a full socket takes nothing until it drains.
+- A dead client is dropped (0.2.41+): TCP keepalive after 30 s of silence, probes every 5 s, gone after 3 misses; also when its socket takes nothing for 20 s while output waits.
+- With both slots taken, a new client takes the slot of the one idle longest (0.2.41+); it is adopted one loop pass after the old one goes, so the old link's unlock never carries over.
 - mDNS: `<portal-xxxx>.local`, service `_mobmesh-portal._tcp`.
 - Modem sleep stays on (ESP32 Wi-Fi with BLE requires it): light on mains, deep on battery.
 

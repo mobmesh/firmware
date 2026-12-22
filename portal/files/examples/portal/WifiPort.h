@@ -10,27 +10,23 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include "core/KissCore.h"
+#include "core/LinkFlow.h"
 
 #define PORTAL_TCP_PORT 5055
+#define TCP_WRITE_MAX 1460   // one segment per link per pass
 
 class TcpClientPort : public rbm::HostPort {
   WiFiClient _client;
+  portal::SendWatch _watch;
+  uint32_t _last_ms = 0;   // last byte in or out, for choosing whom to evict
 public:
   bool connected() { return _client && _client.connected(); }
-  void adopt(WiFiClient c) { _client = c; _client.setNoDelay(true); }
+  void adopt(WiFiClient c);
   void drop() { if (_client) _client.stop(); }
+  uint32_t lastActive() const { return _last_ms; }
   uint32_t peer() { return connected() ? (uint32_t)_client.remoteIP() : 0; }   // the client's IPv4, as WiFi's IPAddress stores it
-  int readSome(uint8_t* buf, int max) override {
-    if (!connected()) return 0;
-    int n = _client.available();
-    if (n <= 0) return 0;
-    return _client.read(buf, n < max ? n : max);
-  }
-  int writeSome(const uint8_t* buf, int len) override {
-    if (!connected()) return 0;
-    size_t n = _client.write(buf, (size_t)len);
-    return (int)n;
-  }
+  int readSome(uint8_t* buf, int max) override;
+  int writeSome(const uint8_t* buf, int len) override;   // never blocks: a full socket takes 0 bytes now
   bool isReady() override { return connected(); }
 };
 
@@ -47,6 +43,7 @@ public:
   int8_t rssi() const;
 private:
   WiFiServer* _server = nullptr;
+  WiFiClient _pending;   // accepted while full; adopted next pass into the evicted slot
   bool _enabled = false;
   bool _mdns = false;
   char _host[24];

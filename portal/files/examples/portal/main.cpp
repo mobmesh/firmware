@@ -680,7 +680,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       if (!portal::prefsFactoryReset()) { fail(portal::ERR_INVALID_PARAM); return true; }
       ok();
       host.flushPending();
-      mux.flush(millis());
+      for (int i = 0; i < 4; i++) mux.flush(millis());   // one write per link per call
       delay(200);   // let the OK reach the host before the reboot
 #if defined(ESP32)
       ESP.restart();

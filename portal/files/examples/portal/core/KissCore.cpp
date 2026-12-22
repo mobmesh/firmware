@@ -93,6 +93,8 @@ int HostMux::addLink(HostPort* port) {
   l.out.clear();
   l.last_progress_ms = 0;
   l.stalled = false;
+  l.slow = false;
+  l.full_since_ms = 0;
   l.busy_error_pending = false;
   l.was_ready = false;
   l.rx_seq = false;
@@ -175,6 +177,8 @@ void HostMux::flush(uint32_t now_ms) {
         l.dec.reset();
         l.busy_error_pending = false;
         l.stalled = false;
+        l.slow = false;
+        l.full_since_ms = 0;
         l.rx_seq = false;
       }
       l.was_ready = false;
@@ -184,19 +188,29 @@ void HostMux::flush(uint32_t now_ms) {
       l.was_ready = true;
       l.last_progress_ms = now_ms;
     }
+    // Slow: nearly full for RBM_STALL_MS; it counts again once it drains to half.
+    if (l.out.freeSpace() < worstRxPair()) {
+      if (!l.full_since_ms) l.full_since_ms = now_ms ? now_ms : 1;
+      else if ((uint32_t)(now_ms - l.full_since_ms) >= RBM_STALL_MS) l.slow = true;
+    } else if (l.out.used() <= RBM_LINK_OUT_SIZE / 2) {
+      l.full_since_ms = 0;
+      l.slow = false;
+    }
     if (l.out.empty()) {
       l.last_progress_ms = now_ms;
       continue;
     }
+    // One write per link per pass: the port takes what it can now, the rest goes next pass.
     bool progressed = false;
-    while (!l.out.empty()) {
+    {
       uint16_t n;
       const uint8_t* p = l.out.peek(&n);
       int w = l.port->writeSome(p, n);
-      if (w <= 0) break;
-      if (w > n) w = n;
-      l.out.consume((uint16_t)w);
-      progressed = true;
+      if (w > 0) {
+        if (w > n) w = n;
+        l.out.consume((uint16_t)w);
+        progressed = true;
+      }
     }
     if (progressed) {
       l.last_progress_ms = now_ms;
@@ -213,7 +227,7 @@ void HostMux::flush(uint32_t now_ms) {
 bool HostMux::backedUp() const {
   for (int li = 0; li < _count; li++) {
     const Link& l = _links[li];
-    if (!l.was_ready || l.stalled) continue;
+    if (!l.was_ready || l.stalled || l.slow) continue;
     if (l.out.freeSpace() < worstRxPair()) return true;
   }
   return false;

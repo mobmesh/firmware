@@ -2,15 +2,57 @@
 #include "WifiPort.h"
 #include <ESPmDNS.h>
 #include <esp_wifi.h>
+#include <lwip/sockets.h>
+#include <errno.h>
 
 // With BLE running the Wi-Fi driver aborts unless modem sleep is on, so mains uses the light setting.
 static void applyPs(bool battery) { esp_wifi_set_ps(battery ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM); }
 
 #define WIFI_RETRY_MS 15000
 
+// Keepalive drops a client that stops answering: probes after 30 s of silence, every 5 s, gone after 3 misses.
+void TcpClientPort::adopt(WiFiClient c) {
+  _client = c;
+  _client.setNoDelay(true);
+  const int fd = _client.fd();
+  int on = 1, idle = 30, intvl = 5, cnt = 3;
+  setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+  setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+  setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+  setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+  _last_ms = millis();
+  _watch.start(_last_ms);
+}
+
+int TcpClientPort::readSome(uint8_t* buf, int max) {
+  if (!connected()) return 0;
+  int n = _client.available();
+  if (n <= 0) return 0;
+  n = _client.read(buf, n < max ? n : max);
+  if (n > 0) _last_ms = millis();
+  return n;
+}
+
+int TcpClientPort::writeSome(const uint8_t* buf, int len) {
+  if (!connected() || len <= 0) return 0;
+  if (len > TCP_WRITE_MAX) len = TCP_WRITE_MAX;
+  const int w = send(_client.fd(), buf, len, MSG_DONTWAIT);
+  const uint32_t now = millis();
+  if (w > 0) {
+    _last_ms = now;
+    _watch.update(true, now);
+    return w;
+  }
+  if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) { drop(); return 0; }
+  if (_watch.update(false, now)) drop();   // nothing taken for 20 s: the peer is gone
+  return 0;
+}
+
 void WifiLink::begin(const char* hostname, const char* ssid, const char* pass, bool power_save) {
   snprintf(_host, sizeof(_host), "%s", hostname);
   for (int i = 0; i < CLIENTS; i++) ports[i].drop();
+  if (_pending) _pending.stop();
+  _pending = WiFiClient();
   if (_mdns) { MDNS.end(); _mdns = false; }
   if (_server) { _server->end(); }
   WiFi.disconnect(true);
@@ -56,12 +98,24 @@ void WifiLink::loop() {
     MDNS.addServiceTxt("mobmesh-portal", "tcp", "v", PORTAL_VERSION);
     _mdns = true;
   }
+  // A client waiting for an evicted slot gets it one pass later, after the link list and unlock state saw the old one go.
+  if (_pending) {
+    for (int i = 0; i < CLIENTS; i++) {
+      if (!ports[i].connected()) { ports[i].adopt(_pending); _pending = WiFiClient(); return; }
+    }
+    _pending.stop();
+    _pending = WiFiClient();
+  }
   WiFiClient c = _server->available();
   if (c) {
     for (int i = 0; i < CLIENTS; i++) {
       if (!ports[i].connected()) { ports[i].adopt(c); return; }
     }
-    c.stop();   // full
+    // Full: the client idle longest makes room, so a half-open one cannot hold a slot.
+    uint32_t last[CLIENTS];
+    for (int i = 0; i < CLIENTS; i++) last[i] = ports[i].lastActive();
+    ports[portal::idlestSlot(last, CLIENTS, millis())].drop();
+    _pending = c;
   }
 }
 #endif

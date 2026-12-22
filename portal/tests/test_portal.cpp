@@ -20,6 +20,7 @@
 #include "PortalPrefs.h"
 #include "RxSeqMap.h"
 #include "FlashLog.h"
+#include "LinkFlow.h"
 #include <map>
 #include <vector>
 #include <cstddef>
@@ -1070,8 +1071,85 @@ static void testFlashLog() {
   CHECK(age_now == 10);                                        // received at 1004 ms, read at 11004
 }
 
+// A host port that takes at most cap bytes per write, for the one-write-per-pass pump.
+struct TrickleSink : rbm::HostPort {
+  uint8_t got[8192]; int n = 0, writes = 0, cap = 8;
+  int readSome(uint8_t*, int) override { return 0; }
+  int writeSome(const uint8_t* b, int len) override { writes++; if (len > cap) len = cap; std::memcpy(got + n, b, len); n += len; return len; }
+  bool isReady() override { return true; }
+};
+
+static void testLinkFlow() {
+  // The pump makes one write per link per flush, so a slow port never holds the loop.
+  rbm::HostMux m;
+  TrickleSink t;
+  int a = m.addLink(&t);
+  m.flush(0);
+  const uint8_t pkt[20] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 };
+  CHECK(m.sendTo(a, 0x00, pkt, sizeof(pkt)));
+  m.flush(1);
+  CHECK(t.writes == 1 && t.n == 8);
+  for (int i = 0; i < 10 && m.outUsed(a); i++) m.flush(2 + i);
+  CHECK(m.outUsed(a) == 0 && t.n == 23 && frameCount(t.got, t.n) == 1);
+
+  // A slow link (a trickle, nearly full) stops holding the others after RBM_STALL_MS, and counts again once half drained.
+  rbm::HostMux m2;
+  TrickleSink slowp, other;
+  slowp.cap = 1;
+  int s1 = m2.addLink(&slowp), o1 = m2.addLink(&other);
+  m2.flush(0);
+  uint8_t big[200];
+  std::memset(big, 0x55, sizeof(big));
+  while (m2.sendTo(s1, 0x00, big, sizeof(big))) {}
+  m2.flush(10);
+  CHECK(m2.backedUp() && !m2.slow(s1));
+  m2.flush(10 + RBM_STALL_MS - 1);
+  CHECK(m2.backedUp());
+  m2.flush(10 + RBM_STALL_MS);
+  CHECK(m2.slow(s1) && !m2.stalled(s1) && !m2.backedUp());
+  CHECK(m2.sendTo(o1, 0x00, pkt, sizeof(pkt)));
+  slowp.cap = 4096; slowp.n = 0;
+  for (int i = 0; i < 4 && m2.outUsed(s1) > RBM_LINK_OUT_SIZE / 2; i++) m2.flush(10 + RBM_STALL_MS + 1 + i);
+  m2.flush(10 + RBM_STALL_MS + 10);
+  CHECK(!m2.slow(s1));
+
+  // In-flight gate: MAX unconfirmed, a confirm frees one, a stall clears all, reset empties.
+  portal::InflightGate g;
+  for (int i = 0; i < portal::InflightGate::MAX; i++) { CHECK(g.canSend(100)); g.sent(100); }
+  CHECK(!g.canSend(100) && !g.canSend(100 + portal::InflightGate::STALL_MS - 1));
+  g.confirmed(200);
+  CHECK(g.canSend(200) && g.inflight() == portal::InflightGate::MAX - 1);
+  g.sent(200);
+  CHECK(!g.canSend(500));
+  CHECK(g.canSend(200 + portal::InflightGate::STALL_MS) && g.inflight() == 0);
+  g.sent(5000); g.reset();
+  CHECK(g.inflight() == 0 && g.canSend(5000));
+  g.confirmed(5001);
+  CHECK(g.inflight() == 0);   // a stray confirm never wraps
+
+  // Send watch: only DEAD_MS of nothing taken drops the client; any progress restarts it.
+  portal::SendWatch w;
+  w.start(0);
+  CHECK(!w.update(false, 1000));
+  CHECK(!w.update(false, 1000 + portal::SendWatch::DEAD_MS - 1));
+  CHECK(!w.update(true, 1000 + portal::SendWatch::DEAD_MS));
+  CHECK(!w.update(false, 30000));
+  CHECK(w.update(false, 30000 + portal::SendWatch::DEAD_MS));
+  w.start(0xFFFFF000u);
+  CHECK(!w.update(false, 0xFFFFF000u));
+  CHECK(w.update(false, 0xFFFFF000u + portal::SendWatch::DEAD_MS));   // across the millis() wrap
+
+  // Eviction picks the client idle longest, across the millis() wrap too.
+  const uint32_t last[2] = { 900, 100 };
+  CHECK(portal::idlestSlot(last, 2, 1000) == 1);
+  const uint32_t wrap[2] = { 0xFFFFFF00u, 50 };
+  CHECK(portal::idlestSlot(wrap, 2, 100) == 0);
+  CHECK(portal::idlestSlot(last, 0, 1000) == -1);
+}
+
 int main() {
   testFlashLog();
+  testLinkFlow();
   testRxSeq();
   testRollingBuffer();
   testRouterCommands();
