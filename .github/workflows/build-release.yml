@@ -465,7 +465,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: boot-check-${{ matrix.board_id }}-${{ matrix.id }}
-          path: qemu-workdir/uart0.log
+          path: |
+            qemu-workdir/uart0.log
+            ${{ steps.merged.outputs.name }}
+            ${{ steps.artifact.outputs.name }}
+            upstream-src/.pio/build/${{ matrix.build_env }}/firmware.bin
+            upstream-src/.pio/build/${{ matrix.build_env }}/firmware.elf
+            upstream-src/.pio/build/${{ matrix.build_env }}/bootloader.bin
+            upstream-src/.pio/build/${{ matrix.build_env }}/partitions.bin
           retention-days: 14
 
       - name: Package this successful build for the single publisher
