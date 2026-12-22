@@ -689,8 +689,56 @@ index 436dc5c9..b6fc0221 100644
      return builder.encodeTo(app_data);
    }
  }
+diff --git a/src/helpers/radiolib/CustomLLCC68Wrapper.h b/src/helpers/radiolib/CustomLLCC68Wrapper.h
+index b8b4096a..41499893 100644
+--- a/src/helpers/radiolib/CustomLLCC68Wrapper.h
++++ b/src/helpers/radiolib/CustomLLCC68Wrapper.h
+@@ -9,6 +9,7 @@ public:
+   CustomLLCC68Wrapper(CustomLLCC68& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
+ 
+   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
++    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
+     ((CustomLLCC68 *)_radio)->setFrequency(freq);
+     ((CustomLLCC68 *)_radio)->setSpreadingFactor(sf);
+     ((CustomLLCC68 *)_radio)->setBandwidth(bw);
+diff --git a/src/helpers/radiolib/CustomLR1110Wrapper.h b/src/helpers/radiolib/CustomLR1110Wrapper.h
+index 3c8acbb4..d0bd1293 100644
+--- a/src/helpers/radiolib/CustomLR1110Wrapper.h
++++ b/src/helpers/radiolib/CustomLR1110Wrapper.h
+@@ -9,6 +9,7 @@ public:
+   CustomLR1110Wrapper(CustomLR1110& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
+ 
+   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
++    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
+     ((CustomLR1110 *)_radio)->setFrequency(freq);
+     ((CustomLR1110 *)_radio)->setSpreadingFactor(sf);
+     ((CustomLR1110 *)_radio)->setBandwidth(bw);
+diff --git a/src/helpers/radiolib/CustomLR1121Wrapper.h b/src/helpers/radiolib/CustomLR1121Wrapper.h
+index d1b6814b..9c83e95b 100644
+--- a/src/helpers/radiolib/CustomLR1121Wrapper.h
++++ b/src/helpers/radiolib/CustomLR1121Wrapper.h
+@@ -9,6 +9,7 @@ public:
+   CustomLR1121Wrapper(CustomLR1121& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
+ 
+   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
++    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
+     ((CustomLR1121 *)_radio)->setFrequency(freq);
+     ((CustomLR1121 *)_radio)->setSpreadingFactor(sf);
+     ((CustomLR1121 *)_radio)->setBandwidth(bw);
+diff --git a/src/helpers/radiolib/CustomSTM32WLxWrapper.h b/src/helpers/radiolib/CustomSTM32WLxWrapper.h
+index bc93de75..61e1ab3a 100644
+--- a/src/helpers/radiolib/CustomSTM32WLxWrapper.h
++++ b/src/helpers/radiolib/CustomSTM32WLxWrapper.h
+@@ -10,6 +10,7 @@ public:
+   CustomSTM32WLxWrapper(CustomSTM32WLx& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
+ 
+   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
++    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
+     ((CustomSTM32WLx *)_radio)->setFrequency(freq);
+     ((CustomSTM32WLx *)_radio)->setSpreadingFactor(sf);
+     ((CustomSTM32WLx *)_radio)->setBandwidth(bw);
 diff --git a/src/helpers/radiolib/CustomSX1262Wrapper.h b/src/helpers/radiolib/CustomSX1262Wrapper.h
-index cf393200..3bcad22e 100644
+index cf393200..f4eea965 100644
 --- a/src/helpers/radiolib/CustomSX1262Wrapper.h
 +++ b/src/helpers/radiolib/CustomSX1262Wrapper.h
 @@ -3,6 +3,7 @@
@@ -701,15 +749,16 @@ index cf393200..3bcad22e 100644
  
  #ifndef USE_SX1262
  #define USE_SX1262
-@@ -13,6 +14,7 @@ public:
+@@ -13,6 +14,8 @@ public:
    CustomSX1262Wrapper(CustomSX1262& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
  
    void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
++    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
 +    modRxMode(MOD_RX_PARAMS, _radio);
      ((CustomSX1262 *)_radio)->setFrequency(freq);
      ((CustomSX1262 *)_radio)->setSpreadingFactor(sf);
      ((CustomSX1262 *)_radio)->setBandwidth(bw);
-@@ -29,13 +31,14 @@ public:
+@@ -29,13 +32,14 @@ public:
      return crc;
    }
    bool isReceivingPacket() override { 
@@ -726,6 +775,30 @@ index cf393200..3bcad22e 100644
  
    float packetScore(float snr, int packet_len) override {
      int sf = ((CustomSX1262 *)_radio)->spreadingFactor;
+diff --git a/src/helpers/radiolib/CustomSX1268Wrapper.h b/src/helpers/radiolib/CustomSX1268Wrapper.h
+index ba1a635e..47cbff62 100644
+--- a/src/helpers/radiolib/CustomSX1268Wrapper.h
++++ b/src/helpers/radiolib/CustomSX1268Wrapper.h
+@@ -13,6 +13,7 @@ public:
+   CustomSX1268Wrapper(CustomSX1268& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
+ 
+   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
++    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
+     ((CustomSX1268 *)_radio)->setFrequency(freq);
+     ((CustomSX1268 *)_radio)->setSpreadingFactor(sf);
+     ((CustomSX1268 *)_radio)->setBandwidth(bw);
+diff --git a/src/helpers/radiolib/CustomSX1276Wrapper.h b/src/helpers/radiolib/CustomSX1276Wrapper.h
+index 9d75ce12..f748a622 100644
+--- a/src/helpers/radiolib/CustomSX1276Wrapper.h
++++ b/src/helpers/radiolib/CustomSX1276Wrapper.h
+@@ -12,6 +12,7 @@ public:
+   CustomSX1276Wrapper(CustomSX1276& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
+ 
+   void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
++    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
+     ((CustomSX1276 *)_radio)->setFrequency(freq);
+     ((CustomSX1276 *)_radio)->setSpreadingFactor(sf);
+     ((CustomSX1276 *)_radio)->setBandwidth(bw);
 diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
 index 0faeebac..6f86e0c0 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.cpp
