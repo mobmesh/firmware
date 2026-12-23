@@ -4015,6 +4015,39 @@
 		},
 		{
 			"maker": "seeed",
+			"name": "Seeed Studio MeshPager X2",
+			"icon": "/img/lora.svg",
+			"tooltip": "<img class='device' src='/img/meshpager_x2.svg'>",
+			"type": "esp32",
+			"firmware": [
+				{
+					"class": "ripple",
+					"role": "gui",
+					"notice": "rippleUserGuide",
+					"github-ripple": {
+						"type": "meshpager-x2",
+						"files": {
+							"flash-wipe": "Ripple-MeshPagerX2-[^-]+-merged\\.bin",
+							"flash-update": "Ripple-MeshPagerX2-[^-]+\\.bin"
+						}
+					}
+				},
+				{
+					"class": "ripple",
+					"role": "guiSD",
+					"notice": "rippleUserGuide",
+					"github-ripple": {
+						"type": "meshpager-x2",
+						"files": {
+							"flash-wipe": "Ripple-MeshPagerX2-SD-[^-]+-merged\\.bin",
+							"flash-update": "Ripple-MeshPagerX2-SD-[^-]+\\.bin"
+						}
+					}
+				}
+			]
+		},
+		{
+			"maker": "seeed",
 			"name": "Seeed Studio Wio Tracker L1 EINK",
 			"icon": "/img/lora.svg",
 			"tooltip": "<img class='device' src='/img/wio_tracker_l1_eink.svg'>",
