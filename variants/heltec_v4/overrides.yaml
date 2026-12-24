@@ -14,6 +14,8 @@ capabilities:
 # Injected as build flags into this board's PlatformIO environments.
 build_values:
   PIN_HOTSPOT_PWR: 47
+  # Light sleep gains ~500 ppm: IDF calibrates the RC slow clock warm; each sleep is re-timed with a cold calibration of this many cycles.
+  MOBMESH_SLEEP_CLOCK_CAL_CYCLES: 1024
 
   # OTA join retries allow 115 seconds for hotspot startup and connection.
   OTA_WIFI_JOIN_ATTEMPT_TIMEOUT_MS: 15000

@@ -179,6 +179,7 @@ uint8_t modRecvChannel() { return recv_channel; }
 
 // Any parameter change from outside (tempradio, try-settings, the scan's return) lands the radio on main with its RX setup gone.
 void modRadioRxObserve(ModRxEvent event) {
+  coreSleepClockObserve(event);
   if (event != MOD_RX_PARAMS) return;
   leaveChannel(false);
   now_on = 0;
