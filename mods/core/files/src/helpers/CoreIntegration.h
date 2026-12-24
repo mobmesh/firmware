@@ -20,7 +20,7 @@ void coreRecv(const mesh::Packet* packet, bool accepted, const uint8_t scope_key
 bool coreTzCli(char* command, char* reply);
 
 // ESP32 light-sleep clock: re-times each sleep with a calibration taken at wake and holds time-of-day across it.
-#if defined(ESP32)
+#if defined(ESP32) && defined(MOBMESH_SLEEP_CLOCK_CAL_CYCLES) && MOBMESH_SLEEP_CLOCK_CAL_CYCLES > 0
 void coreSleepClockObserve(ModRxEvent event);
 #else
 inline void coreSleepClockObserve(ModRxEvent) {}

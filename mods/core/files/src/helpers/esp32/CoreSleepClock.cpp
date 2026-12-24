@@ -1,4 +1,4 @@
-#if defined(ESP32)
+#if defined(ESP32) && defined(MOBMESH_SLEEP_CLOCK_CAL_CYCLES) && MOBMESH_SLEEP_CLOCK_CAL_CYCLES > 0
 #include <helpers/CoreIntegration.h>
 #include <helpers/esp32/SleepClockMath.h>
 #include <sys/time.h>
@@ -6,16 +6,11 @@
 #include <soc/rtc.h>
 #include <esp_private/esp_clk.h>
 
-#ifndef MOBMESH_SLEEP_CLOCK_CAL_CYCLES
-#define MOBMESH_SLEEP_CLOCK_CAL_CYCLES 0   // 0 = upstream timekeeping until a board's correction is benched
-#endif
-
 static SleepClockMath math;
 
 // IDF calibrates the RC slow clock at sleep entry, while the die is warm, and times the sleep with it; the RC runs faster as the
 // die cools, so the clock gains. Re-time each sleep with a calibration taken the moment it ends, and hold time-of-day on esp_timer.
 void coreSleepClockObserve(ModRxEvent event) {
-  if (MOBMESH_SLEEP_CLOCK_CAL_CYCLES == 0) return;
   if (event == MOD_RX_SLEEP) {
     struct timeval tv;
     gettimeofday(&tv, nullptr);
