@@ -102,16 +102,18 @@ let backgroundOn=!phone;if(!phone)try{const saved=localStorage.getItem('console-
 setBackground(backgroundOn);
 try{const saved=localStorage.getItem('console-theme');if(THEMES.includes(saved))applyTheme(saved);}catch{}
 // F1 shows the owner's manual command reference from the copy kept beside the page.
-const MANUAL_SOURCES=['owners-manual.md'],MANUAL_HEADING='## 10. Complete command and syntax reference';
+// Matched by title, not number, so renumbering the manual's sections never breaks F1.
+const MANUAL_SOURCES=['owners-manual.md'],MANUAL_HEADING=/^## (?:\d+\. )?Complete command and syntax reference[^\n]*/m;
 let manualLoaded=false;
 async function loadManual(){
  const {marked}=await import('../../shared/vendor/marked/marked.esm.js');
  let text=null;for(const source of MANUAL_SOURCES){try{const response=await fetch(new URL(source,location.href));if(response.ok){text=await response.text();break;}}catch{}}
  if(text===null)throw Error('Owner\'s manual unavailable');
- const start=text.indexOf(MANUAL_HEADING);if(start<0)throw Error('Command reference section not found in the manual');
- const rest=text.slice(start+MANUAL_HEADING.length),next=rest.search(/\n## /);
+ const found=MANUAL_HEADING.exec(text);if(!found)throw Error('Command reference section not found in the manual');
+ const start=found.index,headLength=found[0].length;
+ const rest=text.slice(start+headLength),next=rest.search(/\n## /);
  const body=$('manual-enhanced');// The section heading and its rule are dropped so the tab opens straight on content, like Native and Companion.
- body.innerHTML=marked.parse(text.slice(start+MANUAL_HEADING.length,next<0?undefined:start+MANUAL_HEADING.length+next));
+ body.innerHTML=marked.parse(text.slice(start+headLength,next<0?undefined:start+headLength+next));
  // The reference stays self-contained: links become plain text, minus their underline and outbound arrow.
  // Back-links to the README make no sense inside the console.
  for(const para of [...body.querySelectorAll('p')])if(/^\s*↩/.test(para.textContent))para.remove();
