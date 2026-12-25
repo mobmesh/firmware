@@ -51,6 +51,10 @@ RadioMigrationResult RadioMigration::stage(const RadioStage& next,
       !radioPayloadValid(next.payload, MOBMESH_BUILD_EPOCH)) {
     return RADIO_MIG_MALFORMED;
   }
+  // The saved terminal result names its migration, so a round of it heard later cannot restart it.
+  if (!active() && record_.role == RADIO_ROLE_RECEIVER &&
+      record_.phase == RADIO_GUARD_IDLE && record_.result != RADIO_RESULT_NONE &&
+      record_.migration_id == next.payload.migration_id) return RADIO_MIG_REPLAY;
   uint32_t cutover;
   if (!radioLocalDeadline(next.payload.stamp, next.payload.cutover,
                           now_ms, cutover)) return RADIO_MIG_EXPIRED;

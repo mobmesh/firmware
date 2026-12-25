@@ -29,7 +29,11 @@ inline void coreSleepClockObserve(ModRxEvent) {}
 const ModBindings* modBindings();
 uint32_t modCliStamp(uint32_t sender_timestamp);
 
+// Floor readings: Try never blocks (WAIT while a duty-cycled window settles, ask again within 300 ms; BUSY while sending, not listening or a packet is unread or arriving); Now waits out the settle only.
+enum CoreRssiResult : uint8_t { CORE_RSSI_OK, CORE_RSSI_BUSY, CORE_RSSI_WAIT };
+CoreRssiResult coreRadioRssiTry(float* out);
 bool coreRadioRssiNow(float* out);
+bool coreRadioOnAir();
 // Nest-safe critical section: ESP32 spinlock (both cores), nRF52 PRIMASK; hand the saved value back to restore.
 uint32_t coreIrqSave();
 void coreIrqRestore(uint32_t saved);

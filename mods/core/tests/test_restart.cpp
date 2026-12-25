@@ -186,6 +186,12 @@ int main() {
   state = MOD_RXS_RX | MOD_RXS_INT_READY;
   CHECK(!modRadioRxDone() && missed() == m0 + 2);
 
+  // A send is on air in TX_WAIT, with or without its done flag; nothing else counts.
+  for (uint8_t s : states) {
+    reset(); state = s;
+    CHECK(modRadioTransmitting() == ((s & ~MOD_RXS_INT_READY) == MOD_RXS_TX_WAIT));
+  }
+
   // The critical section nests: the inner exit leaves the outer one held.
   reset(); arduino_irq_masked = false;
   {

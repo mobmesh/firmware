@@ -976,7 +976,7 @@ static bool acceptsCampaign(uint8_t dataset, const char* channel, void*) {
 
 static bool verifyFrame(const uint8_t key[32], const uint8_t* data, size_t len,
                         const uint8_t signature[64], void*) {
-  if (len > 0x7fffffffu) return false;
+  if (len > 0x7fffffffu || !signatureCanonical(signature) || !publisherKeyUsable(key)) return false;
   mesh::Identity identity(key);
   return identity.verify(signature, data, (int)len);
 }
@@ -1464,7 +1464,9 @@ static bool applyCampaign(uint8_t dataset, const Campaign& campaign,
       memcpy(staged.route_key, campaign.route_key, sizeof(staged.route_key));
     }
     RadioMigrationResult result = radioMigration().stage(staged, current, millis());
-    if (result != RADIO_MIG_OK) return false;
+    // A round of an ended migration is absorbed: its generation is recorded and nothing is staged or reported.
+    bool replay = result == RADIO_MIG_REPLAY && !radioMigration().active();
+    if (result != RADIO_MIG_OK && !replay) return false;
 
     RadioRecord stored = radio_record;
     stored.local_generation = next.local_generation;
@@ -2304,6 +2306,11 @@ static bool publisherCommand(char* command, char* reply) {
   if (command[prefix] != ' ' || strchr(command + prefix + 1, ' ') != nullptr ||
       !parsePublicKey(command + prefix + 1, key)) {
     snprintf(reply, 160, "Err - syntax: %s <full-public-key>", verb);
+    return true;
+  }
+  // Remove and forget still take a small-order key, so one added by an older build can be taken out.
+  if (action == PUBLISHER_ADD && !publisherKeyUsable(key)) {
+    strcpy(reply, "Err - weak key");
     return true;
   }
   if (!trust_ready || publishers.pending_forget != 0 ||

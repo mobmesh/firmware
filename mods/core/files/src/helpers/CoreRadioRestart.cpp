@@ -89,6 +89,11 @@ bool modRadioRxDone() {
   return true;
 }
 
+// A send is on air from startSendRaw until the dispatcher sees it finish; the FEM and the receiver stay off it.
+bool modRadioTransmitting() {
+  return (modRadioRxState() & ~MOD_RXS_INT_READY) == MOD_RXS_TX_WAIT;
+}
+
 void modRadioRestartPoll(bool requested) {
   if (requested) restart_pending = true;
   if (!(modRadioRxState() & MOD_RXS_INT_READY)) claimed_flag = false;   // the flag a claim set is gone: a forced send dropped it

@@ -214,7 +214,7 @@ index be7d68e3..c16f869d 100644
    if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {
      telemetry.reset();
 diff --git a/examples/simple_repeater/main.cpp b/examples/simple_repeater/main.cpp
-index cb1a7d69..0648bd2e 100644
+index cb1a7d69..951c5056 100644
 --- a/examples/simple_repeater/main.cpp
 +++ b/examples/simple_repeater/main.cpp
 @@ -2,6 +2,8 @@
@@ -296,8 +296,9 @@ index cb1a7d69..0648bd2e 100644
      board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
 +    modRxMode(MOD_RX_WAKE, nullptr);
  #else
-     if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000)) { // To check if it is time to sleep
+-    if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000)) { // To check if it is time to sleep
 -      board.sleep(30); // Sleep. Wake up after a while or when receiving a LoRa packet
++    if (modFirstSleepPassed(millis(), POWERSAVING_FIRSTSLEEP_SECS * 1000)) { // To check if it is time to sleep
 +      modRxMode(MOD_RX_SLEEP, nullptr);   // the receive-mode owner may hand pins to the ULP for the sleep
 +      if (!modIdleSleep()) board.sleep(30); // Sleep. Wake up after a while or when receiving a LoRa packet
 +      modRxMode(MOD_RX_WAKE, nullptr);
@@ -985,3 +986,79 @@ index 02ce8343..4f763c24 100644
  
      return isChannelActive();
    }
+diff --git a/variants/heltec_t096/T096Board.cpp b/variants/heltec_t096/T096Board.cpp
+index 47ad8d96..da248d25 100644
+--- a/variants/heltec_t096/T096Board.cpp
++++ b/variants/heltec_t096/T096Board.cpp
+@@ -1,4 +1,5 @@
+ #include "T096Board.h"
++#include <helpers/ModHooks.h>
+ 
+ #include <Arduino.h>
+ #include <Wire.h>
+@@ -127,7 +128,7 @@ bool T096Board::setLoRaFemLnaEnabled(bool enable) {
+   }
+ 
+   loRaFEMControl.setLNAEnable(enable);
+-  loRaFEMControl.setRxModeEnable();
++  if (!modRadioTransmitting()) loRaFEMControl.setRxModeEnable();   // mid-send the FEM stays on the PA; onAfterTransmit applies it
+   return true;
+ }
+ 
+diff --git a/variants/heltec_tracker_v2/HeltecTrackerV2Board.cpp b/variants/heltec_tracker_v2/HeltecTrackerV2Board.cpp
+index 95d56699..1a09d152 100644
+--- a/variants/heltec_tracker_v2/HeltecTrackerV2Board.cpp
++++ b/variants/heltec_tracker_v2/HeltecTrackerV2Board.cpp
+@@ -1,4 +1,5 @@
+ #include "HeltecTrackerV2Board.h"
++#include <helpers/ModHooks.h>
+ 
+ void HeltecTrackerV2Board::begin() {
+     ESP32Board::begin();
+@@ -68,7 +69,7 @@ void HeltecTrackerV2Board::begin() {
+     }
+ 
+     loRaFEMControl.setLNAEnable(enable);
+-    loRaFEMControl.setRxModeEnable();
++    if (!modRadioTransmitting()) loRaFEMControl.setRxModeEnable();   // mid-send the FEM stays on the PA; onAfterTransmit applies it
+     return true;
+   }
+ 
+diff --git a/variants/heltec_v4/HeltecV4Board.cpp b/variants/heltec_v4/HeltecV4Board.cpp
+index 2d941bd8..9c0c45f0 100644
+--- a/variants/heltec_v4/HeltecV4Board.cpp
++++ b/variants/heltec_v4/HeltecV4Board.cpp
+@@ -1,4 +1,5 @@
+ #include "HeltecV4Board.h"
++#include <helpers/ModHooks.h>
+ 
+ void HeltecV4Board::begin() {
+     ESP32Board::begin();
+@@ -69,7 +70,7 @@ void HeltecV4Board::begin() {
+     }
+ 
+     loRaFEMControl.setLNAEnable(enable);
+-    loRaFEMControl.setRxModeEnable();
++    if (!modRadioTransmitting()) loRaFEMControl.setRxModeEnable();   // mid-send the FEM stays on the PA; onAfterTransmit applies it
+     return true;
+   }
+ 
+diff --git a/variants/heltec_v4_r8/HeltecV4R8Board.cpp b/variants/heltec_v4_r8/HeltecV4R8Board.cpp
+index d4860ab4..9009c7a7 100644
+--- a/variants/heltec_v4_r8/HeltecV4R8Board.cpp
++++ b/variants/heltec_v4_r8/HeltecV4R8Board.cpp
+@@ -1,4 +1,5 @@
+ #include "HeltecV4R8Board.h"
++#include <helpers/ModHooks.h>
+ 
+ void HeltecV4R8Board::begin() {
+   ESP32Board::begin();
+@@ -91,7 +92,7 @@ bool HeltecV4R8Board::setLoRaFemLnaEnabled(bool enable) {
+   }
+ 
+   loRaFEMControl.setLNAEnable(enable);
+-  loRaFEMControl.setRxModeEnable();
++  if (!modRadioTransmitting()) loRaFEMControl.setRxModeEnable();   // mid-send the FEM stays on the PA; onAfterTransmit applies it
+   return true;
+ }
+ 

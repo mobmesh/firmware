@@ -112,6 +112,7 @@ Requires a channel and at least one trusted publisher.
   confirmation for the same migration.
 - A CR-only change waits until cutover, then saves and reboots with no confirmation step.
 - A reboot before cutover discards the staged plan; the node stays on R1.
+- A migration that has ended is never staged again; later rounds of it are ignored.
 - `sync.radio off` or a received cancellation ends a migration before commit and returns
   the node to R1.
 - Repeaters that support radio sync show `📡` in their owner info. `📻` replaces it while

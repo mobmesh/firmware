@@ -14,7 +14,7 @@ target includes it, as it includes `shim`.
 | `ModCliRows.cpp` | Commands that answer with up to 6 replies, each sent as its own message over LoRa |
 | `CoreCli.cpp` | `ver`, the `stats-` commands over the remote CLI, and the refusal of a `poweroff` that would never wake ([CLI reference](docs/cli-additions.md)) |
 | `ModTemperature.h` | The CPU die temperature for mods (not ambient or battery), averaged as floats so readings below 0 °C hold |
-| `ModIdle.h` | The ESP32 1 ms idle rest, inlined into the main loop |
+| `ModIdle.h` | The ESP32 1 ms idle rest, inlined into the main loop, and the first-sleep gate, latched so a `millis()` wrap never stops light sleep |
 | `esp32/CoreSleepClock.cpp`, `esp32/SleepClockMath.h` | ESP32 light-sleep timekeeping: ESP-IDF times each sleep with the RC slow clock calibrated warm, so the clock gains (about 500 ppm on a Heltec V4); each sleep is re-timed with a calibration taken as it ends, on boards that set `MOBMESH_SLEEP_CLOCK_CAL_CYCLES` |
 | `ModProbe.cpp`, `CoreProbe.cpp` | `ping` and `trace` over MeshCore TRACE: one probe at a time, results sent to serial or as a late reply to the admin who asked ([CLI reference](docs/cli-additions.md#ping)) |
 | `ModServices.cpp` | What mods ask of MeshCore: read settings and regions, send group and direct packets, sign, follow a tempradio trial. One copy serves the repeater and the room server, acting on what MyMesh hands over at startup. |

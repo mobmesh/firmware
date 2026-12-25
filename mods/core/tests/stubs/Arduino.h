@@ -7,3 +7,5 @@ inline void noInterrupts() { arduino_irq_off++; arduino_irq_masked = true; }
 inline void interrupts() { arduino_irq_masked = false; }
 extern unsigned long fake_millis;
 inline unsigned long millis() { return fake_millis; }
+inline void delay(unsigned long ms) { fake_millis += ms; }   // host time moves only when the code waits
+inline void delayMicroseconds(unsigned int) {}

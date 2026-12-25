@@ -185,6 +185,8 @@ sync.publisher forget <full-public-key>
 
 **Restrictions:** Forget requires prior removal and can be refused while recovery or
 replay settlement is pending. It removes protection against previously seen generations.
+`add` refuses a small-order key with `Err - weak key`; frames signed with such a key, or
+with a non-canonical signature, are not accepted.
 
 ## sync.region
 

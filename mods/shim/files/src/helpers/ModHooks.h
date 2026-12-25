@@ -147,6 +147,7 @@ void    modRadioToIdle();                  // core: resetAGC's state change, ato
 void    modRadioRestartPoll(bool requested);   // core: the wrapper loop's guarded restart; requested is MOD_RX_RESTART; a packet finishing in the sub-ms claim-to-startReceive window is lost, as upstream's restart loses it
 bool    modRadioRxDone();                  // core: the wrapper's read gate; false when the wake had no RX done (a timeout or header error), true wherever the owner sets no gate
 bool    modRadioRxBusy();                  // core: a received packet is unread (flag set, or listening with DIO1 high); isReceiving() reports it before any scan
+bool    modRadioTransmitting();            // core: a send is on air (startSendRaw until the dispatcher sees it finish); the FEM stays on the PA meanwhile
 // SX126x AGC lock-up guard: register 0x08B5 (bit 0 = protection on) and the two bytes at 0x08BF (08 12 = receiver locked); false elsewhere.
 bool  modRadioGuardRead(uint8_t* guard, uint8_t state[2]);
 uint16_t modRadioIrqPeek();                // main-channel SX126x IRQ flags since the last peek, live ones not cleared; 0 on other radios

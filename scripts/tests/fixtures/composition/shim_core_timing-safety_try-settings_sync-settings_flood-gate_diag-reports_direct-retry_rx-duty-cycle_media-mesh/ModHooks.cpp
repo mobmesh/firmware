@@ -436,9 +436,10 @@ void     modClockSet(uint32_t epoch)       { rtc_clock.setCurrentTime(epoch); }
 #ifdef MOBMESH_HAS_FEM_LNA
 bool modFemLnaAvailable()  { return board.loRaFEMControl.isLnaCanControl(); }
 bool modFemLnaGet()        { return board.loRaFEMControl.isLNAEnabled(); }
+// Mid-send the FEM stays on the PA: only the setting changes, and onAfterTransmit applies it.
 void modFemLnaSet(bool on) {
   board.loRaFEMControl.setLNAEnable(on);
-  board.loRaFEMControl.setRxModeEnable();
+  if (!modRadioTransmitting()) board.loRaFEMControl.setRxModeEnable();
 }
 #else
 bool modFemLnaAvailable()  { return false; }

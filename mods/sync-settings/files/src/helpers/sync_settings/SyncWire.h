@@ -217,6 +217,10 @@ size_t writeTimeSamplePrefix(const char* channel,
 CarrierResult readCarrier(const uint8_t* payload, size_t payload_len,
                           uint8_t* frame, size_t capacity, uint8_t& frame_len,
                           DecryptFn decrypt, void* context);
+// Ed25519 signatures with S below the group order; S+L forms verify too, and would give one signed frame two hashes.
+bool signatureCanonical(const uint8_t signature[SIGNATURE_LEN]);
+// A publisher key that is nonzero and not of small order; a small-order key lets one signature verify every message.
+bool publisherKeyUsable(const uint8_t key[32]);
 size_t writeCarrier(const uint8_t* frame, size_t frame_len,
                     uint8_t* out, size_t capacity);
 

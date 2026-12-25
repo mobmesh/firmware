@@ -112,6 +112,8 @@ static TrafficCheck burst_traffic;
 
 // RSSI burst
 static bool burst_active;
+static bool burst_due;                  // a burst sample asked for, waiting on its window
+static bool noise_due, study_floor_due;   // a floor reading asked for, taken on the passes that follow until the receiver answers
 static uint8_t burst_for;               // FOR_PROBE, or the trigger that asked
 static uint32_t burst_start_ms, burst_next_ms;
 static DbmHistogram burst_histo;
@@ -228,12 +230,25 @@ static uint8_t lnaSettled() {
   return lnaNow();
 }
 
+static int8_t floorDbm(float rssi) {
+  if (rssi < -127) rssi = -127;
+  if (rssi > 0) rssi = 0;
+  return (int8_t)lroundf(rssi);
+}
+
+// Never blocks: CORE_RSSI_WAIT while a duty-cycled receiver's window settles, so the caller asks again on a later pass.
+static CoreRssiResult tryFloor(int8_t* out_dbm) {
+  float rssi;
+  const CoreRssiResult r = coreRadioRssiTry(&rssi);
+  if (r == CORE_RSSI_OK) *out_dbm = floorDbm(rssi);
+  return r;
+}
+
+// One-off readings (reports, the LNA probe, auto tests): waits out the settle only, never a packet.
 static bool readFloor(int8_t* out_dbm) {
   float rssi;
   if (!coreRadioRssiNow(&rssi)) return false;
-  if (rssi < -127) rssi = -127;
-  if (rssi > 0) rssi = 0;
-  *out_dbm = (int8_t)lroundf(rssi);
+  *out_dbm = floorDbm(rssi);
   return true;
 }
 
@@ -633,8 +648,7 @@ static SchedConditions conditions(bool for_scan) {
   c.local_day = c.epoch ? storeLocalDay(c.epoch / 3600, modTzHours()) : 0;
   c.auto_off = store.auto_off;
   c.paused = paused;
-  float rssi;
-  c.packet_arriving = !coreRadioRssiNow(&rssi);
+  c.packet_arriving = modRadioChannelNow() != 0 || coreRadioOnAir();   // off the main channel counts as busy, as a failed reading did
   c.batt_mv = batt_zeros < BATT_ABSENT_READS ? modBoardBattMilliVolts() : 0;
   c.load_pct = lastHourLoad();
   c.scan_age_s = have_scan ? (millis() - scan_ms) / 1000 : 0xFFFFFFFF;
@@ -646,6 +660,7 @@ static void startBurst(uint8_t for_what, const ModReplyTarget* target) {
   burst_active = true;
   burst_for = for_what;
   burst_start_ms = burst_next_ms = millis();
+  burst_due = false;
   histoReset(burst_histo);
   burst_min = 0;
   burst_max = -128;
@@ -741,12 +756,15 @@ static int8_t quietFloor();
 // Two seconds after a reset found the busy state: still busy with the channel at its floor is a lock; otherwise a strong signal.
 static void lockCheck(uint32_t now_ms) {
   if (!lock_check_ms || (int32_t)(now_ms - lock_check_ms) < 0) return;
+  int8_t dbm = 0;
+  const CoreRssiResult r = tryFloor(&dbm);
+  if (r == CORE_RSSI_WAIT) return;
   lock_check_ms = 0;
   uint8_t guard, state[2];
   if (!modRadioGuardRead(&guard, state)) return;
   bool busy = state[0] == 0x08 && state[1] == 0x12;
-  int8_t dbm = 0, floor_dbm = quietFloor();
-  bool heard = readFloor(&dbm);
+  int8_t floor_dbm = quietFloor();
+  bool heard = r == CORE_RSSI_OK;
   bool raised = !heard || (floor_dbm != STORE_NO_FLOOR && dbm >= floor_dbm + LOUD_T2_DB);
   if (busy && !raised) freezeSeen();
   else storeStrong(store, clockHour() ? modClockGet() : 0);
@@ -777,8 +795,16 @@ static void noiseTick(uint32_t now_ms) {
     skip_samples--;
     return;
   }
+  noise_due = lnaNow() == histo_lna;
+}
+
+// The noise sample asked for by noiseTick, on every pass until the receiver gives a reading or is busy.
+static void noiseRead() {
   int8_t dbm;
-  if (lnaNow() != histo_lna || !readFloor(&dbm)) return;
+  const CoreRssiResult r = in_scan || lnaNow() != histo_lna ? CORE_RSSI_BUSY : tryFloor(&dbm);
+  if (r == CORE_RSSI_WAIT) return;
+  noise_due = false;
+  if (r != CORE_RSSI_OK) return;
   histoAdd(histo, dbm);
   loudCheck(dbm);
 }
@@ -874,12 +900,11 @@ static void scanDone() {
 
 // Two chunks of about 1.3 s off channel, with the mesh heard in between.
 static void scanTick(uint32_t now_ms) {
-  float rssi;
   switch (scan_state) {
     case SCAN_WAIT_A:
     case SCAN_WAIT_B:
       // Never leave the channel mid-packet; give up when the channel never goes quiet.
-      if (!coreRadioRssiNow(&rssi)) {
+      if (coreRadioOnAir()) {
         if (now_ms - scan_job_ms > SCAN_START_WAIT_MS) {
           if (scan_for != FOR_T1) lateLine(scan_target, "ERR: radio busy, try again");
           scan_state = SCAN_IDLE;
@@ -925,11 +950,18 @@ static int8_t quietFloor() {
 }
 
 static void burstTick(uint32_t now_ms) {
-  if (!burst_active || now_ms - burst_next_ms < BURST_EVERY_MS) return;
-  burst_next_ms = now_ms;
+  if (!burst_active) return;
+  if (!burst_due) {
+    if (now_ms - burst_next_ms < BURST_EVERY_MS) return;
+    burst_next_ms = now_ms;   // timed from the ask, so a settling window counts toward the gap, as the blocking read had it
+    burst_due = true;
+  }
   int8_t dbm;
+  const CoreRssiResult r = tryFloor(&dbm);
+  if (r == CORE_RSSI_WAIT) return;   // the window is settling: read on a later pass
+  burst_due = false;
   trafficPeek(burst_traffic, modRadioIrqPeek());
-  if (readFloor(&dbm)) {
+  if (r == CORE_RSSI_OK) {
     histoAdd(burst_histo, dbm);
     if (dbm < burst_min || burst_histo.count == 1) burst_min = dbm;
     if (dbm > burst_max) burst_max = dbm;
@@ -1055,6 +1087,7 @@ static void beginBlock(uint8_t state, uint32_t extra_ms) {
   run->block_started_ms = millis();
   run->block_len_ms = BLOCK_MIN_MS + modRandom() % BLOCK_SPAN_MS + extra_ms;
   run->floor_count = 0;
+  study_floor_due = false;
 }
 
 static void beginPair(uint32_t extra_ms) {
@@ -1138,15 +1171,25 @@ static void studyTick(uint32_t now_ms) {
   run->tick_ms = now_ms;
   run->study.elapsed_s += run->tick_rem_ms / 1000;
   run->tick_rem_ms %= 1000;
-  if (now_ms - run->last_floor_ms >= FLOOR_EVERY_MS && run->floor_count < FLOOR_SAMPLES) {
-    run->last_floor_ms = now_ms;
-    if (readFloor(&run->floor_buf[run->floor_count])) run->floor_count++;
-  }
+  if (now_ms - run->last_floor_ms >= FLOOR_EVERY_MS && run->floor_count < FLOOR_SAMPLES) study_floor_due = true;
   if (now_ms - run->block_started_ms >= run->block_len_ms) endBlock();
   if (run && run->study.elapsed_s - run->last_save_s >= STUDY_SAVE_S) {
     run->last_save_s = run->study.elapsed_s;
     saveStudy();
   }
+}
+
+// The study's floor sample asked for by studyTick, on every pass until the receiver gives a reading or is busy.
+static void studyFloorRead(uint32_t now_ms) {
+  if (!run || run->paused || run->floor_count >= FLOOR_SAMPLES) {
+    study_floor_due = false;
+    return;
+  }
+  const CoreRssiResult r = tryFloor(&run->floor_buf[run->floor_count]);
+  if (r == CORE_RSSI_WAIT) return;
+  study_floor_due = false;
+  run->last_floor_ms = now_ms;
+  if (r == CORE_RSSI_OK) run->floor_count++;
 }
 
 static bool seenBefore(const mesh::Packet* packet) {
@@ -1390,8 +1433,9 @@ static void boot() {
   free(saved);
 }
 
+// A scan, a burst or a floor reading waiting on its window needs every pass until it finishes.
 bool diagReportsSleepBusy() {
-  return scan_state != SCAN_IDLE;
+  return scan_state != SCAN_IDLE || burst_active || noise_due || study_floor_due;
 }
 
 void diagReportsLoop() {
@@ -1404,6 +1448,8 @@ void diagReportsLoop() {
   if (burst_active) burstTick(now);
   if (probe_ping_id[0]) pingTick(now);
   if (lock_check_ms) lockCheck(now);
+  if (noise_due) noiseRead();
+  if (study_floor_due) studyFloorRead(now);
   if (store.lna_auto.enabled) autoTick(now);
   if (now - last_tick_ms < TICK_EVERY_MS) return;
   last_tick_ms = now;
