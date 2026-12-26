@@ -376,12 +376,15 @@ Does not check WAN access or download firmware. A failed join shuts WiFi and pow
 **Restrictions:** Requires saved credentials. Refused during an OTA/WAN operation,
 while the local upload AP is up, or when power-guard reports a low battery.
 
-**Join failures:** the same replies appear in OTA and WAN-verify results.
+**Join failures:** the same replies appear in OTA results; WAN verify shows them as
+`WAN failed: WiFi bad password (15, -86 dBm); NTP skipped; state restored`. When the
+network gave a reason, the reply ends with its code and the signal at that moment, as in
+`ERR: WiFi bad password (15, -86 dBm)`. A signal near -85 dBm or weaker points to reception.
 
 | Reply | Meaning |
 | --- | --- |
 | `ERR: WiFi not found` | The saved network is not visible; the hotspot may be off or out of range |
-| `ERR: WiFi bad password` | The network rejected the saved password, or the handshake never completed |
+| `ERR: WiFi bad password` | The network rejected the saved password, or a weak signal lost the handshake |
 | `ERR: WiFi refused` | The network refused the association |
 | `ERR: WiFi timeout` | No connection and no reason from the network within the join window |
 | `ERR: WiFi start failed` | The WiFi driver did not start; retry, or reboot if it repeats |

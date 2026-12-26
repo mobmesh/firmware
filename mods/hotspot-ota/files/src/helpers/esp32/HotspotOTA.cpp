@@ -519,8 +519,10 @@ static bool session_ended = false;  // set when WiFi is switched off, read by po
 
 // Last disconnect reason from the WiFi driver, so a failed join can say why.
 static volatile uint8_t join_reason = 0;
+static volatile int8_t join_rssi = 0;   // AP signal at that disconnect; tells weak signal from a wrong password
 static void onStaDisconnected(arduino_event_t* event) {
   join_reason = event->event_info.wifi_sta_disconnected.reason;
+  join_rssi = event->event_info.wifi_sta_disconnected.rssi;
 }
 
 // Folds driver reasons into five short words; the reference docs explain each.
@@ -544,8 +546,10 @@ static bool joinWifiStation(const char* ssid, const char* pwd, char reply[], int
   bool start_failed = false;
   wl_status_t last_status = WL_IDLE_STATUS;
   uint8_t last_reason = 0;
+  int8_t last_rssi = 0;
   for (int attempt = 0; attempt < max_attempts; attempt++) {
     join_reason = 0;
+    join_rssi = 0;
     start_failed = WiFi.begin(ssid, pwd) == WL_CONNECT_FAILED;
     uint32_t start = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - start < OTA_WIFI_JOIN_ATTEMPT_TIMEOUT_MS) {
@@ -563,6 +567,7 @@ static bool joinWifiStation(const char* ssid, const char* pwd, char reply[], int
     }
     last_status = WiFi.status();
     last_reason = join_reason;   // read before the disconnect below reports its own reason
+    last_rssi = join_rssi;
     WiFi.disconnect(true);
     if (attempt < max_attempts - 1) {
       uint32_t retry_start = millis();
@@ -575,8 +580,10 @@ static bool joinWifiStation(const char* ssid, const char* pwd, char reply[], int
       }
     }
   }
-  strcpy(reply, "ERR: WiFi ");
-  strcat(reply, joinFailure(start_failed, last_reason, last_status));
+  const char* why = joinFailure(start_failed, last_reason, last_status);
+  if (start_failed || last_reason == 0) sprintf(reply, "ERR: WiFi %s", why);
+  else if (last_rssi == 0) sprintf(reply, "ERR: WiFi %s (%u)", why, last_reason);
+  else sprintf(reply, "ERR: WiFi %s (%u, %d dBm)", why, last_reason, last_rssi);
   return false;
 }
 
@@ -940,10 +947,10 @@ static bool runWanVerify(const HotspotOtaConfig& cfg, const WanRuntimeState& ini
   digitalWrite(PIN_HOTSPOT_PWR, PIN_HOTSPOT_PWR_ON);
 
   bool joined = alreadyConnectedTo(cfg);
+  char join_error[MAX_TEXT_LEN] = {0};
   if (!joined) {
     setServiceState(OtaServiceState::Joining);
-    char ignored[MAX_TEXT_LEN] = {0};
-    joined = joinWifiStation(cfg.ssid, cfg.password, ignored,
+    joined = joinWifiStation(cfg.ssid, cfg.password, join_error,
                              OTA_WIFI_JOIN_MAX_ATTEMPTS, false, false);
   }
 
@@ -979,7 +986,9 @@ static bool runWanVerify(const HotspotOtaConfig& cfg, const WanRuntimeState& ini
     return false;
   }
 
-  if (!wan_ok) strcpy(reply, "WAN failed; NTP skipped; state restored");
+  if (!joined) snprintf(reply, MAX_TEXT_LEN, "WAN failed: %s; NTP skipped; state restored",
+                        join_error + 5);   // drops the "ERR: " prefix
+  else if (!wan_ok) strcpy(reply, "WAN failed; NTP skipped; state restored");
   else if (!ntp_ok) strcpy(reply, "WAN OK; NTP failed; state restored");
   else strcpy(reply, "WAN OK; NTP OK; state restored");
   return wan_ok && ntp_ok;
