@@ -3,7 +3,7 @@
   "releaseCoveragePassed": false,
   "requirementsRevision": "console-requirements-2026-10-08-08",
   "upstreamCommit": "a2921870ce519bc05db29e1a8aa6d717ba19624c",
-  "mobmeshCommit": "58f7c7aaa54a2af2585717d2c86b57d332505189",
+  "mobmeshCommit": "be9aef316b90878d6331f7176b79813386be1ff1",
   "sourceRows": 339,
   "effectiveSignatures": 346,
   "cliAdditionFiles": [
@@ -25,7 +25,7 @@
     },
     {
       "path": "mods/hotspot-ota/docs/cli-additions.md",
-      "sha256": "c0932508acaa0b52fff79a9eda54f513ff6d1dca3d389f3af72722d4c928c5f3"
+      "sha256": "75bbaa5f102540905ab6ea42b66183834717577ad9673f01b7cfac83c27e5240"
     },
     {
       "path": "mods/media-mesh/docs/cli-additions.md",
@@ -1405,6 +1405,34 @@
     [
       "58f7c7a",
       "2026-12-25"
+    ],
+    [
+      "6aa27a2",
+      "2026-12-25"
+    ],
+    [
+      "7d23810",
+      "2026-12-25"
+    ],
+    [
+      "56aadec",
+      "2026-12-27"
+    ],
+    [
+      "5de3252",
+      "2026-12-27"
+    ],
+    [
+      "efd8d8b",
+      "2026-12-27"
+    ],
+    [
+      "1de22d3",
+      "2026-12-27"
+    ],
+    [
+      "be9aef3",
+      "2026-12-27"
     ]
   ]
 }
