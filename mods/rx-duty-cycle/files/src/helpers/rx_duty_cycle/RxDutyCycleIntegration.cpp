@@ -95,6 +95,7 @@ public:
   bool restart(bool retry) override { return coreRadioRestartRx(retry); }
   bool recalibrate() override;
   float temperatureC() override { return modMcuTemperature(); }
+  bool transmitting() override { return modRadioTransmitting(); }
   uint8_t sf() override { return r->spreadingFactor; }
   float bw() override { return r->bandwidthKhz; }
   uint32_t transitionUs() override { return r->tcxoDelay + 1000; }
@@ -426,6 +427,7 @@ int16_t rxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
       radio_task = xTaskGetCurrentTaskHandle();
       engine.setPowerSaving(modPowerSavingOn());
       engine.setChannels(modRadioChannelsActive());
+      engine.setTxPending(modOutboundPending());
       return engine.loop(radio_io, now);
     case MOD_RX_PARAMS:     engine.params(radio_io); return 0;
     case MOD_RX_PAUSE:
@@ -471,6 +473,7 @@ static const char* stateText(RxdcState s) {
     case RXDC_S_NO_GEOMETRY: return "continuous (no safe timing at these radio settings)";
     case RXDC_S_FALLBACK:    return "continuous (arming failed)";
     case RXDC_S_CHANNELS:    return "inactive (radio2)";
+    case RXDC_S_SENDING:     return "continuous (send queued)";
   }
   return "?";
 }
@@ -595,7 +598,7 @@ bool rxdcHandleCli(const ModCliContext& context, char* command, char* reply) {
   RxdcState s = engine.state();
   const RxdcGeometry& g = engine.geometry();
   uint32_t calib_s = engine.lastCalibMs() ? (millis() - engine.lastCalibMs()) / 1000 : 0;
-  if (s == RXDC_S_ARMED || s == RXDC_S_CALIBRATING || s == RXDC_S_PAUSED) {
+  if (engine.engaged()) {
     snprintf(reply, 160, "> %s, %s, rx %luus sleep %luus, arms %lu, fails %lu, calib %lus ago", modeText(m), stateText(s),
              (unsigned long)g.rx_us, (unsigned long)g.sleep_us, (unsigned long)engine.arms(), (unsigned long)engine.armFailures(),
              (unsigned long)calib_s);

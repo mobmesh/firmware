@@ -28,6 +28,7 @@ inline void coreSleepClockObserve(ModRxEvent) {}
 #endif
 
 const ModBindings* modBindings();
+bool modOutboundPending();   // the dispatcher's send queue holds a packet, due or not
 uint32_t modCliStamp(uint32_t sender_timestamp);
 
 // Floor readings: Try never blocks (WAIT while a duty-cycled window settles, ask again within 300 ms; BUSY while sending, not listening or a packet is unread or arriving); Now waits out the settle only.

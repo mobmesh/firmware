@@ -25,14 +25,14 @@ get radio.rxdc
 
 | Response | Meaning |
 | --- | --- |
-| `> <mode>, armed, rx <us>us sleep <us>us, arms <n>, fails <n>, calib <s>s ago` | Duty-cycling; `calibrating` or `paused for a reading` in place of `armed` while the noise floor is measured |
+| `> <mode>, armed, rx <us>us sleep <us>us, arms <n>, fails <n>, calib <s>s ago` | Duty-cycling; `calibrating` or `paused for a reading` in place of `armed` while the noise floor is measured, `continuous (send queued)` while a packet waits to be sent |
 | `> auto, idle (power saving off)` | Mode is auto; power saving is not running |
 | `> auto, inactive (radio2)` | A second channel (`set radio2`) is time-sharing the radio; continuous receive until it is off or held on main |
 | `> <mode>, continuous (no safe timing at these radio settings)` | The current SF and bandwidth leave no safe listen and sleep pair |
 | `> <mode>, continuous (arming failed), err <code>` | Three arms in a row failed; continuous until the mode or radio settings change |
 | `> off` | Mode is off |
 
-While the state is `armed`, `calibrating` or `paused for a reading` the scheduled AGC reset (`agc.reset.interval`) is paused and the receiver recalibrates every 30 minutes or on a 5 °C CPU temperature move instead; [`get radio.recal`](../../core/docs/cli-additions.md#radiorecal) counts them.
+While the state is `armed`, `calibrating`, `paused for a reading` or `continuous (send queued)` the scheduled AGC reset (`agc.reset.interval`) is paused and the receiver recalibrates every 30 minutes or on a 5 °C CPU temperature move instead; [`get radio.recal`](../../core/docs/cli-additions.md#radiorecal) counts them.
 
 ## set radio.rxdc
 

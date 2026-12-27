@@ -33,6 +33,7 @@ public:
   virtual uint32_t transitionUs() = 0;                          // TCXO delay + 1000, as RadioLib subtracts it
   virtual bool recalibrate() { return false; }                  // the board's AGC reset, only on a listening, idle receiver; false = refused, nothing changed
   virtual float temperatureC() { return NAN; }                  // CPU die; NAN where the board has no sensor
+  virtual bool transmitting() { return false; }                 // a send is on air; its end starts receive, so no restart is needed
 };
 
 enum RxdcState : uint8_t {
@@ -43,6 +44,7 @@ enum RxdcState : uint8_t {
   RXDC_S_NO_GEOMETRY,                  // these radio settings have no safe pair
   RXDC_S_FALLBACK,                     // arming failed too often
   RXDC_S_CHANNELS,                     // a second channel is time-sharing the radio
+  RXDC_S_SENDING,                      // a send is queued: continuous receive so listen-before-talk hears a neighbor start
 };
 
 // Auto follows power saving; off keeps continuous receive.
@@ -61,6 +63,7 @@ public:
   RxdcMode mode() const { return _mode; }
   void setPowerSaving(bool on) { _power = on; }
   void setChannels(bool on) { _channels = on; }   // a second channel owns retuning; stand aside while it hops
+  void setTxPending(bool on) { _tx_pending = on; }   // the outbound queue is not empty; continuous receive until it is
   void requestRearm();
   void setRecal(bool on) { _recal_on = on; }      // pause the AGC reset interval while engaged and recalibrate instead
 
@@ -76,7 +79,7 @@ public:
   void resumeNow(RxdcRadio& r, uint32_t now_ms);// the radio's own task: close the window now
   void floorDone(uint32_t now_ms);
   void agcReset(RxdcRadio& r);
-  bool engaged() const { const RxdcState s = state(); return s == RXDC_S_ARMED || s == RXDC_S_CALIBRATING || s == RXDC_S_PAUSED; }
+  bool engaged() const { const RxdcState s = state(); return s == RXDC_S_ARMED || s == RXDC_S_CALIBRATING || s == RXDC_S_PAUSED || s == RXDC_S_SENDING; }
   bool agcResetPaused() const { return _recal_on && !_recalling && engaged(); }   // the scheduled AGC reset waits; the recalibration's own passes
   bool busyHold() const { return _calib || _paused || _pause_req || _restart || _rearm; }
 
@@ -89,13 +92,14 @@ public:
   uint32_t lastCalibMs() const { return _calib_last; }
 
 private:
-  bool wanted() const { return _mode == RXDC_MODE_AUTO && _power && !_channels; }
+  bool configured() const { return _mode == RXDC_MODE_AUTO && _power && !_channels; }
+  bool wanted() const { return configured() && !_tx_pending; }
   bool refreshGeometry(RxdcRadio& r);
   void recalStep(RxdcRadio& r, uint32_t now_ms);
   void openPause(RxdcRadio& r, uint32_t now_ms);   // false from the radio's restart leaves the window shut and the request standing
 
   RxdcMode _mode = RXDC_MODE_AUTO;
-  bool _power = false, _active = false, _channels = false;
+  bool _power = false, _active = false, _channels = false, _tx_pending = false, _tx_held = false;
   bool _armed = false, _geo_ok = false, _geo_dirty = true;
   bool _calib = false, _calib_due = true, _restart = false, _rearm = false;
   volatile bool _paused = false, _pause_req = false, _pause_done = false;   // shared with readers on other tasks

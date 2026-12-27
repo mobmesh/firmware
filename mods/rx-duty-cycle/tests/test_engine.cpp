@@ -27,6 +27,8 @@ public:
     return true;
   }
   void poll() { if (queued) restart(true); }   // the loop's retry
+  bool tx = false;   // a send on air
+  bool transmitting() override { return tx; }
   uint8_t sf() override { return sf_; }
   float bw() override { return 62.5f; }
   uint32_t transitionUs() override { return 6000; }
@@ -486,6 +488,73 @@ int main() {
       if (ar.recals == 1 && (f & RXDC_FRESH_FLOOR)) fresh_after++;
     }
     CHECK(ar.recals == 1 && fresh_after >= 1 && a.armed());   // calibrated afresh, then armed again
+  }
+  // A queued send: continuous receive while it waits, so listen-before-talk hears a neighbor start; re-armed once the queue empties, never calibrating.
+  {
+    FakeRadio sr;
+    RxdcEngine s;
+    sr.eng = &s;
+    uint32_t st = 10000;
+    settle(s, sr, st);
+    // The queue fills while armed: one restart, no fresh floor, the start passes (wanted() false), the CPU released.
+    s.setTxPending(true);
+    CHECK(s.state() == RXDC_S_SENDING && s.engaged() && s.agcResetPaused());
+    int16_t f = s.loop(sr, st);
+    CHECK((f & RXDC_RESTART) && !(f & RXDC_FRESH_FLOOR) && s.busyHold());
+    int arms = sr.arms;
+    CHECK(s.start(sr, st + 1) == RXDC_PASS && !s.armed() && !s.busyHold() && sr.arms == arms);
+    // Still queued: no further restart, receive starts stay continuous, and an overdue calibration waits.
+    CHECK(s.loop(sr, st + 2) == 0 && s.start(sr, st + 3) == RXDC_PASS);
+    CHECK(s.loop(sr, st + 2 * RXDC_CALIB_EVERY_MS) == 0 && s.state() == RXDC_S_SENDING);
+    st += 2 * RXDC_CALIB_EVERY_MS;
+    // The send goes out and empties the queue: no restart while on air; the receive start after it arms (wanted() true).
+    s.stop(sr);
+    sr.tx = true;
+    s.setTxPending(false);
+    CHECK(s.loop(sr, st + 1) == 0 && !s.busyHold() && s.state() == RXDC_S_ARMED);
+    sr.tx = false;
+    CHECK(s.start(sr, st + 2) == 0 && s.armed() && sr.arms == arms + 1);
+    // The overdue minute calibration runs now; nothing calibrates because of the send itself.
+    CHECK(s.loop(sr, st + 3) & RXDC_FRESH_FLOOR);
+    s.start(sr, st + 4);
+    s.floorDone(st + 5);
+    pass(s, sr, st + 6);
+    CHECK(s.armed() && s.loop(sr, st + 7) == 0);
+    // A second relay queued and dropped without a send: one restart each way, and the second arms again.
+    s.setTxPending(true);
+    CHECK(s.loop(sr, st + 10) & RXDC_RESTART);
+    CHECK(s.start(sr, st + 11) == RXDC_PASS && !s.armed());
+    s.setTxPending(false);
+    f = s.loop(sr, st + 20);
+    CHECK((f & RXDC_RESTART) && !(f & RXDC_FRESH_FLOOR) && s.busyHold());
+    CHECK(s.start(sr, st + 21) == 0 && s.armed() && !s.busyHold());
+    CHECK(s.loop(sr, st + 22) == 0);
+    // Queued while another send is on air (radio stopped): no restart, the start after it stays continuous.
+    s.stop(sr);
+    sr.tx = true;
+    s.setTxPending(true);
+    CHECK(s.loop(sr, st + 30) == 0);
+    sr.tx = false;
+    CHECK(s.start(sr, st + 31) == RXDC_PASS && !s.armed());
+    // Power saving ends while queued: off, and back on with the queue empty it arms through the usual calibration.
+    s.setPowerSaving(false);
+    CHECK((s.loop(sr, st + 40) & RXDC_RESTART) && s.state() == RXDC_S_OFF && !s.agcResetPaused());
+    s.setTxPending(false);
+    s.start(sr, st + 41);
+    CHECK(s.loop(sr, st + 42) == 0);
+    s.setPowerSaving(true);
+    CHECK(s.loop(sr, st + 50) & RXDC_RESTART);
+    CHECK(s.start(sr, st + 51) == 0 && s.armed());
+    CHECK(s.loop(sr, st + 52) & RXDC_FRESH_FLOOR);
+  }
+  // Power saving off: a queued send changes nothing.
+  {
+    FakeRadio nr;
+    RxdcEngine n;
+    n.setTxPending(true);
+    CHECK(n.loop(nr, 1000) == 0 && n.state() == RXDC_S_OFF && n.start(nr, 1001) == RXDC_PASS);
+    n.setTxPending(false);
+    CHECK(n.loop(nr, 1002) == 0);
   }
   DONE();
 }

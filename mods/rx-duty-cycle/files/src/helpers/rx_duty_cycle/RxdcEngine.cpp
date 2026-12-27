@@ -66,11 +66,16 @@ int16_t RxdcEngine::loop(RxdcRadio& r, uint32_t now_ms) {
     else openPause(r, now_ms);
   }
   // Power saving or the mode changed: the next receive start picks the new state.
-  if (wanted() != _active) {
-    _active = wanted();
+  if (configured() != _active) {
+    _active = configured();
     _calib = _paused = false;
     _calib_due = true;
     flags |= RXDC_RESTART;
+  }
+  // A queued send switches to continuous receive and back without a calibration; a receive start that runs anyway (after a send) needs no restart.
+  if (_tx_pending != _tx_held) {
+    _tx_held = _tx_pending;
+    if (_active && (_tx_held ? _armed : !r.transmitting())) flags |= RXDC_RESTART;
   }
   if (_paused && (_pause_done || now_ms - _pause_start >= RXDC_PAUSE_LIMIT_MS)) {
     _paused = _pause_done = false;
@@ -183,10 +188,11 @@ void RxdcEngine::agcReset(RxdcRadio& r) {
 
 RxdcState RxdcEngine::state() const {
   if (_mode == RXDC_MODE_AUTO && _power && _channels) return RXDC_S_CHANNELS;
-  if (!wanted()) return RXDC_S_OFF;
+  if (!configured()) return RXDC_S_OFF;
   if (_calib) return RXDC_S_CALIBRATING;
   if (_paused) return RXDC_S_PAUSED;
   if (!_geo_dirty && !_geo_ok) return RXDC_S_NO_GEOMETRY;
   if (_fails >= RXDC_MAX_ARM_FAILS) return RXDC_S_FALLBACK;
+  if (_tx_pending) return RXDC_S_SENDING;
   return RXDC_S_ARMED;
 }

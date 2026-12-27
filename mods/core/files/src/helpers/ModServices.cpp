@@ -28,6 +28,10 @@ void modRxPacketRead(float rssi, float snr) {
 float modLastRssi() { return last_rssi; }
 float modLastSnr() { return last_snr; }
 
+bool modOutboundPending() {
+  return bound.packets != nullptr && bound.packets->getOutboundTotal() > 0;
+}
+
 bool modPowerSavingOn() {
   return (bound.prefs != nullptr && bound.prefs->powersaving_enabled) || modWantsPowerSaving();
 }
