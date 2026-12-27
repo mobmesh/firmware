@@ -43,6 +43,8 @@
 #define SCAN_STALE_MS      86400000UL
 #define SCAN_BREAK_MS      1500UL
 #define SCAN_START_WAIT_MS 10000UL
+#define PROBE_PING_WAIT_MS 20000UL
+#define AUTO_PING_WAIT_MS  15000UL
 #define BURST_MS           2000UL
 #define BURST_EVERY_MS     20UL
 #define RESET_WINDOW_MS    60000UL
@@ -898,6 +900,13 @@ static void scanDone() {
   saveStore();
 }
 
+// The live channel differs from the one the scan captured, or cannot be read.
+static bool scanChannelMoved() {
+  ModRadioValues ch;
+  if (!liveChannel(&ch)) return true;
+  return ch.freq != scan_ch.freq || ch.bw != scan_ch.bw || ch.sf != scan_ch.sf || ch.cr != scan_ch.cr;
+}
+
 // Two chunks of about 1.3 s off channel, with the mesh heard in between.
 static void scanTick(uint32_t now_ms) {
   switch (scan_state) {
@@ -909,6 +918,12 @@ static void scanTick(uint32_t now_ms) {
           if (scan_for != FOR_T1) lateLine(scan_target, "ERR: radio busy, try again");
           scan_state = SCAN_IDLE;
         }
+        return;
+      }
+      // A tempradio apply or revert since the start would be undone by writing scan_ch back, so the scan stops.
+      if (scanChannelMoved()) {
+        if (scan_for != FOR_T1) lateLine(scan_target, "ERR: radio changed, try again");
+        scan_state = SCAN_IDLE;
         return;
       }
       if (scan_state == SCAN_WAIT_A) {
@@ -1039,7 +1054,7 @@ static void pingTick(uint32_t now_ms) {
   uint32_t age = 0;
   const ProbeResult* r = coreProbeLast(&age);
   bool done = r && age < now_ms - probe_ping_started;
-  if (!done && now_ms - probe_ping_started < 20000UL) return;
+  if (!done && now_ms - probe_ping_started < PROBE_PING_WAIT_MS) return;
   outReset(out);
   char id[8];
   snprintf(id, sizeof(id), "%s", probe_ping_id);
@@ -1277,7 +1292,7 @@ static bool autoPingDone(uint32_t now_ms, int idx) {
   uint32_t age = 0;
   const ProbeResult* r = coreProbeLast(&age);
   bool done = r && age < now_ms - auto_ping_ms;
-  if (!done && now_ms - auto_ping_ms < 15000UL) return false;
+  if (!done && now_ms - auto_ping_ms < AUTO_PING_WAIT_MS) return false;
   bool got = done && r->received;
   if (idx == 2) {
     auto_test.confirm = got ? 1 : 0;
@@ -1433,9 +1448,12 @@ static void boot() {
   free(saved);
 }
 
-// A scan, a burst or a floor reading waiting on its window needs every pass until it finishes.
+// A scan, a burst, a floor reading waiting on its window, or a ping diag still has to act on needs every pass; ping holds end at diag's own timeout plus a second.
 bool diagReportsSleepBusy() {
-  return scan_state != SCAN_IDLE || burst_active || noise_due || study_floor_due;
+  const uint32_t now = millis();
+  const bool ping_wait = probe_ping_id[0] && now - probe_ping_started < PROBE_PING_WAIT_MS + 1000UL;
+  const bool auto_wait = auto_step != AUTO_IDLE && now - auto_ping_ms < AUTO_PING_WAIT_MS + 1000UL;
+  return scan_state != SCAN_IDLE || burst_active || noise_due || study_floor_due || ping_wait || auto_wait;
 }
 
 void diagReportsLoop() {
@@ -1652,6 +1670,11 @@ static void startStudy(const char* arg) {
   }
   if (run) {
     outLine(out, "ERR: study already running (diag radio.lna stop)");
+    return;
+  }
+  // A study started mid-test would take the test's LNA state as its start state and freeze the test until it ends.
+  if (auto_step != AUTO_IDLE) {
+    outLine(out, "ERR: LNA auto test running, try again in a minute");
     return;
   }
   long hours = HOURS_DEFAULT;

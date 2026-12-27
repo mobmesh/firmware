@@ -190,9 +190,9 @@ diag radio.rfscan
 | `weak steady <freq> (<offset>) <n> dB` | Nothing above, but a step 6-10 dB over the floor |
 | `Nearby Band Clear` | No finding |
 
-Or `ERR: rfscan needs an SX126x radio`, `ERR: radio busy, try again`, `ERR: radio settings unavailable`.
+Or `ERR: rfscan needs an SX126x radio`, `ERR: radio busy, try again`, `ERR: radio changed, try again`, `ERR: radio settings unavailable`.
 
-**Method:** floor from 26 readings 1 MHz apart (25th percentile); 6 sweeps of 33 steps, 250 kHz apart, in two runs of three with 1.5 s back on the mesh between them. Each run is off channel for about 1.3 s. The CPU stays awake until the scan finishes or times out. If RXDC is active, each run stops it before retuning and restores normal receive on the mesh channel afterward. The scan leaves the LNA setting alone and sends no probe packets. A steady signal beside the channel (within 1 MHz), 10 dB over the floor and 6 dB over the channel itself, is kept as a possible receiver blocker.
+**Method:** floor from 26 readings 1 MHz apart (25th percentile); 6 sweeps of 33 steps, 250 kHz apart, in two runs of three with 1.5 s back on the mesh between them. Each run is off channel for about 1.3 s. The CPU stays awake until the scan finishes or times out. A `tempradio` apply or revert before either run stops the scan with `ERR: radio changed, try again`, so the scan never puts back an old channel. If RXDC is active, each run stops it before retuning and restores normal receive on the mesh channel afterward. The scan leaves the LNA setting alone and sends no probe packets. A steady signal beside the channel (within 1 MHz), 10 dB over the floor and 6 dB over the channel itself, is kept as a possible receiver blocker.
 
 Energy on the channel is reported as where it peaks: `on our freq, <n> dB` when it sits exactly on the mesh frequency, or `<offset>k off ours, <n> dB` when it peaks a measured half-bandwidth step away; the diag fix states the same (`confirmed on 910.525 MHz, 18 dB over the floor.`).
 
@@ -210,7 +210,7 @@ diag radio.lna stop
 | --- | --- |
 | `hours` | Study length, 6-168; omitted means 48 |
 
-**Response:** progress (`📶 LNA: ⚪ Studying, <h> of <h>h`, pairs, neighbours, a leaning) while a study runs; otherwise the last result, its freezes per state, `~`, and the advice; `📶 LNA: ⚪ No Study Yet` before the first. `ERR: no switchable LNA on this board` for every form on boards without one, `ERR: study already running (diag radio.lna stop)`, `ERR: hours 6-168`, `ERR: no study running`.
+**Response:** progress (`📶 LNA: ⚪ Studying, <h> of <h>h`, pairs, neighbours, a leaning) while a study runs; otherwise the last result, its freezes per state, `~`, and the advice; `📶 LNA: ⚪ No Study Yet` before the first. `ERR: no switchable LNA on this board` for every form on boards without one, `ERR: study already running (diag radio.lna stop)`, `ERR: LNA auto test running, try again in a minute` (an auto test's pings take under a minute), `ERR: hours 6-168`, `ERR: no study running`.
 
 | Result | Meaning |
 | --- | --- |
