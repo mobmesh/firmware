@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <Packet.h>
 #include <helpers/ModFS.h>
+#include <helpers/ModSleepDeadline.h>
 #include <Utils.h>
 #include <helpers/ConfigSerializer.h>
 #include <helpers/direct_retry/DirectRetryCore.h>
@@ -184,10 +185,20 @@ bool directRetryDirect(ModDirectEvent event, const mesh::Packet* packet, uint32_
     case MOD_DIRECT_FORWARD: track(packet, delay_millis, false); return false;
     case MOD_DIRECT_FORWARD_MULTI_ACK: track(packet, delay_millis, true); return false;
     case MOD_DIRECT_SENT: sent(packet); return false;
-    case MOD_DIRECT_BUSY: return active > 0;
     default: return false;
   }
   return false;
+}
+
+// The light sleep ends at the nearest slot's resend or expiry; an ACK arriving wakes it sooner as a packet.
+uint32_t directRetrySleepDeadlineMs() {
+  if (active == 0) return MOD_DEADLINE_NONE;
+  const uint32_t now = millis();
+  uint32_t ms = MOD_DEADLINE_NONE;
+  for (int i = 0; i < DR_SLOTS; i++) {
+    if (slots[i].active) ms = modDeadlineMin(ms, modDeadlineUntil(now, slots[i].due));
+  }
+  return ms;
 }
 
 void directRetryLoop() {

@@ -18,4 +18,5 @@ void syncRecv(const mesh::Packet* packet, bool accepted,
               const uint8_t scope_key[16]);
 void syncTx(uint32_t packet_id, bool succeeded);
 void syncLoop();
+uint32_t syncSleepDeadlineMs();
 bool syncCli(const ModCliContext& context, char* command, char* reply);

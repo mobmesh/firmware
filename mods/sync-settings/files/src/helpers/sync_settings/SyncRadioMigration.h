@@ -68,6 +68,7 @@ class RadioMigration {
   RadioMigrationResult abort(uint64_t migration_id);
   RadioMigrationResult recover();
   void tick(uint32_t now_ms, const RadioValues& live, bool temporary);
+  uint32_t nextDueMs(uint32_t now_ms) const;   // ms until tick() acts on a clock of its own; UINT32_MAX for none
 
   RadioMigrationState state() const { return state_; }
   bool active() const { return state_ != RADIO_MIG_IDLE &&
@@ -164,6 +165,7 @@ class RadioPublisher {
   RadioPublisherResult recover(uint32_t now_ms);
   RadioPublisherResult abort(uint32_t now_ms);
   void tick(uint32_t now_ms, const RadioValues& live, bool temporary);
+  uint32_t nextDueMs(uint32_t now_ms) const;   // ms until tick() acts on a clock of its own; UINT32_MAX for none
   void roundFinished(bool success, uint32_t now_ms);
   void complete(uint32_t packet_id, bool success, uint32_t now_ms);
 

@@ -4542,6 +4542,22 @@ void syncLoop() {
 #endif
 }
 
+// The radio migration's cutover, test and confirm windows switch the radio on time with the rest of the mesh; everything else rides the 30 s wake.
+uint32_t syncSleepDeadlineMs() {
+#if SYNC_SETTINGS_WITH_RADIO
+  if (!mobmesh::sync::booted || !mobmesh::sync::radio_ready) return UINT32_MAX;
+  mobmesh::sync::RadioValues live;
+  bool temporary = false;
+  if (!mobmesh::sync::radioValues(live, temporary)) return UINT32_MAX;   // as syncLoop gates the ticks
+  const uint32_t now = millis();
+  uint32_t mig = mobmesh::sync::radioMigration().nextDueMs(now);
+  uint32_t pub = mobmesh::sync::radioPublisherMachine().nextDueMs(now);
+  return mig < pub ? mig : pub;
+#else
+  return UINT32_MAX;
+#endif
+}
+
 void syncTx(uint32_t packet_id, bool succeeded) {
   mobmesh::sync::transmitter().complete(packet_id, succeeded, millis());
 #if SYNC_SETTINGS_WITH_RADIO

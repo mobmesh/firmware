@@ -28,6 +28,7 @@ class TrySetBehaviourTestCase(unittest.TestCase):
                 "g++", "-std=c++17",
                 "-I", str(TESTS / "stubs"),
                 "-I", str(TESTS),
+                "-I", str(REPO_ROOT / "mods" / "core" / "files" / "src"),   # ModSleepDeadline.h, pure
                 "-o", str(cls.binary),
                 str(TESTS / "test_tryset.cpp"),
                 str(TESTS / "harness.cpp"),

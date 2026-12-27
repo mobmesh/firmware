@@ -8,6 +8,7 @@
 #include <helpers/CoreIntegration.h>
 #include <helpers/ModLateReply.h>
 #include <helpers/ModProbe.h>
+#include <helpers/ModSleepDeadline.h>
 
 // One TRACE in flight: sent from the CLI, matched in the receive observer, timed out in the loop. Results go to serial at once, or to the admin who asked as a late CLI reply.
 
@@ -212,8 +213,10 @@ const ProbeResult* coreProbeLast(uint32_t* age_ms) {
   return &last_result;
 }
 
-// Light sleep wakes only on a packet or its 30 s timer, so a probe's timeout would wait out the sleep.
-bool coreSleepBusy() { return pending.active; }
+// The light sleep ends at the probe's timeout; a reply wakes it sooner as a packet.
+uint32_t coreSleepDeadlineMs() {
+  return pending.active ? modDeadlineLeft(millis(), pending.sent_ms, pending.timeout_ms) : MOD_DEADLINE_NONE;
+}
 
 void coreLoop() {
   if (!pending.active) return;

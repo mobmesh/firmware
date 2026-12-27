@@ -11,7 +11,7 @@ bool coreQueryCli(const ModCliContext& context, char* command, char* reply);
 // ping and trace: CLI, plus the loop and receive hooks that time out and match the one TRACE in flight.
 bool coreProbeCli(const ModCliContext& context, char* command, char* reply);
 void coreLoop();
-bool coreSleepBusy();
+uint32_t coreSleepDeadlineMs();
 struct ProbeResult;
 const ProbeResult* coreProbeLast(uint32_t* age_ms);
 bool coreProbeQuiet(const char* target, char* reply);
@@ -43,6 +43,7 @@ struct CoreIrqLock {
   CoreIrqLock() : saved(coreIrqSave()) {}
   ~CoreIrqLock() { coreIrqRestore(saved); }
 };
+bool coreSleepStatsCli(char* command, char* reply);   // get sleep.stats: idle light sleeps by what ended them; zeroed on clear stats
 bool coreRestartCli(char* command, char* reply);   // get radio.health; zeroes its counts on clear stats
 bool coreRadioRecalRx();   // one AGC reset, only on a listening, idle receiver; false = refused, nothing changed
 bool coreRadioRestartRx(bool retry);   // guarded receive restart; false = refused, nothing changed; retry keeps it queued for the loop

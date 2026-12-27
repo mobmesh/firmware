@@ -10,6 +10,7 @@ integration:
   header: helpers/sync_settings/SyncIntegration.h
   hooks:
     loop: syncLoop
+    sleep_deadline: syncSleepDeadlineMs
     route: syncRoute
     allow_forward: syncAllowFlood
     region_export: syncExportRegions

@@ -9,6 +9,7 @@
 #include <helpers/ModLateReply.h>
 #include <helpers/ModPlatform.h>
 #include <helpers/ModProbe.h>
+#include <helpers/ModSleepDeadline.h>
 #include <helpers/ModTemperature.h>
 #include <helpers/ModTz.h>
 #include <helpers/diag_reports/DiagBatt.h>
@@ -1448,12 +1449,29 @@ static void boot() {
   free(saved);
 }
 
-// A scan, a burst, a floor reading waiting on its window, or a ping diag still has to act on needs every pass; ping holds end at diag's own timeout plus a second.
+// Every pass: a scan waiting to leave the channel and a floor reading asked for poll the radio, which raises no wake for either; a burst samples every 20 ms, about twice a sleep's overhead.
 bool diagReportsSleepBusy() {
+  return scan_state == SCAN_WAIT_A || scan_state == SCAN_WAIT_B || burst_active || noise_due || study_floor_due;
+}
+
+// A ping diag waits on: now once core has its result, else at diag's own timeout; given up a second past it, as before.
+static uint32_t probeWaitLeft(uint32_t now, uint32_t started, uint32_t wait_ms) {
+  if (now - started >= wait_ms + 1000UL) return MOD_DEADLINE_NONE;
+  uint32_t age = 0;
+  const ProbeResult* r = coreProbeLast(&age);
+  if (r && age < now - started) return 0;
+  return modDeadlineLeft(now, started, wait_ms);
+}
+
+// Waits that held the CPU awake now sleep until due: the scan's break and a ping's result; the 1 s tick's jobs ride the 30 s wake as before.
+uint32_t diagReportsSleepDeadlineMs() {
+  if (!booted) return MOD_DEADLINE_NONE;
   const uint32_t now = millis();
-  const bool ping_wait = probe_ping_id[0] && now - probe_ping_started < PROBE_PING_WAIT_MS + 1000UL;
-  const bool auto_wait = auto_step != AUTO_IDLE && now - auto_ping_ms < AUTO_PING_WAIT_MS + 1000UL;
-  return scan_state != SCAN_IDLE || burst_active || noise_due || study_floor_due || ping_wait || auto_wait;
+  uint32_t ms = MOD_DEADLINE_NONE;
+  if (scan_state == SCAN_BREAK) ms = modDeadlineMin(ms, modDeadlineLeft(now, scan_job_ms, SCAN_BREAK_MS));
+  if (probe_ping_id[0]) ms = modDeadlineMin(ms, probeWaitLeft(now, probe_ping_started, PROBE_PING_WAIT_MS));
+  if (auto_step != AUTO_IDLE) ms = modDeadlineMin(ms, probeWaitLeft(now, auto_ping_ms, AUTO_PING_WAIT_MS));
+  return ms;
 }
 
 void diagReportsLoop() {

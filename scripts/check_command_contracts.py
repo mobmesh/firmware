@@ -24,6 +24,8 @@ REPLY_CONTRACTS = [
     ("`tempradio` acknowledges with `OK - temp params`", '"OK - temp params', "try-settings, sync-settings"),
     ("`set radio` acknowledges with `OK - reboot to apply`", '"OK - reboot to apply"', "try-settings, sync-settings"),
     ("default clock epoch 1715770351", "1715770351", "power-guard, sync-settings"),
+    ("ESP32Board::sleep arms its timer only when secs > 0, so sleep(0) keeps modBoardSleepMs's timer",
+     "esp_sleep_enable_timer_wakeup(secs * 1000000ULL); // Wake up periodically", "shim (sleep deadline)"),
 ]
 
 # Findings understood and needing no action, with why; only a move to other boards is excused.

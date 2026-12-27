@@ -9,6 +9,14 @@ static bool reached(uint32_t now, uint32_t target) {
   return (int32_t)(now - target) >= 0;
 }
 
+// ms until target, 0 once reached: the deadline form of reached().
+static uint32_t until(uint32_t now, uint32_t target) {
+  int32_t left = (int32_t)(target - now);
+  return left > 0 ? (uint32_t)left : 0;
+}
+
+static uint32_t least(uint32_t a, uint32_t b) { return a < b ? a : b; }
+
 RadioMigration::RadioMigration(RadioRecord& record, const RadioMigrationOps& ops)
     : record_(record), ops_(ops), state_(RADIO_MIG_IDLE), sync_ms_(0),
       sync_epoch_(0), cutover_ms_(0), test_start_ms_(0), test_end_ms_(0),
@@ -285,6 +293,22 @@ void RadioMigration::tick(uint32_t now_ms, const RadioValues& live,
     } else {
       finish(fallback_result_, false);
     }
+  }
+}
+
+// The cutover, test window and confirm window ends tick() acts on; the rest wait on the radio settings, which change in passes of their own.
+uint32_t RadioMigration::nextDueMs(uint32_t now_ms) const {
+  switch (state_) {
+    case RADIO_MIG_ARMED_R1:
+      return test_start_ms_ != 0 ? least(until(now_ms, cutover_ms_), until(now_ms, test_start_ms_)) : until(now_ms, cutover_ms_);
+    case RADIO_MIG_TEST_PENDING:
+    case RADIO_MIG_TEST_R2:
+      return until(now_ms, test_end_ms_);
+    case RADIO_MIG_CUTOVER_PENDING:
+    case RADIO_MIG_CONFIRM_R2:
+      return until(now_ms, confirm_end_ms_);
+    default:
+      return UINT32_MAX;
   }
 }
 
@@ -634,6 +658,29 @@ void RadioPublisher::tick(uint32_t now_ms, const RadioValues& live,
     } else {
       control_due_ms_ = 0xffffffffu;
     }
+  }
+}
+
+// The network-timed switches only (cutover, test window, confirm window, the fallback after an abort); campaign and control pacing ride the 30 s wake.
+uint32_t RadioPublisher::nextDueMs(uint32_t now_ms) const {
+  switch (state_) {
+    case RADIO_PUB_R1: {
+      if (prepare_in_flight_ && reached(now_ms, cutover_ms_)) return UINT32_MAX;   // tick() waits for the round to finish
+      uint32_t ms = until(now_ms, cutover_ms_);
+      if (test_start_ms_ != 0 && !(prepare_in_flight_ && reached(now_ms, test_start_ms_))) ms = least(ms, until(now_ms, test_start_ms_));
+      return ms;
+    }
+    case RADIO_PUB_TEST_PENDING:
+    case RADIO_PUB_TEST_R2:
+      return until(now_ms, test_end_ms_);
+    case RADIO_PUB_CUTOVER_PENDING:
+    case RADIO_PUB_CONFIRM_R2:
+    case RADIO_PUB_ABORTING:
+      return until(now_ms, confirm_end_ms_);
+    case RADIO_PUB_FALLBACK:
+      return fallback_result_ != RADIO_RESULT_FALLBACK && control_due_ms_ == 0 ? 0 : UINT32_MAX;
+    default:
+      return UINT32_MAX;
   }
 }
 

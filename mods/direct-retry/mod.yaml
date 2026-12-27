@@ -8,6 +8,8 @@ integration:
   header: helpers/direct_retry/DirectRetryIntegration.h
   hooks:
     loop: directRetryLoop
+    # Tracked forwards sleep until their resend is due, where they once held the CPU awake.
+    sleep_deadline: directRetrySleepDeadlineMs
     direct: directRetryDirect
     cli:
       handler: directRetryHandleCli

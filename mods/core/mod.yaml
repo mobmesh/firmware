@@ -9,8 +9,8 @@ integration:
       # Last: mods that wake from poweroff answer it first; no mod command starts with "ver".
       priority: 0
     loop: coreLoop
-    # A ping or trace in flight keeps the CPU awake so its timeout fires on time.
-    sleep_busy: coreSleepBusy
+    # A ping or trace in flight: the light sleep ends at its timeout.
+    sleep_deadline: coreSleepDeadlineMs
     recv: coreRecv
     # First in each list: the radio is back on its main channel before any other mod acts.
     agc_reset: coreAgcReset

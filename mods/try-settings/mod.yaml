@@ -13,6 +13,7 @@ integration:
   header: helpers/esp32/TrySetIntegration.h
   hooks:
     loop: trySetLoop
+    sleep_deadline: trySetSleepDeadlineMs
     cli:
       handler: trySetHandleCli
       # Below power-guard's 200: this handler claims only its own verb and must not sit

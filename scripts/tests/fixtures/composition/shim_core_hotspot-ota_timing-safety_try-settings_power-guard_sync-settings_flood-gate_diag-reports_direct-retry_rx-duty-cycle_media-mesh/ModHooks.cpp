@@ -92,7 +92,19 @@ bool modWantsPowerSaving() {
 }
 
 bool modSleepBusy() {
-  return coreSleepBusy() || diagReportsSleepBusy();
+  return diagReportsSleepBusy();
+}
+
+// The least of every mod's deadline; a busy mod is a deadline of now.
+uint32_t modSleepDeadlineMs() {
+  if (modSleepBusy()) return 0;
+  uint32_t ms = UINT32_MAX, next;
+  if ((next = coreSleepDeadlineMs()) < ms) ms = next;
+  if ((next = trySetSleepDeadlineMs()) < ms) ms = next;
+  if ((next = syncSleepDeadlineMs()) < ms) ms = next;
+  if ((next = diagReportsSleepDeadlineMs()) < ms) ms = next;
+  if ((next = directRetrySleepDeadlineMs()) < ms) ms = next;
+  return ms;
 }
 
 bool modLoadAllowed() {
@@ -130,11 +142,17 @@ void modBoardLightSleep(uint32_t micros_to_sleep) {
   gpio_set_intr_type(pin, GPIO_INTR_POSEDGE);
   portEXIT_CRITICAL(&mux);
 }
+// The board's own sleep and its guards (sleep inhibit, no IRQ pin, a packet already waiting); sleep(0) leaves this timer as set.
+void modBoardSleepMs(uint32_t ms) {
+  esp_sleep_enable_timer_wakeup((uint64_t)ms * 1000ULL);
+  board.sleep(0);
+}
 #else
 void     modBoardDeepSleep(uint32_t secs)  { (void)secs; }
 void     modBoardInhibitSleep(bool inhibit) { (void)inhibit; }
 bool     modBoardSleepInhibited()          { return false; }
 void     modBoardLightSleep(uint32_t micros_to_sleep) { (void)micros_to_sleep; }
+void     modBoardSleepMs(uint32_t ms)      { (void)ms; board.sleep(0); }
 #endif
 uint32_t modClockGet()                     { return rtc_clock.getCurrentTime(); }
 uint32_t modAirtimeFor(int len)            { return radio_driver.getEstAirtimeFor(len); }

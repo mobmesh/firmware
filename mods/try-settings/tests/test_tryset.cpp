@@ -154,6 +154,27 @@ static void failedRestoreIsRateLimited() {
   check(fake.saved, "the record survives the failed retries");
 }
 
+// The light sleep's deadline: none without a trial, the trial's end while it runs, then the restore's one-second retry gap.
+static void sleepDeadlineFollowsTheTrial() {
+  start();
+  check(trySetSleepDeadlineMs() == UINT32_MAX, "no trial, no deadline");
+  cli("tryset 300 tx 14");
+  check(trySetSleepDeadlineMs() == 300000, "a new trial is due at its end");
+  fake.ms += 299000;
+  check(trySetSleepDeadlineMs() == 1000, "the deadline counts down with the trial");
+  fake.set_fails.insert("tx");
+  fake.ms += 1000;
+  check(trySetSleepDeadlineMs() == 0, "an ended trial is due now");
+  trySetLoop();
+  check(fake.saved && trySetSleepDeadlineMs() == 1000, "a failed restore waits the one-second gap, not every pass");
+  fake.ms += 400;
+  check(trySetSleepDeadlineMs() == 600, "the retry gap counts down");
+  fake.set_fails.clear();
+  fake.ms += 600;
+  trySetLoop();
+  check(!fake.saved && trySetSleepDeadlineMs() == UINT32_MAX, "a restored trial has no deadline");
+}
+
 static void trialsCannotOverlap() {
   start();
   cli("tryset 300 tx 14");
@@ -265,6 +286,7 @@ int main(int argc, char** argv) {
   revertReportsRestoreFailure();
   clockCorrectionCannotMoveExpiry();
   failedRestoreIsRateLimited();
+  sleepDeadlineFollowsTheTrial();
   trialsCannotOverlap();
   radioRejectsPartialMinutes();
   unsupportedKeyIsDeclined();

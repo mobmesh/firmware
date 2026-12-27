@@ -55,6 +55,7 @@ class IntegrationPhase(str, Enum):
     TX = "tx"
     WANTS_POWER_SAVING = "wants_power_saving"
     SLEEP_BUSY = "sleep_busy"
+    SLEEP_DEADLINE = "sleep_deadline"
     LOAD_ALLOWED = "load_allowed"
     BEFORE_DEEP_SLEEP = "before_deep_sleep"
     AGC_RESET = "agc_reset"

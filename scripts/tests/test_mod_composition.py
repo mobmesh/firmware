@@ -1,6 +1,8 @@
 import argparse
 import importlib.util
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -167,6 +169,112 @@ class InvalidCompositionTestCase(unittest.TestCase):
         output.write_text("upstream\n")
         with self.assertRaises(FileExistsError):
             gbc.cmd_compose_mods(argparse.Namespace(upstream=str(upstream), mods="shim"))
+
+
+class SleepDeadlineCompositionTestCase(unittest.TestCase):
+    """modSleepDeadlineMs: the least of the sleep_deadline hooks, 0 while a sleep_busy hook is busy, UINT32_MAX with none."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.original_root = gbc.REPO_ROOT
+        gbc.REPO_ROOT = self.root
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        gbc.REPO_ROOT = self.original_root
+        self.temp.cleanup()
+
+    def mod(self, name, hooks):
+        header = "".join(
+            f"uint32_t {symbol}();\n" if phase == "sleep_deadline" else f"bool {symbol}();\n"
+            for phase, symbol in hooks.items())
+        path = self.root / "mods" / name / "files/src/helpers" / f"{name}.h"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(header)
+        lines = "".join(f"    {phase}: {symbol}\n" for phase, symbol in hooks.items())
+        (self.root / "mods" / name / "mod.yaml").write_text(
+            f"name: {name}\nintegration:\n  header: helpers/{name}.h\n  hooks:\n{lines}")
+
+    def function(self, hooks, name):
+        match = re.search(r"^(uint32_t|bool) " + name + r"\(\) \{\n.*?^\}\n", hooks, re.S | re.M)
+        self.assertIsNotNone(match, name)
+        return match.group(0)
+
+    def compose(self, mods):
+        return gbc.render_mod_hooks(gbc.load_integrations(mods))
+
+    def test_no_deadline_hooks_means_nothing_pending(self):
+        self.mod("plain", {"loop": "plainLoop"})
+        body = self.function(self.compose(["plain"]), "modSleepDeadlineMs")
+        self.assertEqual(body, "uint32_t modSleepDeadlineMs() {\n  if (modSleepBusy()) return 0;\n  return UINT32_MAX;\n}\n")
+
+    def test_one_deadline_hook(self):
+        self.mod("one", {"sleep_deadline": "oneDeadlineMs"})
+        body = self.function(self.compose(["one"]), "modSleepDeadlineMs")
+        self.assertIn("  if ((next = oneDeadlineMs()) < ms) ms = next;\n", body)
+        self.assertIn("  if (modSleepBusy()) return 0;\n", body)
+
+    def test_many_deadline_hooks_in_mod_order(self):
+        self.mod("first", {"sleep_deadline": "firstDeadlineMs"})
+        self.mod("second", {"sleep_deadline": "secondDeadlineMs", "sleep_busy": "secondBusy"})
+        self.mod("third", {"sleep_deadline": "thirdDeadlineMs"})
+        hooks = self.compose(["first", "second", "third"])
+        body = self.function(hooks, "modSleepDeadlineMs")
+        self.assertLess(body.index("firstDeadlineMs"), body.index("secondDeadlineMs"))
+        self.assertLess(body.index("secondDeadlineMs"), body.index("thirdDeadlineMs"))
+        self.assertIn("return secondBusy();", self.function(hooks, "modSleepBusy"))
+
+    def test_two_mods_may_both_declare_a_deadline(self):
+        self.mod("first", {"sleep_deadline": "firstDeadlineMs"})
+        self.mod("second", {"sleep_deadline": "secondDeadlineMs"})
+        self.assertEqual(len([i for i in gbc.load_integrations(["first", "second"]) if "sleep_deadline" in i["hooks"]]), 2)
+
+    @unittest.skipIf(shutil.which("g++") is None, "g++ not available")
+    def test_generated_function_returns_the_minimum(self):
+        self.mod("first", {"sleep_deadline": "firstDeadlineMs"})
+        self.mod("second", {"sleep_deadline": "secondDeadlineMs", "sleep_busy": "secondBusy"})
+        self.mod("third", {"sleep_deadline": "thirdDeadlineMs"})
+        hooks = self.compose(["first", "second", "third"])
+        program = (
+            "#include <stdint.h>\n#include <stdio.h>\n"
+            "static uint32_t a, b, c; static bool busy;\n"
+            "uint32_t firstDeadlineMs() { return a; }\nuint32_t secondDeadlineMs() { return b; }\n"
+            "uint32_t thirdDeadlineMs() { return c; }\nbool secondBusy() { return busy; }\n"
+            + self.function(hooks, "modSleepBusy") + self.function(hooks, "modSleepDeadlineMs") +
+            "static int fails;\n"
+            "static void expect(uint32_t x, uint32_t y, uint32_t z, bool bz, uint32_t want) {\n"
+            "  a = x; b = y; c = z; busy = bz;\n"
+            "  uint32_t got = modSleepDeadlineMs();\n"
+            "  if (got != want) { printf(\"%u %u %u %d: got %u want %u\\n\", x, y, z, bz, got, want); fails++; }\n"
+            "}\n"
+            "int main() {\n"
+            "  expect(UINT32_MAX, UINT32_MAX, UINT32_MAX, false, UINT32_MAX);\n"
+            "  expect(500, UINT32_MAX, UINT32_MAX, false, 500);\n"
+            "  expect(UINT32_MAX, 30, UINT32_MAX, false, 30);\n"
+            "  expect(9000, 7000, 8000, false, 7000);\n"
+            "  expect(9000, 7000, 0, false, 0);\n"
+            "  expect(9000, 7000, 8000, true, 0);\n"
+            "  return fails;\n"
+            "}\n")
+        source = self.root / "deadline.cpp"
+        binary = self.root / "deadline"
+        source.write_text(program)
+        built = subprocess.run(["g++", "-std=c++17", "-Wall", "-Werror", "-o", str(binary), str(source)],
+                               capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = subprocess.run([str(binary)], capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout)
+
+    def test_shipped_mods_declare_their_deadlines(self):
+        gbc.REPO_ROOT = self.original_root
+        integrations = gbc.load_integrations(["shim", "core", "try-settings", "power-guard", "sync-settings",
+                                              "diag-reports", "direct-retry", "rx-duty-cycle"])
+        deadlines = [i["hooks"]["sleep_deadline"]["symbol"] for i in integrations if "sleep_deadline" in i["hooks"]]
+        busy = [i["hooks"]["sleep_busy"]["symbol"] for i in integrations if "sleep_busy" in i["hooks"]]
+        self.assertEqual(deadlines, ["coreSleepDeadlineMs", "trySetSleepDeadlineMs", "syncSleepDeadlineMs",
+                                     "diagReportsSleepDeadlineMs", "directRetrySleepDeadlineMs"])
+        self.assertEqual(busy, ["diagReportsSleepBusy"])
 
 
 if __name__ == "__main__":

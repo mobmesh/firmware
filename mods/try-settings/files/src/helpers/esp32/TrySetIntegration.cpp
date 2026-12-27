@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <helpers/esp32/TrySet.h>
+#include <helpers/ModSleepDeadline.h>
 
 // Seconds, not minutes: `set` takes values, not durations. The floor exists because the radio
 // proxy converts to minutes, and anything shorter would floor to a zero upstream rejects.
@@ -338,6 +339,14 @@ void trySetLoop() {
   restore_tried = true;
   last_restore_ms = now;
   if (restore(slot)) clearSlot();
+}
+
+// A trial reverts when it ends, not at the next 30 s wake; a failed restore retries once a second, as the loop paces it.
+uint32_t trySetSleepDeadlineMs() {
+  if (!booted || !slot.active()) return MOD_DEADLINE_NONE;
+  const uint32_t now = millis();
+  const uint32_t trial = modDeadlineLeft(now, trial_started_ms, trial_ms);
+  return restore_tried ? modDeadlineMax(trial, modDeadlineLeft(now, last_restore_ms, 1000)) : trial;
 }
 
 bool trySetHandleCli(const ModCliContext& context, char* command, char* reply) {

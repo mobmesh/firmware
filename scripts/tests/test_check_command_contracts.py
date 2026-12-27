@@ -52,13 +52,17 @@ def git(tree, *args):
     subprocess.run(["git", "-C", str(tree), *args], check=True, capture_output=True)
 
 
+# ESP32Board::sleep's timer line, as upstream v1.19.0 has it.
+SLEEP_TIMER = "      esp_sleep_enable_timer_wakeup(secs * 1000000ULL); // Wake up periodically to do scheduled jobs\n"
+
+
 class CommandContractTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.tree = root / "upstream"
         (self.tree / "src/helpers").mkdir(parents=True)
-        (self.tree / "src/helpers/ESP32Board.h").write_text("tv.tv_sec = 1715770351;\n")
+        (self.tree / "src/helpers/ESP32Board.h").write_text("tv.tv_sec = 1715770351;\n" + SLEEP_TIMER)
         (self.tree / "src/helpers/CommonCLI.cpp").write_text(BASE_CLI)
         git(self.tree, "init", "-q")
         git(self.tree, "add", "-A")
@@ -131,11 +135,19 @@ class CommandContractTest(unittest.TestCase):
         self.assertEqual(noted, [])
 
     def test_lost_reply_contract_is_reported(self):
-        (self.tree / "src/helpers/ESP32Board.h").write_text("tv.tv_sec = 0;\n")
+        (self.tree / "src/helpers/ESP32Board.h").write_text("tv.tv_sec = 0;\n" + SLEEP_TIMER)
         git(self.tree, "add", "-A")
         git(self.tree, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "epoch")
         _, _, _, replies, _ = self.run_check()
         self.assertEqual([r[0] for r in replies], ["default clock epoch 1715770351"])
+
+    def test_sleep_timer_rewrite_is_reported(self):
+        (self.tree / "src/helpers/ESP32Board.h").write_text("tv.tv_sec = 1715770351;\nesp_sleep_enable_timer_wakeup(secs * 1000000ULL);\n")
+        git(self.tree, "add", "-A")
+        git(self.tree, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "sleep")
+        _, _, _, replies, _ = self.run_check()
+        self.assertEqual(len(replies), 1)
+        self.assertTrue(replies[0][0].startswith("ESP32Board::sleep arms its timer only when secs > 0"))
 
 
 if __name__ == "__main__":

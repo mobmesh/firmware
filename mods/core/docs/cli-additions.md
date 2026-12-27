@@ -21,6 +21,7 @@ Commands answered by `core` on every MobMesh build, over serial and authenticate
 | [`set radio2.ulp <on\|off>`](#radio2ulp) | Let the ULP make second-channel hops while the CPU sleeps |
 | [`get radio2.ulp`](#radio2ulp) | ULP hop counters and timing |
 | [`get radio.health`](#radiohealth) | Receiver counts: recovered packets, recalibrations and empty wakes |
+| [`get sleep.stats`](#sleepstats) | Idle light sleeps by what ended them: the 30 s timer, a mod's deadline or a packet |
 | [`q <item>;<item>…`](#q) | Run several read-only commands and return their replies in one |
 | [`qr`](#qr) | Send the last `q` reply again |
 
@@ -198,6 +199,28 @@ Receiver counts since boot or the last `clear stats`, which also zeroes them:
 | `rxto` | Times the radio woke the driver without a packet to read: a receive timeout or a header error with no packet received. While rx duty cycle is armed these wake the driver, which reads nothing and restarts receive at once. `missed` counts only recovered packets, never these. Stays 0 on builds without rx duty cycle. |
 
 **Response:** `> missed=<n> recal=<n> rxto=<n>`
+
+## sleep.stats
+
+```text
+get sleep.stats
+```
+
+ESP32 only. With power saving on, the idle loop light-sleeps for up to 30 s, or less when a mod has timed work due sooner (a ping's timeout, a radio migration's cutover). Counts since boot or the last `clear stats`, which also zeroes them:
+
+| Field | Counts |
+| --- | --- |
+| `timer` | Sleeps that ran the full 30 s |
+| `deadline` | Sleeps cut short for a mod's timed work |
+| `dio1` | Sleeps ended by the radio: a packet, or a receive timeout while rx duty cycle is armed |
+| `other` | Sleeps ended by any other wake source |
+| `refused` | Sleeps the board did not enter: sleep inhibited (OTA, hotspot), or a packet already waiting |
+| `asleep` | Seconds spent in these sleeps |
+| `secs` | Seconds the counts cover |
+
+Wakes per hour are `(timer + deadline + dio1 + other) * 3600 / secs`. Work due within 50 ms is served awake rather than with a sleep, so two timers due close together share one wake. On nRF52 the reply is `ERR: ESP32 only; nRF52 sleeps until any interrupt`.
+
+**Response:** `> timer=<n> deadline=<n> dio1=<n> other=<n> refused=<n> asleep=<n>s secs=<n>`
 
 ## q
 

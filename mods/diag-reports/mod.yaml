@@ -13,6 +13,7 @@ integration:
   hooks:
     loop: diagReportsLoop
     sleep_busy: diagReportsSleepBusy
+    sleep_deadline: diagReportsSleepDeadlineMs
     recv: diagReportsRecv
     agc_reset: diagReportsAgcReset
     cli:

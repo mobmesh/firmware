@@ -23,6 +23,7 @@ struct ModCliContext {
 bool modRadioInit(const char* build_id);   // wraps upstream's radio_init()
 void modLoop();                            // called first in loop()
 bool modSleepBusy();                       // a mod job needs the main loop awake
+uint32_t modSleepDeadlineMs();             // ms until a mod next needs a loop pass: 0 while any is busy, UINT32_MAX when none waits
 bool modWantsPowerSaving();                // OR'd with the operator's powersaving_enabled
 bool modPowerSavingOn();                   // the operator's powersaving_enabled OR modWantsPowerSaving()
 void modRxPacketRead(float rssi, float snr);  // a packet was just read: its RSSI and SNR, before receive restarts
@@ -55,12 +56,11 @@ void modObserveRecv(const mesh::Packet* packet, bool accepted,
                     const uint8_t scope_key[16]);
 void modObserveTx(uint32_t packet_id, bool succeeded);
 
-// Direct routing, one owner. Recv returns true to drop the packet; busy holds the long idle sleep; the setting events below it answer or apply; the rest return false.
+// Direct routing, one owner. Recv returns true to drop the packet; the setting events after SENT answer or apply; the rest return false.
 enum ModDirectEvent {
   MOD_DIRECT_RECV,
   MOD_DIRECT_FORWARD,
   MOD_DIRECT_FORWARD_MULTI_ACK,
-  MOD_DIRECT_BUSY,
   MOD_DIRECT_SENT,
   MOD_DIRECT_PRESENT,
   MOD_DIRECT_ENABLED,
@@ -116,6 +116,7 @@ void     modBoardDeepSleep(uint32_t secs);     // does not return
 void     modBoardInhibitSleep(bool inhibit);
 bool     modBoardSleepInhibited();
 void     modBoardLightSleep(uint32_t micros_to_sleep);
+void     modBoardSleepMs(uint32_t ms);         // the board's own light sleep, timed to the millisecond; wakes early on a LoRa packet
 bool     modIdleSleep();                       // true when a mod handled this idle pass instead of the board's long sleep
 bool     modIdleRestAllowed();                 // false when loop()'s 1 ms idle rest could overrun timed work
 uint32_t modClockGet();

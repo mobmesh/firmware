@@ -4,6 +4,7 @@
 #include <helpers/direct_retry/DirectRetryCore.h>
 
 void directRetryLoop();
+uint32_t directRetrySleepDeadlineMs();
 bool directRetryDirect(ModDirectEvent event, const mesh::Packet* packet, uint32_t delay_millis);
 bool directRetryHandleCli(const ModCliContext& context, char* command, char* reply);
 
