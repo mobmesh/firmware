@@ -87,7 +87,7 @@ bool modWantsPowerSaving() {
 }
 
 bool modSleepBusy() {
-  return diagReportsSleepBusy();
+  return coreSleepBusy() || diagReportsSleepBusy();
 }
 
 bool modLoadAllowed() {

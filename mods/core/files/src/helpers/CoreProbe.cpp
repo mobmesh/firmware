@@ -212,6 +212,9 @@ const ProbeResult* coreProbeLast(uint32_t* age_ms) {
   return &last_result;
 }
 
+// Light sleep wakes only on a packet or its 30 s timer, so a probe's timeout would wait out the sleep.
+bool coreSleepBusy() { return pending.active; }
+
 void coreLoop() {
   if (!pending.active) return;
   if (millis() - pending.sent_ms >= pending.timeout_ms) finish(false, nullptr, 0, 0);

@@ -11,6 +11,7 @@ bool coreQueryCli(const ModCliContext& context, char* command, char* reply);
 // ping and trace: CLI, plus the loop and receive hooks that time out and match the one TRACE in flight.
 bool coreProbeCli(const ModCliContext& context, char* command, char* reply);
 void coreLoop();
+bool coreSleepBusy();
 struct ProbeResult;
 const ProbeResult* coreProbeLast(uint32_t* age_ms);
 bool coreProbeQuiet(const char* target, char* reply);

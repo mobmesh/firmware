@@ -84,7 +84,7 @@ bool modWantsPowerSaving() {
 }
 
 bool modSleepBusy() {
-  return false;
+  return coreSleepBusy();
 }
 
 bool modLoadAllowed() {
