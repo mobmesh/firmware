@@ -116,10 +116,10 @@ public:
 private:
   bool timeout_set = false;
 
-  // Zero clears both the symbol count and the 96-symbol sync timeout (mantissa 12, exponent 1) that rides with it; the first error wins, so a failed clear is retried.
+  // Zero clears the symbol count and puts back the chip's reset sync timeout (0xFF; 0x00 leaves continuous receive deaf); otherwise the 96-symbol sync timeout (mantissa 12, exponent 1) rides with it; the first error wins, so a failed clear is retried.
   int16_t setSymbolTimeout(uint8_t symbols) {
     const int16_t err = r->getMod()->SPIwriteStream(RADIOLIB_SX126X_CMD_SET_LORA_SYMB_NUM_TIMEOUT, &symbols, 1);
-    const uint8_t sync_timeout = symbols == 0 ? 0x00 : 0x61;
+    const uint8_t sync_timeout = symbols == 0 ? 0xFF : 0x61;
     const int16_t err2 = r->writeRegister(RADIOLIB_SX126X_REG_LORA_SYNC_TIMEOUT, &sync_timeout, 1);
     return err != RADIOLIB_ERR_NONE ? err : err2;
   }
