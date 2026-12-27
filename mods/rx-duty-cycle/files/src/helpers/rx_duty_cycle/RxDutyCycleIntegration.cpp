@@ -48,6 +48,7 @@ public:
     if (symbols != 0) {
       int16_t err = r->standby();
       if (err != RADIOLIB_ERR_NONE) return err;
+      if (!timeout_set) saveSyncTimeout();
       timeout_set = true;
       err = setSymbolTimeout(symbols);
       if (err != RADIOLIB_ERR_NONE) return err;
@@ -101,11 +102,17 @@ public:
 
 private:
   bool timeout_set = false;
+  uint8_t sync_saved = 0xFF;   // the sync timeout register before the first arm; 0xFF is the chip's reset value
 
-  // Zero clears both the symbol count and the 96-symbol sync timeout (mantissa 12, exponent 1) that rides with it; the first error wins, so a failed clear is retried.
+  // A zero sync timeout leaves continuous receive deaf (the chip stays in RX, nothing syncs), so the value from before the first arm is what a clear puts back.
+  void saveSyncTimeout() {
+    if (r->readRegister(RADIOLIB_SX126X_REG_LORA_SYNC_TIMEOUT, &sync_saved, 1) != RADIOLIB_ERR_NONE || sync_saved == 0) sync_saved = 0xFF;
+  }
+
+  // Zero clears the symbol count and restores the saved sync timeout; otherwise the 96-symbol sync timeout (mantissa 12, exponent 1) rides with it; the first error wins, so a failed clear is retried.
   int16_t setSymbolTimeout(uint8_t symbols) {
     const int16_t err = r->getMod()->SPIwriteStream(RADIOLIB_SX126X_CMD_SET_LORA_SYMB_NUM_TIMEOUT, &symbols, 1);
-    const uint8_t sync_timeout = symbols == 0 ? 0x00 : 0x61;
+    const uint8_t sync_timeout = symbols == 0 ? sync_saved : 0x61;
     const int16_t err2 = r->writeRegister(RADIOLIB_SX126X_REG_LORA_SYNC_TIMEOUT, &sync_timeout, 1);
     return err != RADIOLIB_ERR_NONE ? err : err2;
   }
