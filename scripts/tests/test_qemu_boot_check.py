@@ -20,6 +20,28 @@ class WaitForCliTestCase(unittest.TestCase):
         console.ask.assert_called_once_with("ver", timeout=30, quiet=True)
 
 
+class PortTakenTestCase(unittest.TestCase):
+    def test_a_listener_takes_the_port(self):
+        with qbc.socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            self.assertTrue(qbc.port_taken(listener.getsockname()[1]))
+
+    def test_a_free_port_is_not_taken(self):
+        with qbc.socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        self.assertFalse(qbc.port_taken(port))
+
+    def test_run_once_refuses_a_taken_port_without_launching(self):
+        with mock.patch.object(qbc, "port_taken", return_value=True), \
+             mock.patch.object(qbc.subprocess, "Popen") as popen:
+            failures = qbc.run_once(["qemu"], {}, 0, Path("/nonexistent/uart0.log"))
+        popen.assert_not_called()
+        self.assertEqual(len(failures), 1)
+        self.assertIn("already in use", failures[0])
+
+
 class Nrf52CommandTestCase(unittest.TestCase):
     def test_cli_rides_serial_one(self):
         cmd = qbc.nrf52_command(Path("q"), "m", Path("a.bin"), Path("u.log"))

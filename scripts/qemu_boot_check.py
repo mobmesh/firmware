@@ -186,15 +186,31 @@ def check_hotspot_ota(console, failures):
         failures.append(f"hotspot-ota: expected exactly one active slot: {reply!r}")
 
 
+def port_taken(port):
+    """True when something already listens on the console port, so it, not this boot, would answer."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
+
+
 def run_once(cmd, variant, mod_bits, uart_log):
     """One boot and one conversation. Returns the problems it found."""
     if uart_log.exists():
         uart_log.unlink()
+    # A leftover emulator on the port would answer for this image while this QEMU fails to bind and exits.
+    if port_taken(CONSOLE_PORT):
+        return [f"console port {CONSOLE_PORT} is already in use: stop the other emulator first"]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     failures = []
     console = None
     try:
         time.sleep(2)
+        if proc.poll() is not None:
+            raise OSError(f"QEMU exited during startup with code {proc.returncode}")
         console = Console(CONSOLE_PORT)
         version = wait_for_cli(console, time.time() + BOOT_TIMEOUT_SECONDS)
         if version is not None:
