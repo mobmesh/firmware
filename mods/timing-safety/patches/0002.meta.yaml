@@ -1,0 +1,4 @@
+id: "0002"
+title: esp32-temperature-float
+requires: []
+# Already merged on upstream dev after repeater-v1.19.0; drop once a release tag carries it.
