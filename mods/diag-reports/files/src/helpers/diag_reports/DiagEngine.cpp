@@ -416,6 +416,7 @@ static void areas(const EngineInput& in, const Evidence& e, EngineResult& r) {
       snprintf(a->text, sizeof(a->text), "No Freezes");
     }
     if (a->level != DIAG_GOOD) a->cause = e.freezes || in.frozen_now ? freezeCause(s) : agc_off || (in.guard_known && !in.guard_on) ? CAUSE_GUARD_OFF : CAUSE_NONE;
+    if (in.guard_not_default) append(*a, in.guard_a3 ? " (a3)" : " (b5)");   // default-guard lines stay as they were
   }
 
   a = &show(r, AREA_DECODES);

@@ -11,6 +11,8 @@ namespace portal {
 // MobMesh SetHardware blocks 0x40-0x4F and 0x50-0x6F; answers are code | 0x80. 0x58-0x5A are in PortalLinks.h.
 enum : uint8_t {
   CMD_SET_RX_SEQ       = 0x40,
+  CMD_SET_AGC_GUARD    = 0x41,
+  CMD_GET_AGC_GUARD    = 0x42,
   CMD_START_SCAN       = 0x50,
   CMD_STOP_SCAN        = 0x51,
   CMD_SET_COMPANION_ID = 0x52,
@@ -81,6 +83,9 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked);
 
 // SetLocation payload: empty clears; else latitude and longitude, each i32 little-endian in degrees x 1e6. 0 on success, else an error code.
 uint8_t locationSetParse(const uint8_t* data, uint16_t len, bool& clear, int32_t& lat_e6, int32_t& lon_e6);
+
+// SetAgcGuard: one byte, 0 follow the firmware default, 1 b5, 2 a3; 0 or an error code.
+uint8_t agcGuardSetParse(const uint8_t* data, uint16_t len, uint8_t* value);
 
 // GetLocation answer: [0] when unset, else [1, latitude i32 LE, longitude i32 LE]; returns the length written (at most 9).
 uint16_t locationEncode(bool set, int32_t lat_e6, int32_t lon_e6, uint8_t* out);

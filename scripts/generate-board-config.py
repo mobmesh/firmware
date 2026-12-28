@@ -373,7 +373,9 @@ def render_mod_hooks(integrations: list) -> str:
 
 bool modRadioInit(const char* build_id) {{
 {before_calls}
-  return {radio_call};
+  if (!{radio_call}) return false;
+  modAgcGuardInit();
+  return true;
 }}
 
 void modLoop() {{
@@ -554,16 +556,6 @@ void modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t pre
   radio.ldrOptimize = ((float)(1UL << sf) / bw) >= 16.0f ? 1 : 0;
   radio.preambleLengthLoRa = preamble;
 }}
-bool modRadioRawGuardRestore() {{
-#if defined(SX126X_REGISTER_PATCH) && SX126X_REGISTER_PATCH
-  uint8_t g = 0;
-  if (radio.readRegister(0x08B5, &g, 1) != RADIOLIB_ERR_NONE || (g & 0x01)) return false;
-  g |= 0x01;
-  return radio.writeRegister(0x08B5, &g, 1) == RADIOLIB_ERR_NONE;
-#else
-  return false;
-#endif
-}}
 bool modRadioRawRxAgain() {{
   return radio.clearIrqStatus() == RADIOLIB_ERR_NONE
       && radio.setPacketParams(radio.preambleLengthLoRa, radio.crcTypeLoRa, radio.implicitLen, radio.headerType,
@@ -639,7 +631,6 @@ bool     modRadioRawUlpMask()               {{ return false; }}
 bool     modRadioRawRunScript(const uint8_t*, size_t) {{ return false; }}
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) {{ return 0; }}
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) {{ }}
-bool     modRadioRawGuardRestore()          {{ return false; }}
 uint16_t modRadioRawIrqFlags()              {{ return 0; }}
 bool     modRadioRawPacketWaiting()         {{ return false; }}
 bool     modRadioRawIsReceiving()           {{ return false; }}
@@ -658,9 +649,8 @@ void  modRadioSetParams(float freq, float bw, uint8_t sf, uint8_t cr) {{
   radio_driver.setParams(freq, bw, sf, cr);
 }}
 void  modRadioResetAgc()                {{ radio_driver.resetAGC(); }}
-bool  modRadioGuardRead(uint8_t* guard, uint8_t state[2]) {{
-  return radio.readRegister(0x08B5, guard, 1) == RADIOLIB_ERR_NONE && radio.readRegister(0x08BF, state, 2) == RADIOLIB_ERR_NONE;
-}}
+bool  modRadioRegRead(uint16_t addr, uint8_t* out, size_t len) {{ return radio.readRegister(addr, out, len) == RADIOLIB_ERR_NONE; }}
+bool  modRadioRegWrite(uint16_t addr, uint8_t value) {{ return radio.writeRegister(addr, &value, 1) == RADIOLIB_ERR_NONE; }}
 #elif defined(USE_LR1110)
 extern RADIO_CLASS radio;
 // LR1110 two-channel primitives: the SX126x retune in LR11x0 commands, RX to RX without RadioLib's full receive setup.
@@ -700,7 +690,8 @@ void  modRadioSetParams(float freq, float bw, uint8_t sf, uint8_t cr) {{
   radio_driver.setParams(freq, bw, sf, cr);
 }}
 void  modRadioResetAgc()                {{ radio_driver.resetAGC(); }}
-bool  modRadioGuardRead(uint8_t*, uint8_t*) {{ return false; }}
+bool  modRadioRegRead(uint16_t, uint8_t*, size_t) {{ return false; }}
+bool  modRadioRegWrite(uint16_t, uint8_t) {{ return false; }}
 bool     modRadioRawChannelsAvailable()     {{ return true; }}
 void     modRadioRawXoscStandby(bool)       {{ }}   // only the retune needs the crystal kept running
 void     modRadioRawStandbyXosc()           {{ radio.standby(MOD_LR_STANDBY_XOSC, false); }}
@@ -740,7 +731,6 @@ void modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t pre
   ModLr::ldro() = modLrLdro(bw, sf);
   ModLr::pre() = preamble;
 }}
-bool     modRadioRawGuardRestore()          {{ return false; }}
 // LR11x0 flags in the SX126x positions the callers read: RX done, preamble, header valid, header error, CRC error.
 uint16_t modRadioRawIrqFlags() {{
   const uint32_t f = radio.getIrqStatus();
@@ -762,7 +752,8 @@ bool  modRadioRawStartReceive()         {{ return false; }}
 float modRadioRawRssi()                 {{ return 0; }}
 void  modRadioSetParams(float, float, uint8_t, uint8_t) {{ }}
 void  modRadioResetAgc()                {{ }}
-bool  modRadioGuardRead(uint8_t*, uint8_t*) {{ return false; }}
+bool  modRadioRegRead(uint16_t, uint8_t*, size_t) {{ return false; }}
+bool  modRadioRegWrite(uint16_t, uint8_t) {{ return false; }}
 bool     modRadioRawChannelsAvailable()     {{ return false; }}
 void     modRadioRawXoscStandby(bool)       {{ }}
 void     modRadioRawStandbyXosc()           {{ }}
@@ -775,7 +766,6 @@ bool     modRadioRawUlpMask()               {{ return false; }}
 bool     modRadioRawRunScript(const uint8_t*, size_t) {{ return false; }}
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) {{ return 0; }}
 void     modRadioRawAdopt(float, float, uint8_t, uint8_t, uint16_t) {{ }}
-bool     modRadioRawGuardRestore()          {{ return false; }}
 uint16_t modRadioRawIrqFlags()              {{ return 0; }}
 bool     modRadioRawPacketWaiting()         {{ return false; }}
 bool     modRadioRawIsReceiving()           {{ return false; }}
@@ -1276,7 +1266,7 @@ def cmd_inject_env(args):
         build_values["MOBMESH_HAS_BATTERY_MEASUREMENT"] = 1
     if board_profile.capability(Capability.SX1262_RADIO).satisfies_requirement:
         build_values["MOBMESH_HAS_SX1262"] = 1
-        # Upstream's SX1262 AGC lock-up guard (register 0x08B5 bit 0), on for every SX1262 board as upstream dev now does.
+        # Upstream's SX1262 AGC lock-up guard, on for every SX1262 board; core's radio.agc.guard picks 0x08B5 (b5) or 0x08A3 (a3).
         build_values["SX126X_REGISTER_PATCH"] = 1
     for key, value in build_values.items():
         if isinstance(value, str):

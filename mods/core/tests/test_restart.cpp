@@ -25,7 +25,8 @@ static uint16_t irq_flags;
 static int irq_reads;
 int16_t modRxMode(ModRxEvent event, PhysicalLayer*) { return event == MOD_RX_DONE_GATE && gate_on ? 1 : 0; }
 uint16_t modRadioRawIrqFlags() { irq_reads++; return irq_flags; }
-static int resets;
+static int resets, guard_applies, guard_applies_masked;
+bool coreAgcGuardApply() { guard_applies++; if (arduino_irq_masked) guard_applies_masked++; return false; }   // core's guard: SPI, so never inside the critical section
 static bool wrapper_refuses;
 void    modRadioResetAgc() { if (wrapper_refuses) return; resets++; modRadioToIdle(); }   // the wrapper's resetAGC: its guard, then the reset
 
@@ -97,6 +98,8 @@ int main() {
   state = MOD_RXS_RX;
   modRadioToIdle();
   CHECK(state == MOD_RXS_IDLE);
+  // Every reset re-applies the selected AGC guard (the reset slept the chip), outside the critical section.
+  CHECK(guard_applies == 2 && guard_applies_masked == 0);
 
   // The pre-filter flags a latched packet on the very first pass, with no restart pending, no time window and no chip read.
   const unsigned long before = missed();

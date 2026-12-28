@@ -35,7 +35,7 @@
 #define BATT_ABSENT_READS  3
 #define TICK_EVERY_MS      1000UL
 #define CLOCK_JUMP_S       120
-// Upstream sets the guard bit (0x08B5 bit 0) only on boards built with SX126X_REGISTER_PATCH; elsewhere it is off by design.
+// The AGC lock-up guard (core's radio.agc.guard: 0x08B5 or 0x08A3) is set only on boards built with SX126X_REGISTER_PATCH; elsewhere it is off by design.
 #ifdef SX126X_REGISTER_PATCH
 #define GUARD_SET          true
 #else
@@ -95,6 +95,16 @@ static uint8_t freezes_hour;
 static bool t4_pending;
 static uint32_t lock_check_ms;          // a reset saw the busy state: look again after it should have cleared
 static uint8_t t4_before;
+
+// The selected guard as the radio holds it now; the choice is read at every check, so a switch mid-study or mid-test is judged by the new one.
+static bool guardRead(CoreAgcGuardRegs* regs, uint8_t state[2], bool* on) {
+  if (!coreAgcGuardRead(regs, state)) return false;
+  *on = coreAgcGuardIsOn(coreAgcGuardSelected(), *regs);
+  return true;
+}
+
+// The selected guard's own register, as the store and the probe show it.
+static uint8_t guardByte(const CoreAgcGuardRegs& regs) { return coreAgcGuardSelected() == CORE_AGC_GUARD_A3 ? regs.a3 : regs.b5; }
 static uint32_t pause_until_ms;
 static bool paused;
 
@@ -502,12 +512,16 @@ static void buildInput(EngineInput& in, NoiseView& nv, BattView& bv, StoreDay* h
   in.air_s = modAirtimeTotalSecs();
   in.agc_interval = agcInterval();
   in.rxdc_engaged = modRxMode(MOD_RX_AGC_PAUSED, nullptr) != 0;
-  uint8_t guard, state[2];
-  if (modRadioGuardRead(&guard, state)) {
+  CoreAgcGuardRegs regs;
+  uint8_t state[2];
+  bool on = false;
+  if (guardRead(&regs, state, &on)) {
     in.guard_known = GUARD_SET;
-    in.guard_on = guard & 1;
+    in.guard_on = on;
     in.frozen_now = lockedNow(state);
   }
+  in.guard_a3 = GUARD_SET && coreAgcGuardSelected() == CORE_AGC_GUARD_A3;
+  in.guard_not_default = GUARD_SET && coreAgcGuardSelected() != CORE_AGC_GUARD_DEFAULT;
   in.auto_state = store.auto_off ? ENGINE_AUTO_OFF : paused ? ENGINE_AUTO_PAUSED : ENGINE_AUTO_ON;
   if (paused) in.pause_min = (uint16_t)((pause_until_ms - millis()) / 60000UL + 1);
   const ProbeResult* ping = recentPing();
@@ -744,13 +758,15 @@ static void freezeSeen() {
 // Called by the radio wrapper just before each AGC reset; a scan's own resets are not the receiver's doing.
 void diagReportsAgcReset() {
   if (in_scan) return;
-  uint8_t guard, state[2];
-  if (!modRadioGuardRead(&guard, state)) return;
+  CoreAgcGuardRegs regs;
+  uint8_t state[2];
+  bool on = false;
+  if (!guardRead(&regs, state, &on)) return;
   // The busy state also shows while a strong signal is simply on air; only one that outlasts it is a lock.
   if (state[0] == 0x08 && state[1] == 0x12 && !lock_check_ms) lock_check_ms = (millis() + 2000) | 1;
-  if (GUARD_SET && !(guard & 1)) {
+  if (GUARD_SET && !on) {
     t4_pending = true;
-    t4_before = guard;
+    t4_before = guardByte(regs);
   }
 }
 
@@ -763,8 +779,10 @@ static void lockCheck(uint32_t now_ms) {
   const CoreRssiResult r = tryFloor(&dbm);
   if (r == CORE_RSSI_WAIT) return;
   lock_check_ms = 0;
-  uint8_t guard, state[2];
-  if (!modRadioGuardRead(&guard, state)) return;
+  CoreAgcGuardRegs regs;
+  uint8_t state[2];
+  bool on = false;
+  if (!guardRead(&regs, state, &on)) return;
   bool busy = state[0] == 0x08 && state[1] == 0x12;
   int8_t floor_dbm = quietFloor();
   bool heard = r == CORE_RSSI_OK;
@@ -777,9 +795,11 @@ static void lockCheck(uint32_t now_ms) {
 static void guardAfterReset() {
   if (!t4_pending) return;
   t4_pending = false;
-  uint8_t guard = 0, state[2];
-  if (!modRadioGuardRead(&guard, state)) return;
-  storeGuardOff(store, clockHour() ? modClockGet() : 0, t4_before, guard);
+  CoreAgcGuardRegs regs;
+  uint8_t state[2];
+  bool on = false;
+  if (!guardRead(&regs, state, &on)) return;
+  storeGuardOff(store, clockHour() ? modClockGet() : 0, t4_before, guardByte(regs), coreAgcGuardSelected() == CORE_AGC_GUARD_A3, on);
 }
 
 // ---------------------------------------------------------------- samplers
@@ -790,8 +810,10 @@ static void noiseTick(uint32_t now_ms) {
   hourTick();
   // With the AGC reset off nothing else reads the guard, so the noise sample does.
   if (agcInterval() == 0) {
-    uint8_t guard, state[2];
-    if (modRadioGuardRead(&guard, state) && state[0] == 0x08 && state[1] == 0x12 && !lock_check_ms) lock_check_ms = (millis() + 2000) | 1;
+    CoreAgcGuardRegs regs;
+    uint8_t state[2];
+    bool on = false;
+    if (guardRead(&regs, state, &on) && state[0] == 0x08 && state[1] == 0x12 && !lock_check_ms) lock_check_ms = (millis() + 2000) | 1;
   }
   if (!cur_hour || in_scan) return;
   if (skip_samples) {
@@ -1850,22 +1872,26 @@ static void slowScan(const ModCliContext& context, char* reply, uint8_t for_what
 }
 
 static void probeGuard() {
-  uint8_t guard, state[2];
-  if (!modRadioGuardRead(&guard, state)) {
+  CoreAgcGuardRegs regs;
+  uint8_t state[2];
+  bool on = false;
+  if (!guardRead(&regs, state, &on)) {
     outLine(out, "ERR: guard needs an SX126x radio");
     return;
   }
+  const uint8_t guard = guardByte(regs);
   bool busy = state[0] == 0x08 && state[1] == 0x12, frozen = lockedNow(state);
   const char* now_text = frozen ? "FROZEN now" : busy ? "busy with a strong signal" : "not frozen now";
-  if (GUARD_SET) outLine(out, "Guard %s (0x%02X), %s.", guard & 1 ? "on" : "OFF", guard, now_text);
+  if (GUARD_SET) outLine(out, "Guard %s (0x%02X), %s.", on ? "on" : "OFF", guard, now_text);
   else outLine(out, "Guard bit not used on this board; %s.", now_text);
+  if (GUARD_SET) outLine(out, "guard=%s", coreAgcGuardName(coreAgcGuardSelected()));
   uint32_t now = modClockGet();
   if (store.guard.last_freeze && now > store.guard.last_freeze) {
     uint32_t ago = (now - store.guard.last_freeze) / 60;
     if (ago < 120) outLine(out, "Last freeze %lum ago.", (unsigned long)ago);
     else outLine(out, "Last freeze %luh ago.", (unsigned long)(ago / 60));
   }
-  if (GUARD_SET && store.guard.off && (store.guard.off_after & 1)) outLine(out, "Found off %ux; the reset restored it.", store.guard.off);
+  if (GUARD_SET && store.guard.off && storeGuardRestored(store.guard)) outLine(out, "Found off %ux; the reset restored it.", store.guard.off);
   else if (GUARD_SET && store.guard.off) outLine(out, "Found off %ux; the reset left it off (%02X).", store.guard.off, store.guard.off_after);
   if (store.guard.strong) outLine(out, "Strong signal at %u resets, not locks.", store.guard.strong);
   if (agcInterval() == 0) outLine(out, "AGC reset off: nothing clears a freeze.");

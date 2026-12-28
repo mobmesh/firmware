@@ -13,6 +13,7 @@ target includes it, as it includes `shim`.
 | `ModPlatform.h` | Chip-family mapping for mod code |
 | `ModCliRows.cpp` | Commands that answer with up to 6 replies, each sent as its own message over LoRa |
 | `CoreCli.cpp` | `ver`, the `stats-` commands over the remote CLI, and the refusal of a `poweroff` that would never wake ([CLI reference](docs/cli-additions.md)) |
+| `CoreAgcGuard.cpp`, `CoreAgcGuardCli.cpp` | The SX1262 AGC lock-up guard: `b5` (0x08B5 bit 0) or `a3` (0x08A3 masked), applied at boot, after every AGC reset and before every warm sleep; `get`/`set radio.agc.guard` ([CLI reference](docs/cli-additions.md#radioagcguard)) |
 | `ModTemperature.h` | The CPU die temperature for mods (not ambient or battery), averaged as floats so readings below 0 °C hold |
 | `ModIdle.h` | The ESP32 1 ms idle rest, inlined into the main loop, and the first-sleep gate, latched so a `millis()` wrap never stops light sleep; the idle light sleep's length, up to 30 s and cut to the nearest mod deadline |
 | `ModSleepDeadline.h` | Deadline arithmetic for `sleep_deadline` hooks (wrap-safe time left, the 50 ms minimum sleep that lets near-equal deadlines share a wake) |

@@ -144,13 +144,15 @@ void    modRadioRxToIdle();                // clears the receive state, keeping 
 void    modRadioRxStart();                 // the wrapper's own receive start
 bool    modRadioRxArriving();              // upstream's isReceivingPacket()
 void    modRadioRxMarkReady();             // sets the packet-ready flag a missed interrupt never set
-void    modRadioToIdle();                  // core: resetAGC's state change, atomic against the interrupt
+void    modRadioToIdle();                  // core: resetAGC's state change, atomic against the interrupt; the selected AGC guard first
 void    modRadioRestartPoll(bool requested);   // core: the wrapper loop's guarded restart; requested is MOD_RX_RESTART; a packet finishing in the sub-ms claim-to-startReceive window is lost, as upstream's restart loses it
 bool    modRadioRxDone();                  // core: the wrapper's read gate; false when the wake had no RX done (a timeout or header error), true wherever the owner sets no gate
 bool    modRadioRxBusy();                  // core: a received packet is unread (flag set, or listening with DIO1 high); isReceiving() reports it before any scan
 bool    modRadioTransmitting();            // core: a send is on air (startSendRaw until the dispatcher sees it finish); the FEM stays on the PA meanwhile
-// SX126x AGC lock-up guard: register 0x08B5 (bit 0 = protection on) and the two bytes at 0x08BF (08 12 = receiver locked); false elsewhere.
-bool  modRadioGuardRead(uint8_t* guard, uint8_t state[2]);
+// SX126x registers, for core's AGC lock-up guard; false elsewhere.
+bool  modRadioRegRead(uint16_t addr, uint8_t* out, size_t len);
+bool  modRadioRegWrite(uint16_t addr, uint8_t value);
+void  modAgcGuardInit();                   // core: the stored AGC lock-up guard, applied once the radio is up
 uint16_t modRadioIrqPeek();                // main-channel SX126x IRQ flags since the last peek, live ones not cleared; 0 on other radios
 void     modClockSet(uint32_t epoch);
 
@@ -214,7 +216,6 @@ size_t   modRadioRawRxScript(float freq, float bw, uint8_t sf, uint8_t cr, uint1
 bool     modRadioRawRunScript(const uint8_t* script, size_t len);   // runs retune bytes in one SPI pass; false when unsupported or BUSY stuck
 bool     modRadioRawUlpMask();                 // the ULP's IRQ map, set once before a hand-over, then RX again
 void     modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble);   // RadioLib follows a ULP retune
-bool     modRadioRawGuardRestore();            // sets the AGC lock-up guard bit again; true when it had been cleared
 uint16_t modRadioRawIrqFlags();
 enum { MOD_IRQ_RX_DONE = 0x0002 };         // SX126x IRQ bit positions, as modRadioRawIrqFlags reports them (LR11x0 is mapped to match)
 bool     modRadioRawPacketWaiting();           // DIO1 high, without an SPI read

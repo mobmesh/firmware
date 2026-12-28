@@ -95,6 +95,15 @@ int main() {
   CHECK(h && h->freezes == 2 && h->guard_off == 1 && h->floor_dbm == STORE_NO_FLOOR);
   CHECK(s.guard.freezes == 2 && s.guard.off == 1 && s.guard.off_before == 0x04 && s.guard.off_after == 0x05);
   CHECK(s.today.freezes == 2 && s.guard.last_freeze == (NOW + 9) * 3600 + 90);
+  // b5 records keep their old meaning: restored is bit 0 of 0x08B5 after the reset; older files read zeros in the new bytes.
+  CHECK(sizeof(StoreGuard) == 24 && s.guard.off_a3 == 0 && storeGuardRestored(s.guard));
+  storeGuardOff(s, (NOW + 9) * 3600 + 96, 0x04, 0x04);
+  CHECK(!storeGuardRestored(s.guard));
+  // a3: 0x08A3 found reverted (0x20 after a sleep), the reset restored it as a3 (0x00): judged by the flag, not by bit 0.
+  storeGuardOff(s, (NOW + 9) * 3600 + 97, 0x20, 0x00, true, true);
+  CHECK(s.guard.off_a3 == 1 && s.guard.off_before == 0x20 && s.guard.off_after == 0x00 && storeGuardRestored(s.guard));
+  storeGuardOff(s, (NOW + 9) * 3600 + 98, 0x20, 0x21, true, false);
+  CHECK(!storeGuardRestored(s.guard) && s.guard.off == 4);
   storeFreeze(s, 100, 0);
   CHECK(s.guard.freezes == 3 && s.today.freezes == 2);
   // A strong signal at a reset is its own count, never a freeze.

@@ -53,8 +53,8 @@ diag radio
 | Guard line | Meaning |
 | --- | --- |
 | `🟢 No Freezes` | All clear |
-| `🟡 Off 2x, restored` | The lock-up protection bit was found cleared; the AGC reset restored it. The `Off` lines appear on every SX1262 board, whose build sets the bit; on other radios it is off by design and only freezes are judged |
-| `🔴 Off, not restored` | The bit is still cleared with the AGC reset running; summary `guard off, not restored`, fix: reboot |
+| `🟡 Off 2x, restored` | The selected lock-up guard (`radio.agc.guard`: `b5` 0x08B5 bit 0 set and 0x08A3 at 0x20, or `a3` 0x08A3 masked and 0x08B5 bit 0 clear) was found off; the AGC reset restored it. The `Off` lines appear on every SX1262 board, whose build sets the guard; on other radios it is off by design and only freezes are judged. With the guard that is not the firmware default selected, every Guard line ends with its name, ` (b5)` or ` (a3)` |
+| `🔴 Off, not restored` | The guard is still off with the AGC reset running; summary `guard off, not restored`, fix: reboot |
 | `🟡 3 Freezes, Cleared` | The receiver froze; each freeze lasted up to one AGC reset interval, or up to 30 minutes while rx duty cycle is engaged and the interval waits |
 | `🔴 3 Freezes, blocker` | Freezes, with a strong signal found beside the channel |
 | `🔴 3 Freezes, AGC Off` | Freezes with nothing to clear them; with rx duty cycle engaged the fix is a reboot or `get radio.rxdc`, since the interval is paused there |
@@ -77,7 +77,7 @@ diag probe
 | --- | --- | --- | --- |
 | Noise in certain hours | A short scan of the channel and two bandwidths either side | No | `ok, scanning ~2s`, then the result |
 | Collisions, channel load, a strong neighbour | 2 s of RSSI on the channel: a steady carrier, packets on air, or quiet at the floor | No | `ok, listening ~2s`, then the result |
-| Freezes, a blocker, lost protection | The lock-up guard and receiver state now, last freeze, strong signals at resets | No | instant |
+| Freezes, a blocker, lost protection | The selected lock-up guard and receiver state now, then `guard=b5` or `guard=a3`, last freeze, strong signals at resets | No | instant |
 | LNA overload, fault or setting | The floor with the LNA on and off (boards with a switchable LNA only) | No | under 1 s |
 | Battery low, cold, panel, load drain | The last hour's battery change against the day's | No | instant |
 | A one-way, weak or failing link | One direct ping to that neighbour (the one-way one, else the weakest) | Yes, one direct trace | `ok, pinging <id> ~2s`, then `out / back` SNR and which side is weak, or `No answer from <id>` |

@@ -122,3 +122,26 @@ void coreUlpGive(uint8_t owner);
 
 void coreAgcReset();
 void coreBeforeDeepSleep();
+
+// SX1262 AGC lock-up guard: b5 sets 0x08B5 bit 0 (upstream's), a3 keeps only bit 0 of 0x08A3 (ST's); never both on.
+enum CoreAgcGuard : uint8_t { CORE_AGC_GUARD_B5 = 1, CORE_AGC_GUARD_A3 = 2 };
+#ifndef CORE_AGC_GUARD_DEFAULT
+#define CORE_AGC_GUARD_DEFAULT CORE_AGC_GUARD_A3   // what a node that never ran `set radio.agc.guard` follows; flip here
+#endif
+#define CORE_AGC_REG_B5   0x08B5
+#define CORE_AGC_REG_A3   0x08A3
+#define CORE_AGC_A3_RESET 0x20   // 0x08A3 unpatched, as reset and every sleep leave it
+#define CORE_AGC_A3_KEEP  0x01   // a3: 0x08A3 &= 0x01
+struct CoreAgcGuardRegs { uint8_t b5, a3; };
+bool coreAgcGuardAvailable();   // an SX1262 whose build uses the guard
+bool coreAgcGuardIsOn(CoreAgcGuard guard, CoreAgcGuardRegs regs);   // a3: 0x08A3 masked and 0x08B5 bit 0 clear; b5: bit 0 set and 0x08A3 unpatched
+CoreAgcGuardRegs coreAgcGuardFixed(CoreAgcGuard guard, CoreAgcGuardRegs regs);   // the register values the guard needs
+const char* coreAgcGuardName(CoreAgcGuard guard);
+uint8_t coreAgcGuardStored();   // 0 = following CORE_AGC_GUARD_DEFAULT, else the explicit choice
+CoreAgcGuard coreAgcGuardSelected();   // b5 wherever coreAgcGuardAvailable() is false
+void coreAgcGuardSelect(uint8_t stored);   // 0 follows the default; the radio gets it at the next apply or poll
+uint16_t coreAgcGuardRegister();   // the selected guard's register, kept through a warm sleep
+bool coreAgcGuardRead(CoreAgcGuardRegs* regs, uint8_t state[2]);   // both guard registers and 0x08BF (08 12 = receiver locked); false off SX126x
+bool coreAgcGuardApply();   // only with the radio awake (standby or continuous receive); true when the selected guard was found off
+void coreAgcGuardPoll();    // applies a switch on the first pass with the radio awake and idle
+bool coreAgcGuardCli(char* command, char* reply);   // get/set radio.agc.guard

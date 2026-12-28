@@ -71,7 +71,9 @@ struct EngineInput {
   uint32_t air_s;
   uint8_t agc_interval;                // AGC reset interval as configured; 0 = off
   bool rxdc_engaged;                   // rx duty cycle is armed, calibrating or paused: the interval waits and a 30-minute recalibration runs instead
-  bool guard_known, guard_on, frozen_now;   // the live register read
+  bool guard_known, guard_on, frozen_now;   // the live register read, judged against the selected guard
+  bool guard_a3;                       // radio.agc.guard a3 is selected (0x08A3); b5 (0x08B5) otherwise
+  bool guard_not_default;              // the selected guard is not the firmware default, so the Guard line names it
   uint8_t auto_state;
   uint16_t pause_min;
   uint16_t cleared_one_way;            // neighbour id a probe ping just proved two-way; 0 = none

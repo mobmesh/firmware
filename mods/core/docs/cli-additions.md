@@ -20,6 +20,8 @@ Commands answered by `core` on every MobMesh build, over serial and authenticate
 | [`set tz <offset>`](#tz) | Set the local time offset |
 | [`set radio2.ulp <on\|off>`](#radio2ulp) | Let the ULP make second-channel hops while the CPU sleeps |
 | [`get radio2.ulp`](#radio2ulp) | ULP hop counters and timing |
+| [`set radio.agc.guard <b5\|a3\|default>`](#radioagcguard) | Choose the SX1262 AGC lock-up guard |
+| [`get radio.agc.guard`](#radioagcguard) | The guard in use, and whether it is the default |
 | [`get radio.health`](#radiohealth) | Receiver counts: recovered packets, recalibrations and empty wakes |
 | [`get sleep.stats`](#sleepstats) | Idle light sleeps by what ended them: the 30 s timer, a mod's deadline or a packet |
 | [`q <item>;<item>…`](#q) | Run several read-only commands and return their replies in one |
@@ -182,7 +184,28 @@ With a second channel on and power saving on, the ULP coprocessor makes the hops
 | `fail`, `err`, `size` | Last refusal (1 load, 2 script, 3 packet waiting, 4 start, 5 ULP in use, 6 IRQ map), the loader's result and the program length |
 | `rst`, `up` | Reset reason and seconds since boot |
 | `tick`, `corr`, `swap` | Measured tick, the correction applied to its timer, and the time one hop takes |
-| `guard` | Sleeps that found the AGC lock-up guard cleared and set it again |
+| `guard` | Sleeps that found the selected AGC lock-up guard (`radio.agc.guard`) off and set it again |
+
+## radio.agc.guard
+
+```text
+set radio.agc.guard <b5|a3|default>
+get radio.agc.guard
+```
+
+SX1262 receivers can lock up after a strong signal. Two register settings stop it; one is on at a time.
+
+| Parameter | Definition |
+| --- | --- |
+| `b5` | Register 0x08B5 bit 0 set, as upstream sets it; 0x08A3 left at its reset value 0x20 |
+| `a3` | Register 0x08A3 reduced to its bit 0 (`0x08A3 &= 0x01`), as ST's STM32WL driver does; 0x08B5 bit 0 cleared. The default. With an LNA on, it keeps weak packets that `b5` loses to a strong signal off the channel |
+| `default` | Forget the choice and follow the firmware's default, including a later firmware's |
+
+**Response:** `> a3 (default)` while following the default, `> a3` or `> b5` after an explicit `set`. `OK` for `set`; `ERR: usage: set radio.agc.guard b5|a3|default`, `ERR: could not save`, or on other radios `ERR: radio.agc.guard needs an SX1262`.
+
+**Storage:** persistent, in core's own file, and only after an explicit `set`; `set radio.agc.guard default` deletes it.
+
+**Effect:** at once while the radio is awake and idle (standby or continuous receive), otherwise on the first loop pass that finds it so; a duty-cycled radio opens a short continuous window for it. Sleep resets both registers, so the chosen guard is applied again at boot, after every AGC reset, before every rx duty cycle sleep (its register joins the retained ones) and before every ULP sleep. diag judges and reports the chosen guard.
 
 ## radio.health
 

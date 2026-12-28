@@ -1,4 +1,4 @@
-"""Compile and run core's radio host tests: two channels, ULP plan, guarded restart, floor readings and the first-sleep gate.
+"""Compile and run core's radio host tests: two channels, ULP plan, guarded restart, floor readings, the first-sleep gate and the AGC guard selection.
 
 CoreRadioChannels.cpp reaches the radio only through the shim's raw primitives, so the
 shipping source compiles on the host against a fake radio.
@@ -83,6 +83,24 @@ class CoreChannelsHostTestCase(unittest.TestCase):
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_agc_guard_host_cases(self):
+        # SX1262 with the build default, SX1262 with the default flipped to a3, and a board without the guard.
+        configs = (["-DMOBMESH_HAS_SX1262", "-DSX126X_REGISTER_PATCH=1"],
+                   ["-DMOBMESH_HAS_SX1262", "-DSX126X_REGISTER_PATCH=1", "-DCORE_AGC_GUARD_DEFAULT=CORE_AGC_GUARD_A3"], [])
+        for defines in configs:
+            with self.subTest(defines=defines), tempfile.TemporaryDirectory() as tmp:
+                binary = Path(tmp) / "test_agc_guard"
+                built = subprocess.run(
+                    ["g++", "-std=c++17", "-Wall", "-Werror", *defines, "-I", str(MOD / "tests" / "stubs_agc"),
+                     "-I", str(MOD / "files" / "src"), "-I", str(SHIM / "files" / "src"), "-o", str(binary),
+                     str(MOD / "tests" / "test_agc_guard.cpp"), str(MOD / "files" / "src" / "helpers" / "CoreAgcGuard.cpp"),
+                     str(MOD / "files" / "src" / "helpers" / "CoreAgcGuardCli.cpp")],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(built.returncode, 0, built.stderr)
+                ran = subprocess.run([str(binary)], capture_output=True, text=True)
+                self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
     def test_ulp_plan_host_cases(self):
         with tempfile.TemporaryDirectory() as tmp:

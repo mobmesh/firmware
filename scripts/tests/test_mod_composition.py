@@ -30,7 +30,7 @@ class RealCompositionTestCase(unittest.TestCase):
         # hotspot-ota must reach the CLI first: power-guard consumes poweroff/shutdown
         # unconditionally, so the OTA interlock would never see them from behind it.
         self.assertLess(cli.index("hotspotOtaHandleCli"), cli.index("powerGuardHandleCli"))
-        self.assertIn("return hotspotOtaRadioInit(build_id);", hooks)
+        self.assertIn("if (!hotspotOtaRadioInit(build_id)) return false;", hooks)
         self.assertIn("powerGuardBeforeRadioInit();", hooks)
 
     def test_selecting_a_mod_only_adds_its_calls(self):
@@ -44,7 +44,7 @@ class RealCompositionTestCase(unittest.TestCase):
         self.assertNotIn("powerGuard", ota_hooks + ota_cli)
         self.assertIn("powerGuard", power_hooks + power_cli)
         self.assertNotIn("hotspotOta", power_hooks + power_cli)
-        self.assertIn("return modBoardRadioInit();", power_hooks)
+        self.assertIn("if (!modBoardRadioInit()) return false;", power_hooks)
 
     def test_before_deep_sleep_lists_only_selected_mods(self):
         expected = {

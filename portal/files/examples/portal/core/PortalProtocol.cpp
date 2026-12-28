@@ -13,14 +13,14 @@ Policy commandPolicy(uint8_t sub, bool claimed, bool unlocked) {
     case 0x09: case 0x0A: case 0x18: case 0x1E: case 0x20:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_UPSTREAM;
     case CMD_SET_NETWORKS: case CMD_SET_WIFI: case CMD_SET_POWER_MODE: case CMD_START_SCAN: case CMD_SET_LIGHT: case CMD_DROP_LINK: case CMD_SET_RXDC:
-    case CMD_SET_LOCATION:
+    case CMD_SET_LOCATION: case CMD_SET_AGC_GUARD:
       return (claimed && !unlocked) ? POLICY_LOCKED : POLICY_PORTAL;
     case CMD_GET_NETWORKS: case CMD_GET_NETWORK_STATS: case CMD_GET_WIFI:
     case CMD_GET_CHALLENGE: case CMD_UNLOCK: case CMD_SET_OWNER:
     case CMD_GET_POWER_MODE: case CMD_GET_PORTAL_INFO: case 0x6E:
     case CMD_GET_BUFFER_INFO: case CMD_READ_BUFFER: case CMD_SET_TIME: case CMD_FACTORY_RESET: case CMD_STOP_SCAN: case CMD_GET_COMPANION_ID: case CMD_SET_COMPANION_ID:
     case CMD_USB_CLAIM: case CMD_BEEP: case CMD_GET_LIGHT: case CMD_GET_LINKS: case CMD_HELLO: case CMD_END_COMPANION: case CMD_GET_RXDC:
-    case CMD_GET_LOCATION: case CMD_SET_RX_SEQ:
+    case CMD_GET_LOCATION: case CMD_SET_RX_SEQ: case CMD_GET_AGC_GUARD:
       return POLICY_PORTAL;
     default:
       return POLICY_UPSTREAM;
@@ -40,6 +40,13 @@ static int32_t readI32(const uint8_t* p) {
 static void writeI32(int32_t v, uint8_t* p) {
   uint32_t u = (uint32_t)v;
   p[0] = (uint8_t)u; p[1] = (uint8_t)(u >> 8); p[2] = (uint8_t)(u >> 16); p[3] = (uint8_t)(u >> 24);
+}
+
+uint8_t agcGuardSetParse(const uint8_t* data, uint16_t len, uint8_t* value) {
+  if (len != 1) return ERR_INVALID_LENGTH;
+  if (data[0] > 2) return ERR_INVALID_PARAM;
+  *value = data[0];
+  return 0;
 }
 
 uint8_t locationSetParse(const uint8_t* data, uint16_t len, bool& clear, int32_t& lat_e6, int32_t& lon_e6) {

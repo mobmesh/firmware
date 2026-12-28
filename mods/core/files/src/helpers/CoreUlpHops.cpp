@@ -415,7 +415,7 @@ static bool ulpSleep(uint32_t tick_us, uint8_t visit_ticks0, uint8_t visit_ticks
   if (gpio_get_level(pins_in[2])) { stats.fail = 3; return false; }
   if (!coreUlpTake(CORE_ULP_HOPS)) { stats.fail = 5; return false; }
   if (!modRadioRawUlpMask()) { coreUlpGive(CORE_ULP_HOPS); stats.fail = 6; return false; }   // the scripts leave the IRQ map alone, so it is set here once
-  if (modRadioRawGuardRestore()) stats.guard++;   // nothing else restores it before the next AGC reset, and without it a loud signal can freeze the gain
+  if (coreAgcGuardApply()) stats.guard++;   // the selected guard: nothing else restores it before the next AGC reset, and without it a loud signal can freeze the gain
   setData(D_BUSY, 0);
   const uint8_t ch = modRadioChannelNow();
   setData(D_CH, ch);

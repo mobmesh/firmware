@@ -56,6 +56,7 @@ bool    modRadioRxArriving() {
   if (!no_inject && !masked && rnd(6) == 0 && can_complete()) { complete_packet(rnd(2), rnd(4) == 0); injected = true; }   // a packet finishes right after the check
   return now;
 }
+bool coreAgcGuardApply() { return false; }   // core's guard, applied after each reset
 // The wrapper's resetAGC as the recalibration reaches it: upstream's guard only, the packet-finishing window closed, so core's own check carries the rest.
 void    modRadioResetAgc() {
   if ((wstate & MOD_RXS_INT_READY) || arriving) return;

@@ -31,7 +31,7 @@ struct StoreHour {
   uint8_t freezes;                     // receiver freezes found in the hour
   uint16_t recv, errors;               // packets decoded and failed decodes
   uint16_t batt_lo, batt_hi, batt_first, batt_last;   // mV
-  uint8_t guard_off;                   // times the guard bit was found cleared
+  uint8_t guard_off;                   // times the selected guard was found off
   uint8_t load_pct;                    // airtime share of the hour, 0-100
   int8_t temp_max;                     // CPU die, whole °C, or STORE_NO_TEMP
   uint8_t strong;                      // AGC resets that met a strong signal on the channel
@@ -75,7 +75,8 @@ struct StoreGuard {
   uint16_t strong;                     // resets that met a strong signal, not a lock
   uint32_t last_strong;
   uint32_t last_freeze, last_off;      // epoch seconds; 0 = never
-  uint8_t off_before, off_after;       // register 0x08B5 around the reset that restored it
+  uint8_t off_before, off_after;       // the selected guard's register (0x08B5 for b5, 0x08A3 for a3) around the reset that restored it
+  uint8_t off_a3, off_restored;        // in the old padding, so zero in older files: a3 was selected, and the reset left the guard on
 };
 
 struct StoreCapture {
@@ -194,7 +195,9 @@ void storeLoadHour(DiagStore& s, uint32_t hour, int8_t tz_hours, uint8_t load_pc
 void storeRecurSet(DiagStore& s, uint32_t day, uint8_t cause, uint32_t hours);
 // Days in the last 7 (ending at `day`) whose cause matches and whose hours overlap the given ones; `recorded` counts days with any record.
 int storeRecurCount(const DiagStore& s, uint32_t day, uint8_t cause, uint32_t hours, int* recorded);
-void storeGuardOff(DiagStore& s, uint32_t epoch, uint8_t before, uint8_t after);
+void storeGuardOff(DiagStore& s, uint32_t epoch, uint8_t before, uint8_t after, bool a3 = false, bool restored = false);
+// Whether the last reset that found the guard off left it on; older b5 records answer from bit 0 of off_after.
+bool storeGuardRestored(const StoreGuard& g);
 // A reset that found the receiver busy with a strong signal rather than locked.
 void storeStrong(DiagStore& s, uint32_t epoch);
 void storeLoraSeen(DiagStore& s, uint32_t epoch, bool foreign, bool ours);   // what one capture found on the channel

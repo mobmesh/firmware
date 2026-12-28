@@ -21,7 +21,8 @@ struct Prefs {
   uint8_t wifi_on_battery;  // 1 = keep the saved Wi-Fi network joined in battery mode
   uint8_t tx_valid;         // 1 = tx_power was set by a host; otherwise the board default applies
   uint8_t light_mode;       // LightMode; 0 (quiet) in files written before 0.2.17
-  uint8_t reserved[47];     // second network settings go here
+  uint8_t reserved[46];     // second network settings go here
+  uint8_t agc_guard;        // SetAgcGuard: 0 follows the firmware default (zero in files written before 0.2.49), 1 b5, 2 a3
   uint8_t loc_set;          // 1 = a location is stored below; 0 (files written before 0.2.32) = unset
   uint8_t loc_lat_e6[4];    // latitude in degrees x 1e6, i32 little-endian
   uint8_t loc_lon_e6[4];    // longitude in degrees x 1e6, i32 little-endian

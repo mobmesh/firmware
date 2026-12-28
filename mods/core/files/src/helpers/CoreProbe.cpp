@@ -219,6 +219,7 @@ uint32_t coreSleepDeadlineMs() {
 }
 
 void coreLoop() {
+  coreAgcGuardPoll();
   if (!pending.active) return;
   if (millis() - pending.sent_ms >= pending.timeout_ms) finish(false, nullptr, 0, 0);
 }

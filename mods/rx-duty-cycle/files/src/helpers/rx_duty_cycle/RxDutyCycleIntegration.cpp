@@ -65,15 +65,12 @@ public:
   }
 
   // Every duty-cycle sleep is a warm sleep: registers off the retention list come back at their defaults.
-  // The AGC lock-up guard (0x08B5 bit 0) is one of them, so it joins the RX gain register (0x08AC) on the list.
+  // The selected AGC lock-up guard's register (0x08B5 or 0x08A3) is one of them, so it joins the RX gain register (0x08AC) on the list.
   void keepThroughSleep() {
 #if defined(SX126X_REGISTER_PATCH) && SX126X_REGISTER_PATCH
-    uint8_t guard = 0;
-    if (r->readRegister(0x08B5, &guard, 1) == RADIOLIB_ERR_NONE && !(guard & 0x01)) {
-      guard |= 0x01;
-      r->writeRegister(0x08B5, &guard, 1);
-    }
-    const uint8_t keep[] = {0x02, 0x08, 0xAC, 0x08, 0xB5};
+    coreAgcGuardApply();
+    const uint16_t reg = coreAgcGuardRegister();
+    const uint8_t keep[] = {0x02, 0x08, 0xAC, (uint8_t)(reg >> 8), (uint8_t)reg};
     r->writeRegister(RADIOLIB_SX126X_REG_RX_GAIN_RETENTION_0, keep, sizeof(keep));
 #endif
   }

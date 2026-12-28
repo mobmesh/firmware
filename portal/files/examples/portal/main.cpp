@@ -868,6 +868,24 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
       ok();
       return true;
     }
+    case portal::CMD_SET_AGC_GUARD: {
+      if (!coreAgcGuardAvailable()) { fail(portal::ERR_UNSUPPORTED); return true; }
+      uint8_t value = 0;
+      uint8_t e = portal::agcGuardSetParse(data, len, &value);
+      if (e) { fail(e); return true; }
+      prefs.agc_guard = value;   // 0 stores no choice, so a later firmware default reaches this portal
+      if (!portal::prefsSave(prefs)) { fail(portal::ERR_INVALID_PARAM); return true; }
+      coreAgcGuardSelect(value);
+      coreAgcGuardPoll();   // at once when the radio is awake and idle, else on a later pass
+      ok();
+      return true;
+    }
+    case portal::CMD_GET_AGC_GUARD: {
+      if (!coreAgcGuardAvailable()) { fail(portal::ERR_UNSUPPORTED); return true; }
+      const uint8_t out[2] = { coreAgcGuardStored(), (uint8_t)coreAgcGuardSelected() };
+      answer(sub, out, 2);
+      return true;
+    }
     case portal::CMD_GET_RXDC: {
       if (!portalRxdcAvailable()) { fail(portal::ERR_UNSUPPORTED); return true; }
       portal::RxdcStatus st;
@@ -1230,6 +1248,7 @@ void setup() {
   portalSensorsBegin(sensors);
 
   portal::prefsLoad(prefs);
+  coreAgcGuardSelect(prefs.agc_guard);
   portalRxdcConfigure(prefs.rxdc_mode, prefs.rxdc_flags);
   // Radio and TX power each come from the host's saved value, else the board default (a zero-filled field is never used).
   RadioConfig rc = { (uint32_t)(PORTAL_DEFAULT_FREQ * 1000000.0f + 0.5f), (uint32_t)(LORA_BW * 1000.0f + 0.5f),
@@ -1240,6 +1259,7 @@ void setup() {
   if (prefs.tx_valid) rc.tx_power = prefs.tx_power;
   noteMainRadio(rc.freq_hz / 1000000.0f, rc.bw_hz / 1000.0f, rc.sf, rc.cr);
   radio_driver.setParams(rc.freq_hz / 1000000.0f, rc.bw_hz / 1000.0f, rc.sf, rc.cr);
+  portalAgcGuardApply();   // the saved guard, with the radio in standby after the retune
   radio_driver.setTxPower(rc.tx_power);
   ModBindings bindings = {};
   bindings.prefs = &node_prefs;

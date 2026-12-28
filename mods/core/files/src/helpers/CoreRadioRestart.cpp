@@ -102,6 +102,7 @@ void modRadioRestartPoll(bool requested) {
 }
 
 void modRadioToIdle() {
+  coreAgcGuardApply();   // the reset slept the chip: the selected guard again, SPI outside the critical section
   CoreIrqLock lock;
   modRadioRxToIdle();
 }

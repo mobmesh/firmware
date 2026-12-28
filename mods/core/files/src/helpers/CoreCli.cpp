@@ -16,6 +16,7 @@ bool coreHandleCli(const ModCliContext& context, char* command, char* reply) {
   if (coreQueryCli(context, command, reply)) return true;
   if (coreProbeCli(context, command, reply)) return true;
   if (coreTzCli(command, reply)) return true;
+  if (coreAgcGuardCli(command, reply)) return true;
   if (coreUlpCli(command, reply)) return true;
   if (coreSleepStatsCli(command, reply)) return true;
   if (coreRestartCli(command, reply)) return true;

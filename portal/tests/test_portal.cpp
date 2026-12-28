@@ -832,6 +832,19 @@ static void testRxdc() {
   memset(&p, 0, sizeof(p));
   CHECK(rxdcModeFromPrefs(p.rxdc_mode) == RXDC_AUTO);
   CHECK(!(p.rxdc_flags & RXDC_FLAG_FEM_OFF) && !(p.rxdc_flags & RXDC_FLAG_TIMEOUT_ON));
+
+  // AGC guard: the last reserved byte, zero (follow the firmware default) in older files; set locked like SetRadio, get open.
+  CHECK(offsetof(Prefs, agc_guard) == 100 && offsetof(Prefs, loc_set) == 101 && p.agc_guard == 0);
+  CHECK(commandPolicy(CMD_SET_AGC_GUARD, false, false) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_SET_AGC_GUARD, true, false) == POLICY_LOCKED);
+  CHECK(commandPolicy(CMD_SET_AGC_GUARD, true, true) == POLICY_PORTAL);
+  CHECK(commandPolicy(CMD_GET_AGC_GUARD, true, false) == POLICY_PORTAL);
+  uint8_t guard = 9;
+  const uint8_t g0[] = {0}, g2[] = {2}, g3[] = {3}, g11[] = {1, 1};
+  CHECK(agcGuardSetParse(g0, 1, &guard) == 0 && guard == 0);   // back to the default
+  CHECK(agcGuardSetParse(g2, 1, &guard) == 0 && guard == 2);
+  CHECK(agcGuardSetParse(g3, 1, &guard) == ERR_INVALID_PARAM && guard == 2);
+  CHECK(agcGuardSetParse(g11, 2, &guard) == ERR_INVALID_LENGTH && agcGuardSetParse(nullptr, 0, &guard) == ERR_INVALID_LENGTH);
 }
 
 static void testBleTiming() {
@@ -1300,36 +1313,36 @@ static void testAgcWatch() {
   CHECK(!w.due(1000 + AGC_CHECK_EVERY_MS, false));             // never on a pass where the radio is not ready
   CHECK(w.due(1000 + AGC_CHECK_EVERY_MS + 5000, true));        // a late ready pass still checks
   uint32_t t = 1000 + AGC_CHECK_EVERY_MS + 5000;
-  CHECK(w.read(t, 0x01, calm) == AGC_NONE);
+  CHECK(w.read(t, true, calm) == AGC_NONE);
   CHECK(!w.due(t + AGC_CHECK_EVERY_MS - 1, true) && w.due(t + AGC_CHECK_EVERY_MS, true));   // once a minute at most
   CHECK(agcBusyState(busy) && !agcBusyState(half) && !agcBusyState(calm));
 
   // guard off: re-applied and counted, no reset
   t += AGC_CHECK_EVERY_MS;
-  CHECK(w.read(t, 0x00, calm) == AGC_FIX_GUARD && w.guard_fixes == 1 && w.locks == 0);
-  CHECK(w.read(t, 0xFE, calm) == AGC_FIX_GUARD && w.guard_fixes == 2);   // other bits kept by the caller's read-modify-write
+  CHECK(w.read(t, false, calm) == AGC_FIX_GUARD && w.guard_fixes == 1 && w.locks == 0);
+  CHECK(w.read(t, false, calm) == AGC_FIX_GUARD && w.guard_fixes == 2);   // each off read counts, whichever guard is selected
 
   // busy once, then calm: a strong signal on air, never a reset
   t += AGC_CHECK_EVERY_MS;
-  CHECK(w.read(t, 0x01, busy) == AGC_NONE);
+  CHECK(w.read(t, true, busy) == AGC_NONE);
   CHECK(!w.due(t + AGC_CONFIRM_MS - 1, true) && w.due(t + AGC_CONFIRM_MS, true));   // re-read soon
-  CHECK(w.read(t + AGC_CONFIRM_MS, 0x01, calm) == AGC_NONE && w.locks == 0);
+  CHECK(w.read(t + AGC_CONFIRM_MS, true, calm) == AGC_NONE && w.locks == 0);
   CHECK(!w.due(t + AGC_CONFIRM_MS + 1, true));                 // back to the minute clock
 
   // busy twice: one reset; refused (packet arriving) retries shortly; done counts one lock
   t += AGC_CHECK_EVERY_MS;
-  CHECK(w.read(t, 0x01, busy) == AGC_NONE);
+  CHECK(w.read(t, true, busy) == AGC_NONE);
   t += AGC_CONFIRM_MS;
-  CHECK(w.read(t, 0x01, busy) == AGC_RESET);
+  CHECK(w.read(t, true, busy) == AGC_RESET);
   w.resetDone(t, false);
   CHECK(w.locks == 0 && !w.due(t + AGC_RETRY_MS - 1, true) && w.due(t + AGC_RETRY_MS, true));
   t += AGC_RETRY_MS;
-  CHECK(w.read(t, 0x00, busy) == (AGC_RESET | AGC_FIX_GUARD));
+  CHECK(w.read(t, false, busy) == (AGC_RESET | AGC_FIX_GUARD));
   w.resetDone(t, true);
   CHECK(w.locks == 1 && !w.due(t + AGC_CHECK_EVERY_MS - 1, true) && w.due(t + AGC_CHECK_EVERY_MS, true));
   // after a reset the next busy read starts a fresh confirmation
   t += AGC_CHECK_EVERY_MS;
-  CHECK(w.read(t, 0x01, busy) == AGC_NONE && w.locks == 1);
+  CHECK(w.read(t, true, busy) == AGC_NONE && w.locks == 1);
 
   // fuzz: over random reads a reset only ever follows two busy reads in a row, and checks never come closer than the retry
   AgcWatch f;

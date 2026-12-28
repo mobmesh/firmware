@@ -15,7 +15,7 @@ inline bool agcBusyState(const uint8_t state[2]) { return state[0] == 0x08 && st
 
 class AgcWatch {
 public:
-  // Called every pass; ready = awake, in continuous receive, not sending, no scan. True when this pass should read 0x08B5 and 0x08BF.
+  // Called every pass; ready = awake, in continuous receive, not sending, no scan. True when this pass should read the guard registers and 0x08BF.
   bool due(uint32_t now_ms, bool ready) {
     if (!_started) {
       _started = true;
@@ -25,9 +25,9 @@ public:
     return ready && (int32_t)(now_ms - _next_ms) >= 0;
   }
 
-  // The registers as read: AGC_FIX_GUARD when bit 0 of 0x08B5 is off, AGC_RESET when the busy state lasted from one read to the next.
-  uint8_t read(uint32_t now_ms, uint8_t guard, const uint8_t state[2]) {
-    uint8_t act = (guard & 0x01) ? AGC_NONE : AGC_FIX_GUARD;
+  // The registers as read: AGC_FIX_GUARD when the selected guard is off, AGC_RESET when the busy state lasted from one read to the next.
+  uint8_t read(uint32_t now_ms, bool guard_on, const uint8_t state[2]) {
+    uint8_t act = guard_on ? AGC_NONE : AGC_FIX_GUARD;
     if (act) guard_fixes++;
     if (!agcBusyState(state)) {
       _confirming = false;

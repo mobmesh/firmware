@@ -212,15 +212,21 @@ void storeLoraSeen(DiagStore& s, uint32_t epoch, bool foreign, bool ours) {
   h.lora |= (foreign ? 1 : 0) | (ours ? 2 : 0);
 }
 
-void storeGuardOff(DiagStore& s, uint32_t epoch, uint8_t before, uint8_t after) {
+void storeGuardOff(DiagStore& s, uint32_t epoch, uint8_t before, uint8_t after, bool a3, bool restored) {
   if (s.guard.off < 0xFFFF) s.guard.off++;
   s.guard.last_off = epoch;
   s.guard.off_before = before;
   s.guard.off_after = after;
+  s.guard.off_a3 = a3 ? 1 : 0;
+  s.guard.off_restored = restored ? 1 : 0;
   uint32_t hour = epoch / 3600;
   if (hour == 0) return;
   StoreHour& h = storeHourSlot(s, hour);
   if (h.guard_off < 0xFF) h.guard_off++;
+}
+
+bool storeGuardRestored(const StoreGuard& g) {
+  return g.off_restored || (!g.off_a3 && (g.off_after & 1));
 }
 
 StoreDay storeDay(const DiagStore& s, uint32_t day) {

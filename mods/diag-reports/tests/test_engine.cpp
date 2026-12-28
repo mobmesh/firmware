@@ -314,6 +314,31 @@ int main() {
   HAS("Guard    \U0001F534 Off, not restored");
   HAS("guard off, not restored");
   HAS("See: reboot");
+  HAS_NOT("(a3)");   // default-guard lines unchanged
+  HAS_NOT("(b5)");
+  // The same with a3 selected: judged by the caller against 0x08A3, the line marked a3, the cause the same.
+  rig.healthy();
+  storeGuardOff(rig.store, (NOW - 1) * 3600, 0x20, 0x20, true, false);
+  rig.in.guard_on = false;
+  rig.in.guard_a3 = true;
+  rig.in.guard_not_default = true;
+  rig.run();
+  CAUSE_IS(CAUSE_GUARD_OFF);
+  HAS("Guard    \U0001F534 Off, not restored (a3)");
+  rig.healthy();
+  rig.in.guard_a3 = true;
+  rig.in.guard_not_default = true;
+  rig.run();
+  HAS("Guard    \U0001F7E2 No Freezes (a3)");
+  // The default guard selected (either one) leaves the line bare; b5 off the default is named.
+  rig.healthy();
+  rig.in.guard_a3 = true;
+  rig.run();
+  HAS_NOT("(a3)");
+  rig.healthy();
+  rig.in.guard_not_default = true;
+  rig.run();
+  HAS("Guard    \U0001F7E2 No Freezes (b5)");
   // A board whose build never sets the guard bit: off and past off counts are its normal state, not a fault.
   rig.healthy();
   storeGuardOff(rig.store, (NOW - 1) * 3600, 0x04, 0x04);

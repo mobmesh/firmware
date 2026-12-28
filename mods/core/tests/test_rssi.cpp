@@ -39,6 +39,7 @@ void    modRadioRxMarkReady() { wstate |= MOD_RXS_INT_READY; }
 bool    modRadioRawPacketWaiting() { return dio1; }
 uint16_t modRadioRawIrqFlags() { return 0x0002; }
 void    modRadioResetAgc() {}
+bool    coreAgcGuardApply() { return false; }
 // rx-duty-cycle's event mapping as the loop task, which is also the radio task, sees it.
 int16_t modRxMode(ModRxEvent e, PhysicalLayer*) {
   switch (e) {
