@@ -165,7 +165,7 @@ int main() {
   CHECK(!coreAgcGuardApply() && writes == 0);
   regs_fail = false;
 
-  // Commands not ours pass through.
+  // Commands for other mods pass through.
   char other_cmd[] = "get radio.agc.guardx", reply[32] = {};
   CHECK(!coreAgcGuardCli(other_cmd, reply));
 #else
