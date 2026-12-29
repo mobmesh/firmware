@@ -164,7 +164,9 @@ void     modRadioRawCounters(uint32_t* recv, uint32_t* errors) {
 }
 
 #if defined(USE_SX1262) || defined(USE_SX1268)
+#include <helpers/CoreAirtime.h>
 extern RADIO_CLASS radio;
+uint32_t modRadioRawAirtimeUs(int len)      { return coreSx126xAirtimeUs(radio, (size_t)len); }
 
 #if defined(ESP32) || defined(NRF52_PLATFORM)
 bool     modRadioRawChannelsAvailable()     { return true; }
@@ -314,7 +316,9 @@ void  modRadioResetAgc()                { radio_driver.resetAGC(); }
 bool  modRadioRegRead(uint16_t addr, uint8_t* out, size_t len) { return radio.readRegister(addr, out, len) == RADIOLIB_ERR_NONE; }
 bool  modRadioRegWrite(uint16_t addr, uint8_t value) { return radio.writeRegister(addr, &value, 1) == RADIOLIB_ERR_NONE; }
 #elif defined(USE_LR1110)
+#include <helpers/CoreAirtime.h>
 extern RADIO_CLASS radio;
+uint32_t modRadioRawAirtimeUs(int len)      { return coreAirtimeChecked(radio.getTimeOnAir((size_t)len)); }
 // LR1110 two-channel primitives: the SX126x retune in LR11x0 commands, RX to RX without RadioLib's full receive setup.
 #define MOD_LR_STANDBY_XOSC 0x01   // RadioLib 7.8.1 defines RADIOLIB_LR11X0_STANDBY_XOSC as 0x00, which is RC standby and stops the TCXO
 // LRxxxx keeps its cached LoRa settings protected even under RADIOLIB_GODMODE; member pointers named through a subclass reach them.
@@ -404,6 +408,13 @@ bool     modRadioRawPacketWaiting()         { return digitalRead(P_LORA_DIO_1) =
 bool     modRadioRawIsReceiving()           { return radio.isReceiving(); }
 bool     modRadioInRecvMode()               { return radio_driver.isInRecvMode(); }
 #else
+#if defined(RADIO_CLASS)
+#include <helpers/CoreAirtime.h>
+extern RADIO_CLASS radio;
+uint32_t modRadioRawAirtimeUs(int len)      { return coreAirtimeChecked(radio.getTimeOnAir((size_t)len)); }
+#else
+uint32_t modRadioRawAirtimeUs(int)          { return 0; }
+#endif
 bool  modRadioScanAvailable()          { return false; }
 void  modRadioIdle()                    { }
 void  modRadioSetScanBandwidth(float)   { }

@@ -1398,7 +1398,8 @@ void loop() {
 
   SECTION(SEC_RX,
     scanLoop();
-    if (!scan.active && !modem->isActuallyTransmitting() && !modem->isHostOutputBackedUp() && !mux.backedUp()) pollRadioRx());
+    if (!scan.active && !modem->isActuallyTransmitting() && !modem->isHostOutputBackedUp() && !mux.backedUp()) pollRadioRx();
+    else if (!scan.active && !modem->isActuallyTransmitting() && radio_driver.rxState() == MOD_RXS_IDLE) radio_driver.rxStart());   // a host backlog holds reads, not receive: re-arm an idle radio with nothing waiting
 
   SECTION(SEC_BOARD, board.loop(); battLoop());
   SECTION(SEC_BUFFER, if (!modem->isTxBusy()) portal::bufferLoop());

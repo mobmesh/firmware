@@ -1,6 +1,6 @@
 """Shim's radio-path contract from the 2026-12 repeater audit, checked in the patch text since CI has no upstream tree.
 
-The FEM kept on the PA mid-send, and a wrap-safe first sleep.
+The FEM kept on the PA mid-send, no SPI to an armed duty cycle, and a wrap-safe first sleep.
 """
 import re
 import unittest
@@ -46,6 +46,21 @@ class ShimRadioContractTestCase(unittest.TestCase):
         body = re.search(r"void modFemLnaSet\(bool on\) \{\{\n(.*?)\}\}", GENERATOR.read_text(), re.S)
         self.assertIsNotNone(body)
         self.assertIn("if (!modRadioTransmitting()) board.loRaFEMControl.setRxModeEnable();", body.group(1))
+
+    def test_no_spi_reaches_an_armed_duty_cycle(self):
+        wrappers = self.added("src/helpers/radiolib/RadioLibWrappers.cpp")
+        self.assertIn("return modRadioRawAirtimeUs(len_bytes) / 1000;", wrappers)
+        self.assertIn("return _radio->getTimeOnAir(len_bytes) / 1000;", "\n".join(self.hunks["src/helpers/radiolib/RadioLibWrappers.cpp"][1]))
+        self.assertIn("if (modRxQuiesce(_radio)) rxToIdle();", wrappers)
+        sx1262 = self.added("src/helpers/radiolib/CustomSX1262Wrapper.h")
+        self.assertIn("    modRxQuiesce(_radio);", sx1262)
+        self.assertIn("if (modRxQuiesce(_radio)) rxToIdle();", sx1262)
+        self.assertNotIn("MOD_RX_ARMED", wrappers + sx1262)
+        sx126x = re.search(r"#if defined\(USE_SX1262\) \|\| defined\(USE_SX1268\)\n(.*?)\n#elif defined\(USE_LR1110\)",
+                           GENERATOR.read_text(), re.S)
+        self.assertIsNotNone(sx126x)
+        self.assertIn("return coreSx126xAirtimeUs(radio, (size_t)len);", sx126x.group(1))
+        self.assertNotIn("getTimeOnAir", sx126x.group(1))
 
     def test_first_sleep_gate_is_latched(self):
         text = self.added("examples/simple_repeater/main.cpp")

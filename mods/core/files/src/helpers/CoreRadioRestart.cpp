@@ -89,6 +89,13 @@ bool modRadioRxDone() {
   return true;
 }
 
+// Before SPI that would reach a duty-cycling chip: the cycle stops with the chip awake in standby; true when one was armed.
+bool modRxQuiesce(PhysicalLayer* radio) {
+  if (!modRxMode(MOD_RX_ARMED, radio)) return false;
+  modRxMode(MOD_RX_STOP, radio);
+  return true;
+}
+
 // A send is on air from startSendRaw until the dispatcher sees it finish; the FEM and the receiver stay off it.
 bool modRadioTransmitting() {
   return (modRadioRxState() & ~MOD_RXS_INT_READY) == MOD_RXS_TX_WAIT;

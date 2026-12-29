@@ -94,6 +94,7 @@ void modRadioRxObserve(ModRxEvent event);   // core sees every event first, owne
 bool modDirectResend(const mesh::Packet* packet);
 bool modDirectReply(const uint8_t* data, size_t len, uint32_t delay_millis);
 uint32_t modAirtimeFor(int len);
+uint32_t modRadioRawAirtimeUs(int len);   // airtime in microseconds: SX126x from its cached LoRa settings (no SPI), other radios from RadioLib
 
 // Every mod CLI command, dispatched from MyMesh before upstream's own chain runs. Version
 // and build date are passed because only the call site can see the example's macros.
@@ -148,6 +149,7 @@ void    modRadioToIdle();                  // core: resetAGC's state change, ato
 void    modRadioRestartPoll(bool requested);   // core: the wrapper loop's guarded restart; requested is MOD_RX_RESTART; a packet finishing in the sub-ms claim-to-startReceive window is lost, as upstream's restart loses it
 bool    modRadioRxDone();                  // core: the wrapper's read gate; false when the wake had no RX done (a timeout or header error), true wherever the owner sets no gate
 bool    modRadioRxBusy();                  // core: a received packet is unread (flag set, or listening with DIO1 high); isReceiving() reports it before any scan
+bool    modRxQuiesce(PhysicalLayer* radio);   // core: stops an armed rx duty cycle before SPI; true when it stopped one
 bool    modRadioTransmitting();            // core: a send is on air (startSendRaw until the dispatcher sees it finish); the FEM stays on the PA meanwhile
 // SX126x registers, for core's AGC lock-up guard; false elsewhere.
 bool  modRadioRegRead(uint16_t addr, uint8_t* out, size_t len);

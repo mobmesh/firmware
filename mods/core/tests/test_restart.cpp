@@ -23,7 +23,13 @@ bool    modRadioRawPacketWaiting() { dio1_reads++; return dio1; }
 static bool gate_on;
 static uint16_t irq_flags;
 static int irq_reads;
-int16_t modRxMode(ModRxEvent event, PhysicalLayer*) { return event == MOD_RX_DONE_GATE && gate_on ? 1 : 0; }
+static bool rxdc_armed;
+static int rxdc_stops;
+int16_t modRxMode(ModRxEvent event, PhysicalLayer*) {
+  if (event == MOD_RX_ARMED) return rxdc_armed ? 1 : 0;
+  if (event == MOD_RX_STOP) { rxdc_stops++; rxdc_armed = false; return 0; }
+  return event == MOD_RX_DONE_GATE && gate_on ? 1 : 0;
+}
 uint16_t modRadioRawIrqFlags() { irq_reads++; return irq_flags; }
 static int resets, guard_applies, guard_applies_masked;
 bool coreAgcGuardApply() { guard_applies++; if (arduino_irq_masked) guard_applies_masked++; return false; }   // core's guard: SPI, so never inside the critical section
@@ -219,6 +225,16 @@ int main() {
   CHECK(missed() + recals() + rxto() > 0);   // earlier cases counted something, so the clear below is seen
   CHECK(!coreRestartCli((char*)"clear stats", reply));   // falls through so upstream clears its own
   CHECK(missed() == 0 && recals() == 0 && rxto() == 0);
+
+  // Quiesce: an armed cycle is stopped once and reported; with none armed nothing is sent.
+  rxdc_armed = false; rxdc_stops = 0;
+  CHECK(!modRxQuiesce(nullptr));
+  CHECK(rxdc_stops == 0);
+  rxdc_armed = true;
+  CHECK(modRxQuiesce(nullptr));
+  CHECK(rxdc_stops == 1 && !rxdc_armed);
+  CHECK(!modRxQuiesce(nullptr));
+  CHECK(rxdc_stops == 1);
 
   if (failures) { printf("%d failed\n", failures); return 1; }
   printf("ok\n");

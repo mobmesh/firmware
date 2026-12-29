@@ -740,7 +740,7 @@ index bc93de75..61e1ab3a 100644
      ((CustomSTM32WLx *)_radio)->setSpreadingFactor(sf);
      ((CustomSTM32WLx *)_radio)->setBandwidth(bw);
 diff --git a/src/helpers/radiolib/CustomSX1262Wrapper.h b/src/helpers/radiolib/CustomSX1262Wrapper.h
-index cf393200..f4eea965 100644
+index cf393200..75e38365 100644
 --- a/src/helpers/radiolib/CustomSX1262Wrapper.h
 +++ b/src/helpers/radiolib/CustomSX1262Wrapper.h
 @@ -3,6 +3,7 @@
@@ -777,6 +777,20 @@ index cf393200..f4eea965 100644
  
    float packetScore(float snr, int packet_len) override {
      int sf = ((CustomSX1262 *)_radio)->spreadingFactor;
+@@ -43,11 +47,13 @@ public:
+   }
+   uint8_t getSpreadingFactor() const override { return ((CustomSX1262 *)_radio)->spreadingFactor; }
+   virtual void powerOff() override {
++    modRxQuiesce(_radio);   // the sleep command reaches an awake chip
+     ((CustomSX1262 *)_radio)->sleep(false);
+   }
+ 
+   bool supportsRxBoostedGain() const override { return true; }
+   bool setRxBoostedGainMode(bool en) override {
++    if (modRxQuiesce(_radio)) rxToIdle();   // no SPI to a duty-cycling chip; the next recvRaw() re-arms
+     return ((CustomSX1262 *)_radio)->setRxBoostedGainMode(en) == RADIOLIB_ERR_NONE;
+   }
+   bool getRxBoostedGainMode() const override {
 diff --git a/src/helpers/radiolib/CustomSX1268Wrapper.h b/src/helpers/radiolib/CustomSX1268Wrapper.h
 index ba1a635e..47cbff62 100644
 --- a/src/helpers/radiolib/CustomSX1268Wrapper.h
@@ -802,7 +816,7 @@ index 9d75ce12..f748a622 100644
      ((CustomSX1276 *)_radio)->setSpreadingFactor(sf);
      ((CustomSX1276 *)_radio)->setBandwidth(bw);
 diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
-index 0faeebac..6f86e0c0 100644
+index 0faeebac..12d483c1 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.cpp
 +++ b/src/helpers/radiolib/RadioLibWrappers.cpp
 @@ -1,6 +1,7 @@
@@ -813,7 +827,12 @@ index 0faeebac..6f86e0c0 100644
  
  #define STATE_IDLE       0
  #define STATE_RX         1
-@@ -55,6 +56,7 @@ void RadioLibWrapper::setTxPower(int8_t dbm) {
+@@ -51,10 +52,12 @@ void RadioLibWrapper::setTxPower(int8_t dbm) {
+ #if defined(USE_LR2021)
+   idle();
+ #endif
++  if (modRxQuiesce(_radio)) rxToIdle();   // no SPI to a duty-cycling chip; the next recvRaw() re-arms
+   _radio->setOutputPower(dbm);
  }
  
  void RadioLibWrapper::idle() {
@@ -821,7 +840,7 @@ index 0faeebac..6f86e0c0 100644
    _radio->standby();
    state = STATE_IDLE;   // need another startReceive()
  }
-@@ -72,11 +74,13 @@ void RadioLibWrapper::doResetAGC() {
+@@ -72,11 +75,13 @@ void RadioLibWrapper::doResetAGC() {
  }
  
  void RadioLibWrapper::resetAGC() {
@@ -837,7 +856,7 @@ index 0faeebac..6f86e0c0 100644
  
    // Reset noise floor sampling so it reconverges from scratch.
    // Without this, a stuck _noise_floor of -120 makes the sampling threshold
-@@ -88,7 +92,13 @@ void RadioLibWrapper::resetAGC() {
+@@ -88,7 +93,13 @@ void RadioLibWrapper::resetAGC() {
  }
  
  void RadioLibWrapper::loop() {
@@ -852,7 +871,7 @@ index 0faeebac..6f86e0c0 100644
      if (!isReceivingPacket()) {
        int rssi = getCurrentRSSI();
        if (rssi < _noise_floor + SAMPLING_THRESHOLD) {  // only consider samples below current floor + sampling THRESHOLD
-@@ -102,6 +112,7 @@ void RadioLibWrapper::loop() {
+@@ -102,6 +113,7 @@ void RadioLibWrapper::loop() {
        _noise_floor = -120;    // clamp to lower bound of -120dBi
      }
      _floor_sample_sum = 0;
@@ -860,7 +879,7 @@ index 0faeebac..6f86e0c0 100644
  
      #ifdef MESH_DEBUG_NOISE_FLOOR
      MESH_DEBUG_PRINTLN("RadioLibWrapper: noise_floor = %d", (int)_noise_floor);
-@@ -109,11 +120,20 @@ void RadioLibWrapper::loop() {
+@@ -109,11 +121,20 @@ void RadioLibWrapper::loop() {
    }
  }
  
@@ -882,7 +901,7 @@ index 0faeebac..6f86e0c0 100644
    if (err == RADIOLIB_ERR_NONE) {
      state = STATE_RX;
    } else {
-@@ -128,7 +148,7 @@ bool RadioLibWrapper::isInRecvMode() const {
+@@ -128,7 +149,7 @@ bool RadioLibWrapper::isInRecvMode() const {
  int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
    int len = 0;
    if (state & STATE_INT_READY) {
@@ -891,7 +910,7 @@ index 0faeebac..6f86e0c0 100644
      if (len > 0) {
        if (len > sz) { len = sz; }
        int err = _radio->readData(bytes, len);
-@@ -142,6 +162,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -142,6 +163,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
        } else {
        //  Serial.print("  readData() -> "); Serial.println(len);
          n_recv++;
@@ -899,7 +918,7 @@ index 0faeebac..6f86e0c0 100644
        }
      }
      #if defined(USE_LR2021)
-@@ -152,7 +173,8 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -152,7 +174,8 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
    }
  
    if (state != STATE_RX) {
@@ -909,7 +928,13 @@ index 0faeebac..6f86e0c0 100644
      if (err == RADIOLIB_ERR_NONE) {
        state = STATE_RX;
      } else {
-@@ -168,6 +190,7 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
+@@ -163,11 +186,12 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+ }
+ 
+ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
+-  return _radio->getTimeOnAir(len_bytes) / 1000;
++  return modRadioRawAirtimeUs(len_bytes) / 1000;
+ }
  
  bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
    _board->onBeforeTransmit();
@@ -917,7 +942,7 @@ index 0faeebac..6f86e0c0 100644
    int err = _radio->startTransmit((uint8_t *) bytes, len);
    if (err == RADIOLIB_ERR_NONE) {
      state = STATE_TX_WAIT;
-@@ -195,12 +218,13 @@ void RadioLibWrapper::onSendFinished() {
+@@ -195,12 +219,13 @@ void RadioLibWrapper::onSendFinished() {
  }
  
  int16_t RadioLibWrapper::performChannelScan() {
@@ -932,7 +957,7 @@ index 0faeebac..6f86e0c0 100644
  
    // cad: hardware channel activity detection
    if (_cad_enabled) {
-@@ -217,10 +241,10 @@ bool RadioLibWrapper::isChannelActive() {
+@@ -217,10 +242,10 @@ bool RadioLibWrapper::isChannelActive() {
  }
  
  float RadioLibWrapper::getLastRSSI() const {
