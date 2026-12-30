@@ -109,8 +109,7 @@
         "media-mesh"
       ],
       "build_flags_append": [
-        "-UDISPLAY_CLASS",
-        "-DRXDC_DEFAULT_AUTO=0"
+        "-UDISPLAY_CLASS"
       ],
       "qemu_boot_check": true,
       "capabilities": {
@@ -185,9 +184,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -261,9 +258,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -338,8 +333,7 @@
         "media-mesh"
       ],
       "build_flags_append": [
-        "-UDISPLAY_CLASS",
-        "-DRXDC_DEFAULT_AUTO=0"
+        "-UDISPLAY_CLASS"
       ],
       "qemu_boot_check": true,
       "capabilities": {
@@ -414,9 +408,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -490,9 +482,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -566,9 +556,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -642,9 +630,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "available",
@@ -789,9 +775,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -829,9 +813,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -869,9 +851,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -909,9 +889,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -949,9 +927,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -989,9 +965,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -1029,9 +1003,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",
@@ -1069,9 +1041,7 @@
         "rx-duty-cycle",
         "media-mesh"
       ],
-      "build_flags_append": [
-        "-DRXDC_DEFAULT_AUTO=0"
-      ],
+      "build_flags_append": [],
       "qemu_boot_check": true,
       "capabilities": {
         "wifi_station": "absent",

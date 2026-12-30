@@ -47,8 +47,7 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, power-guard, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-UDISPLAY_CLASS", "-DRXDC_DEFAULT_AUTO=0"]
+    build_flags_append: ["-UDISPLAY_CLASS"]
 
   - board: heltec_v4_r8
     role: room_server
@@ -63,8 +62,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: xiao_c3
     role: room_server
@@ -82,8 +79,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: grumpy_node
     role: room_server
@@ -99,8 +94,7 @@ targets:
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # Headless, as heltec_v4.
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-UDISPLAY_CLASS", "-DRXDC_DEFAULT_AUTO=0"]
+    build_flags_append: ["-UDISPLAY_CLASS"]
 
   - board: heltec_v3
     role: room_server
@@ -115,8 +109,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: xiao_s3_wio
     role: room_server
@@ -131,8 +123,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: rak3112
     role: room_server
@@ -147,8 +137,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: ebyte_eora_s3
     role: room_server
@@ -163,8 +151,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: station_g3_esp32
     role: room_server
@@ -194,16 +180,12 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: rak4631
     role: repeater
     build_env: RAK_4631_repeater
     vendor_flasher_assets: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: rak3401
     role: repeater
@@ -211,8 +193,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   # Headless: upstream's without-display repeater build.
   - board: heltec_t114
@@ -221,8 +201,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: sensecap_solar
     role: repeater
@@ -230,8 +208,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: xiao_nrf52
     role: repeater
@@ -239,8 +215,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: heltec_mesh_solar
     role: repeater
@@ -248,8 +222,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: heltec_tower_v2
     role: repeater
@@ -257,8 +229,6 @@ targets:
     vendor_flasher_assets: true
     beta: true
     mods: [timing-safety, try-settings, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
-    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
-    build_flags_append: ["-DRXDC_DEFAULT_AUTO=0"]
 
   - board: heltec_t096
     role: repeater
