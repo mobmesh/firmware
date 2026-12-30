@@ -870,7 +870,7 @@ static bool portalCommand(uint8_t sub, const uint8_t* data, uint16_t len) {
     case portal::CMD_SET_RXDC: {
       if (!portalRxdcAvailable()) { fail(portal::ERR_UNSUPPORTED); return true; }
       uint8_t mode = prefs.rxdc_mode, flags = prefs.rxdc_flags;
-      uint8_t e = portal::rxdcSetParse(data, len, &mode, &flags);
+      uint8_t e = portal::rxdcSetParse(data, len, &mode, &flags, portalRxdcFlagsKnown());   // LR11x0: no false-preamble timeout
       if (e) { fail(e); return true; }
       prefs.rxdc_mode = mode;
       prefs.rxdc_flags = flags;
@@ -1244,6 +1244,28 @@ static void idle() {
 #endif
 }
 
+// Radio and TX power each come from the host's saved value, else the board default (a zero-filled field is never used).
+static RadioConfig savedRadioConfig() {
+  RadioConfig rc = { (uint32_t)(PORTAL_DEFAULT_FREQ * 1000000.0f + 0.5f), (uint32_t)(LORA_BW * 1000.0f + 0.5f),
+                     (uint8_t)LORA_SF, (uint8_t)LORA_CR, (uint8_t)LORA_TX_POWER };
+  if (prefs.radio_valid && prefs.freq_hz != 0 && prefs.bw_hz != 0) {
+    rc.freq_hz = prefs.freq_hz; rc.bw_hz = prefs.bw_hz; rc.sf = prefs.sf; rc.cr = prefs.cr;
+  }
+  if (prefs.tx_valid) rc.tx_power = prefs.tx_power;
+  return rc;
+}
+
+// Stuck BUSY after a duty-cycle stop (LR1110): the board's radio_init resets the chip through RESET, then setup's radio settings go back on.
+static void radioRecover() {
+  const bool boosted = radio_driver.getRxBoostedGainMode();
+  radio_init();
+  const RadioConfig rc = savedRadioConfig();
+  radio_driver.setParams(rc.freq_hz / 1000000.0f, rc.bw_hz / 1000.0f, rc.sf, rc.cr);
+  portalAgcGuardApply();
+  radio_driver.setTxPower(rc.tx_power);
+  if (radio_driver.supportsRxBoostedGain()) radio_driver.setRxBoostedGainMode(boosted);
+}
+
 void setup() {
 #if defined(ESP32)
   // No one reads the UART console, and a first log line while the heap is spent aborts creating its lock.
@@ -1261,13 +1283,7 @@ void setup() {
   portal::prefsLoad(prefs);
   coreAgcGuardSelect(prefs.agc_guard);
   portalRxdcConfigure(prefs.rxdc_mode, prefs.rxdc_flags);
-  // Radio and TX power each come from the host's saved value, else the board default (a zero-filled field is never used).
-  RadioConfig rc = { (uint32_t)(PORTAL_DEFAULT_FREQ * 1000000.0f + 0.5f), (uint32_t)(LORA_BW * 1000.0f + 0.5f),
-                     (uint8_t)LORA_SF, (uint8_t)LORA_CR, (uint8_t)LORA_TX_POWER };
-  if (prefs.radio_valid && prefs.freq_hz != 0 && prefs.bw_hz != 0) {
-    rc.freq_hz = prefs.freq_hz; rc.bw_hz = prefs.bw_hz; rc.sf = prefs.sf; rc.cr = prefs.cr;
-  }
-  if (prefs.tx_valid) rc.tx_power = prefs.tx_power;
+  const RadioConfig rc = savedRadioConfig();
   noteMainRadio(rc.freq_hz / 1000000.0f, rc.bw_hz / 1000.0f, rc.sf, rc.cr);
   radio_driver.setParams(rc.freq_hz / 1000000.0f, rc.bw_hz / 1000.0f, rc.sf, rc.cr);
   portalAgcGuardApply();   // the saved guard, with the radio in standby after the retune
@@ -1330,8 +1346,7 @@ void setup() {
   if (coreUlpAvailable()) caps |= portal::CAP_ULP;
   if (modRadioScanAvailable()) caps |= portal::CAP_SCANNER;
   if (portal_buzzer::available()) caps |= portal::CAP_BUZZER;
-  if (portalRxdcAvailable()) caps |= portal::CAP_RXDC;
-  if (portalRxdcFemAvailable()) caps |= portal::CAP_FEM_GATE;
+  caps |= portal::rxdcCapabilities(portalRxdcAvailable(), portalRxdcFemAvailable());
   caps |= portal::CAP_LOCATION;
   caps |= portal::CAP_RX_SEQ;
 #ifdef PIN_STATUS_LED
@@ -1416,6 +1431,7 @@ void loop() {
   SECTION(SEC_BUFFER, if (!modem->isTxBusy()) portal::bufferLoop());
   SECTION(SEC_RADIO,
     rxdcPolicyLoop();
+    if (portalRxdcTakeReset()) radioRecover();
     if (!scan.active) {
       if ((uint32_t)(millis() - next_noise_floor_calib_ms) >= NOISE_FLOOR_CALIB_INTERVAL_MS) {
         radio_driver.triggerNoiseFloorCalibrate(0);

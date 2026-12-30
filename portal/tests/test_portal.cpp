@@ -776,6 +776,23 @@ static void testRxdc() {
   CHECK(rxdcSetParse(off, 1, &mode, &flags) == 0 && mode == 1 && flags == 9);   // one byte keeps the flags
   const uint8_t both[] = {0, RXDC_FLAG_FEM_OFF | RXDC_FLAG_TIMEOUT_ON};
   CHECK(rxdcSetParse(both, 2, &mode, &flags) == 0 && mode == 0 && flags == 3);
+  // LR11x0 boards refuse the false-preamble timeout (bit 1) and keep the FEM bit; a refusal applies nothing.
+  mode = 9; flags = 9;
+  CHECK(rxdcSetParse(both, 2, &mode, &flags, RXDC_FLAGS_KNOWN_LR11X0) == ERR_INVALID_PARAM && mode == 9 && flags == 9);
+  const uint8_t timeout_only[] = {0, RXDC_FLAG_TIMEOUT_ON};
+  CHECK(rxdcSetParse(timeout_only, 2, &mode, &flags, RXDC_FLAGS_KNOWN_LR11X0) == ERR_INVALID_PARAM && flags == 9);
+  const uint8_t fem_only[] = {1, RXDC_FLAG_FEM_OFF};
+  CHECK(rxdcSetParse(fem_only, 2, &mode, &flags, RXDC_FLAGS_KNOWN_LR11X0) == 0 && mode == 1 && flags == RXDC_FLAG_FEM_OFF);
+  const uint8_t none[] = {0, 0};
+  CHECK(rxdcSetParse(none, 2, &mode, &flags, RXDC_FLAGS_KNOWN_LR11X0) == 0 && mode == 0 && flags == 0);
+  CHECK(rxdcSetParse(off, 1, &mode, &flags, RXDC_FLAGS_KNOWN_LR11X0) == 0 && mode == 1 && flags == 0);
+  CHECK(rxdcSetParse(bad_flags, 2, &mode, &flags, RXDC_FLAGS_KNOWN_LR11X0) == ERR_INVALID_PARAM);
+  // A wider board mask never widens the protocol's known set.
+  CHECK(rxdcSetParse(bad_flags, 2, &mode, &flags, 0xFF) == ERR_INVALID_PARAM);
+  // Capabilities: the T1000-E sets 28 without 29; an SX1262 FEM board sets both; no duty cycle, neither.
+  CHECK(rxdcCapabilities(true, false) == CAP_RXDC);
+  CHECK(rxdcCapabilities(true, true) == (CAP_RXDC | CAP_FEM_GATE));
+  CHECK(rxdcCapabilities(false, false) == 0 && rxdcCapabilities(false, true) == 0);
 
   // State codes from the engine's RxdcState.
   CHECK(rxdcStateCode(RXDC_OFF, 0, 1) == RXDC_ST_OFF);
@@ -789,15 +806,15 @@ static void testRxdc() {
   CHECK(rxdcStateCode(RXDC_AUTO, 0, 4) == RXDC_ST_NO_GEOMETRY);
   CHECK(rxdcStateCode(RXDC_AUTO, 0, 5) == RXDC_ST_FALLBACK);
 
-  // GetRxDutyCycle layout: 55 bytes, little-endian.
+  // GetRxDutyCycle layout: 59 bytes, little-endian.
   RxdcStatus st = {};
   st.mode = 0; st.flags = 2; st.state = RXDC_ST_ARMED; st.holds = RXDC_HOLD_RADIO2;
   st.rx_us = 28016; st.sleep_us = 44646; st.arms = 0x01020304; st.fails = 5;
   st.last_error = -707; st.calib_age_s = 0xFFFF; st.fem_state = RXDC_FEM_ACTING; st.fem_bypasses = 0xA0B0C0D0;
   st.rx_caught = 11; st.rx_asleep = 2; st.wake_retries = 3; st.wake_failed = 0x11223344; st.rx_age_s = 0xFFFE;
-  st.agc_max_us = 9075195; st.agc_wake_retries = 7;
+  st.agc_max_us = 9075195; st.agc_wake_retries = 7; st.radio_resets = 0x55667788;
   uint8_t out[RXDC_STATUS_LEN];
-  CHECK(rxdcStatusEncode(st, out) == 55);
+  CHECK(RXDC_STATUS_LEN == 59 && rxdcStatusEncode(st, out) == 59);
   CHECK(out[0] == 0 && out[1] == 2 && out[2] == RXDC_ST_ARMED && out[3] == RXDC_HOLD_RADIO2);
   uint32_t v;
   memcpy(&v, out + 4, 4); CHECK(v == 28016);
@@ -815,6 +832,14 @@ static void testRxdc() {
   memcpy(&age, out + 45, 2); CHECK(age == 0xFFFE);
   memcpy(&v, out + 47, 4); CHECK(v == 9075195);
   memcpy(&v, out + 51, 4); CHECK(v == 7);
+  memcpy(&v, out + 55, 4); CHECK(v == 0x55667788);
+  // An LR11x0 board: no FEM (state 6), no AGC reset fields, its stuck-BUSY reset count last.
+  RxdcStatus lrs = {};
+  lrs.fem_state = RXDC_FEM_UNSUPPORTED; lrs.radio_resets = 2;
+  CHECK(rxdcStatusEncode(lrs, out) == 59 && RXDC_FEM_UNSUPPORTED == 6 && out[24] == 6);
+  memcpy(&v, out + 47, 4); CHECK(v == 0);
+  memcpy(&v, out + 51, 4); CHECK(v == 0);
+  memcpy(&v, out + 55, 4); CHECK(v == 2);
 
   // Commands: the setter is locked like SetRadio, the getter open.
   CHECK(CMD_SET_RXDC == 0x5C && CMD_GET_RXDC == 0x5D);

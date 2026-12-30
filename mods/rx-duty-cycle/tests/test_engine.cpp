@@ -556,5 +556,47 @@ int main() {
     n.setTxPending(false);
     CHECK(n.loop(nr, 1002) == 0);
   }
+  // The radio's own geometry: an LR11x0 owner's timing reaches arm(); the default is the SX1262's, unchanged.
+  {
+    struct LrRadio : FakeRadio {
+      int geos = 0;
+      uint8_t pre_seen = 0;
+      uint32_t rx_seen = 0, sleep_seen = 0;
+      int16_t arm(uint32_t rx_us, uint32_t sleep_us) override { rx_seen = rx_us; sleep_seen = sleep_us; return FakeRadio::arm(rx_us, sleep_us); }
+      bool geometry(uint8_t preamble, RxdcGeometry* out) override { geos++; pre_seen = preamble; return rxdcGeometryLr11x0(sf(), bw(), preamble, transitionUs(), out); }
+    };
+    LrRadio lr;
+    RxdcEngine le;
+    le.setPowerSaving(true);
+    le.loop(lr, 1000);
+    CHECK(le.start(lr, 1001) == 0 && le.armed() && lr.geos == 1 && lr.pre_seen == 32);
+    RxdcGeometry want;
+    CHECK(rxdcGeometryLr11x0(7, 62.5f, 32, 6000, &want));
+    CHECK(lr.rx_seen == want.rx_us && lr.sleep_seen == want.sleep_us);
+    CHECK(le.geometry().lr_rx_ticks == want.lr_rx_ticks && le.geometry().lr_sleep_ticks == want.lr_sleep_ticks);
+    // Asked once per settings change, not per arm; SF9 and up plan for a 16-symbol preamble.
+    le.stop(lr);
+    le.start(lr, 1002);
+    CHECK(lr.geos == 1);
+    lr.sf_ = 9;
+    le.params(lr);
+    le.start(lr, 1003);
+    CHECK(lr.geos == 2 && lr.pre_seen == 16);
+    // No LR11x0 pair (SF7 at 500 kHz is not offered here, so a refusing radio stands in): continuous receive, no geometry state.
+    struct NoGeo : FakeRadio { bool geometry(uint8_t, RxdcGeometry*) override { return false; } };
+    NoGeo ng;
+    RxdcEngine ne;
+    ne.setPowerSaving(true);
+    ne.loop(ng, 1000);
+    CHECK(ne.start(ng, 1001) == RXDC_PASS && !ne.armed() && ng.arms == 0 && ne.state() == RXDC_S_NO_GEOMETRY);
+    // The default geometry is the SX1262's.
+    FakeRadio dr;
+    RxdcGeometry d, sx;
+    for (uint8_t sf = 7; sf <= 12; sf++) {
+      dr.sf_ = sf;
+      const bool a = dr.geometry(sf <= 8 ? 32 : 16, &d), b = rxdcGeometry(sf, 62.5f, sf <= 8 ? 32 : 16, 6000, &sx);
+      CHECK(a == b && (!a || (d.rx_us == sx.rx_us && d.sleep_us == sx.sleep_us && d.reload_ticks == sx.reload_ticks && d.lr_rx_ticks == 0)));
+    }
+  }
   DONE();
 }

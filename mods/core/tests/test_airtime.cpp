@@ -1,4 +1,4 @@
-// Airtime from cached settings against RadioLib's own SX126x::getTimeOnAir, compiled from RadioLib's source on the host.
+// Airtime from cached settings against RadioLib's own SX126x and LR11x0 getTimeOnAir, compiled from RadioLib's source on the host.
 #include <helpers/CoreAirtime.h>
 
 #include <stdio.h>
@@ -31,6 +31,15 @@ public:
   }
   void spiEndTransaction() override {}
   void spiEnd() override {}
+};
+
+// The LR11x0 bus: every read answers a command-OK status byte, then the configured value; every transfer is counted.
+class LrHal : public FakeHal {
+public:
+  void spiTransfer(uint8_t*, size_t len, uint8_t* in) override {
+    transfers++;
+    for (size_t i = 0; i < len; i++) in[i] = i == 0 ? RADIOLIB_LRXXXX_STAT_1_CMD_OK : answer;
+  }
 };
 
 static const uint8_t SFS[] = {5, 6, 7, 8, 9, 10, 11, 12};
@@ -95,6 +104,69 @@ int main() {
     CHECK(coreAirtimeChecked(old) == 0);
     CHECK(coreSx126xAirtimeUs(radio, 40) == lora);
   }
+
+  // LR11x0: the same sweep against RadioLib's LR11x0::getTimeOnAir, cached fields reached through CoreLr; still no bus traffic.
+  LrHal lhal;
+  lhal.answer = RADIOLIB_LR11X0_PACKET_TYPE_LORA;
+  Module lmod(&lhal, 1, 2, 3, 4);
+  LR1110 lr(&lmod);
+  long lr_combos = 0;
+  for (uint8_t sf : SFS)
+    for (float bw : BWS)
+      for (uint8_t cr = 0; cr <= 7; cr++)
+        for (uint16_t pre : PREAMBLES)
+          for (int crc = 0; crc <= 1; crc++)
+            for (int hdr = 0; hdr <= 1; hdr++)
+              for (int ldro = 0; ldro <= 2; ldro++) {
+                CoreLr::sf(lr) = sf;
+                CoreLr::khz(lr) = bw;
+                CoreLr::cr(lr) = cr;
+                CoreLr::pre(lr) = pre;
+                CoreLr::crc(lr) = crc ? RADIOLIB_LRXXXX_LORA_CRC_ENABLED : RADIOLIB_LRXXXX_LORA_CRC_DISABLED;
+                CoreLr::hdr(lr) = hdr ? RADIOLIB_LRXXXX_LORA_HEADER_IMPLICIT : RADIOLIB_LRXXXX_LORA_HEADER_EXPLICIT;
+                CoreLr::ldro(lr) = ldro == 2 ? (((float)(1UL << sf) / bw) >= 16.0f ? 1 : 0) : (uint8_t)ldro;
+                for (int len = 0; len <= 255; len++) {
+                  const long before = lhal.transfers;
+                  const RadioLibTime_t want = lr.getTimeOnAir((size_t)len);
+                  CHECK(lhal.transfers > before);
+                  const long spi = lhal.transfers;
+                  const uint32_t got = coreLrAirtimeUs(lr, (size_t)len);
+                  CHECK(lhal.transfers == spi);
+                  CHECK((RadioLibTime_t)got == want);
+                  CHECK(coreAirtimeChecked(want) == got);
+                  CHECK(got / 1000 == (uint32_t)(want / 1000));
+                  // The LR1110 wrapper's 200 ms floor sits on top of the whole milliseconds, unchanged.
+                  const uint32_t ms = got / 1000, floored = ms < 200 ? 200 : ms;
+                  CHECK(floored >= 200 && (ms < 200 || floored == (uint32_t)(want / 1000)));
+                  lr_combos++;
+                }
+              }
+  printf("%ld LR11x0 LoRa cases compared\n", lr_combos);
+
+  // A packet type the chip garbles or never set: RadioLib's getModem fails and getToA then reads an unset modem; the cached path answers LoRa.
+  CoreLr::sf(lr) = 7;
+  CoreLr::khz(lr) = 62.5f;
+  CoreLr::cr(lr) = 1;
+  CoreLr::pre(lr) = 32;
+  CoreLr::crc(lr) = RADIOLIB_LRXXXX_LORA_CRC_ENABLED;
+  CoreLr::hdr(lr) = RADIOLIB_LRXXXX_LORA_HEADER_EXPLICIT;
+  CoreLr::ldro(lr) = 0;
+  lhal.answer = RADIOLIB_LR11X0_PACKET_TYPE_LORA;
+  const uint32_t lr_lora = (uint32_t)lr.getTimeOnAir(40);
+  CHECK(lr_lora > 0 && lr_lora < 1000000);
+  const uint8_t lr_garbled[] = {RADIOLIB_LR11X0_PACKET_TYPE_NONE, 0x05, 0x7F, 0xFF};
+  for (uint8_t type : lr_garbled) {
+    lhal.answer = type;
+    ModemType_t modem;
+    CHECK(lr.getModem(&modem) == RADIOLIB_ERR_WRONG_MODEM);
+    const long spi = lhal.transfers;
+    CHECK(coreLrAirtimeUs(lr, 40) == lr_lora && lhal.transfers == spi);
+  }
+  // The accessors reach the same storage RadioLib reads: the TCXO delay the duty cycle subtracts, the cached frequency.
+  CoreLr::tcxo(lr) = 5000;
+  CHECK(CoreLr::tcxo(lr) == 5000);
+  CoreLr::freq(lr) = 907.525f;
+  CHECK(CoreLr::freq(lr) == 907.525f);
 
   // The fallback check: every RadioLib status code reads as 0, every real airtime passes unchanged.
   for (int code = -1; code >= INT16_MIN; code--) CHECK(coreAirtimeChecked((RadioLibTime_t)code) == 0);

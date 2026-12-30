@@ -13,7 +13,7 @@ void RxdcEngine::requestRearm() {
 bool RxdcEngine::refreshGeometry(RxdcRadio& r) {
   if (_geo_dirty) {
     uint8_t sf = r.sf();
-    _geo_ok = rxdcGeometry(sf, r.bw(), sf <= 8 ? 32 : 16, r.transitionUs(), &_geo);
+    _geo_ok = r.geometry(sf <= 8 ? 32 : 16, &_geo);
     _geo_dirty = false;
   }
   return _geo_ok;

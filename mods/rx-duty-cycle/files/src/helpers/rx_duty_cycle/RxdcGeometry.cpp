@@ -37,6 +37,7 @@ bool rxdcGeometry(uint8_t sf, float bw_khz, uint8_t preamble, uint32_t transitio
       out->rx_us = (uint32_t)(((uint64_t)rx * 125 + 7) / 8);   // rounded up so RadioLib's truncation keeps the tick count
       out->sleep_us = sleep_us;
       out->reload_ticks = reload;
+      out->lr_rx_ticks = out->lr_sleep_ticks = 0;
       return true;
     }
   }

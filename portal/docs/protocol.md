@@ -159,18 +159,19 @@ Apps written for a MeshCore companion radio (MeshMapper) can connect to a portal
 
 ## RX duty cycle (0.2.23+, capability bit 28)
 
-In Battery mode the SX1262 sleeps between short listen windows instead of receiving continuously, waking inside each packet's 32-symbol preamble (SF7 / 62.5 kHz: listen ~28 ms, sleep 44.6 ms). Heltec V4, V4 R8, Wireless Tracker V2, T096 and T1, and RAK WisMesh Tag.
+In Battery mode the radio sleeps between short listen windows instead of receiving continuously, waking inside each packet's 32-symbol preamble. SX1262 (SF7 / 62.5 kHz: listen ~28 ms, sleep 44.6 ms): Heltec V4, V4 R8, Wireless Tracker V2, T096 and T1, and RAK WisMesh Tag. LR1110 (0.2.51+, SF7 / 62.5 kHz: listen ~29.1 ms, sleep 40.6 ms with the 6 ms wake): Seeed T1000-E.
 
 - Auto (the default) runs it in Battery mode with none of these holds; Mains keeps continuous receive.
 - Holds (continuous receive while any is set): Mains, frequency scanner running, MediaMesh switching channels, a send in the last 15 s (DATA or a companion send; outlasts a remote CLI reply wait), a USB host (ESP32: the cable enumerated by a host; nRF52: the port open; both: USB frames in the last 15 s), Wi-Fi joined and the first 60 s after boot (ESP32 only).
 - Senders on MeshCore v1.15 or older (16-symbol preamble) can be missed while it runs.
 - Received packets keep their real RSSI and SNR. GetCurrentRssi opens a ~20 ms continuous window first. The noise floor is measured only in continuous windows: after each AGC reset and at least once a minute. The lock watch reads the radio only in these windows.
 - FEM gate (capability bit 29; V4, V4 R8, Tracker V2, T096): the LNA is bypassed while the radio sleeps and the CPU waits; FEM power is never switched.
+- T1000-E (LR1110): no FEM gate (FEM state 6), no false-preamble timeout (flags bit 1 answers ERROR 0x02), no AGC reset; listen-before-talk hears a preamble that started during a sleep up to one sleep later.
 
 | Code | Name | Request | Answer |
 | --- | --- | --- | --- |
-| 0x5C | SetRxDutyCycle | `[mode]` or `[mode, flags]`. mode: 0 auto, 1 off. flags: bit 0 FEM gate off, bit 1 false-preamble timeout on (96 symbols); other bits 0. One byte keeps the saved flags | OK; ERROR 0x01 (length), 0x02 (value), 0x08 (no duty cycle on this board), 0x09 (locked). Saved |
-| 0x5D | GetRxDutyCycle | – | 0xDD: mode u8, flags u8, state u8, holds u8, listen µs u32, sleep µs u32, arms u32, arm failures u32, last arm error i16, s since the last noise-floor window u16 (0xFFFF never), FEM state u8, FEM bypasses u32 (29 bytes), then from 0.2.28 packets caught armed u32, of those caught asleep u32, wake retries u32, failed wakes u32, s since the last packet read u16 (0xFFFF none) (47 bytes), then from 0.2.29 longest AGC reset µs u32 (since the last read), AGC wakes that needed a retry u32 (55 bytes; from 0.2.46 AGC resets happen only when a scan ends or on a confirmed lock); ERROR 0x08 on boards without it |
+| 0x5C | SetRxDutyCycle | `[mode]` or `[mode, flags]`. mode: 0 auto, 1 off. flags: bit 0 FEM gate off, bit 1 false-preamble timeout on (96 symbols; SX1262 only); other bits 0. One byte keeps the saved flags | OK; ERROR 0x01 (length), 0x02 (value, or bit 1 on an LR1110), 0x08 (no duty cycle on this board), 0x09 (locked). Saved |
+| 0x5D | GetRxDutyCycle | – | 0xDD: mode u8, flags u8, state u8, holds u8, listen µs u32, sleep µs u32, arms u32, arm failures u32, last arm error i16, s since the last noise-floor window u16 (0xFFFF never), FEM state u8, FEM bypasses u32 (29 bytes), then from 0.2.28 packets caught armed u32, of those caught asleep u32, wake retries u32, failed wakes u32, s since the last packet read u16 (0xFFFF none) (47 bytes), then from 0.2.29 longest AGC reset µs u32 (since the last read), AGC wakes that needed a retry u32 (55 bytes; from 0.2.46 AGC resets happen only when a scan ends or on a confirmed lock; both 0 on the T1000-E), then from 0.2.51 radio resets u32 (59 bytes); ERROR 0x08 on boards without it |
 
 - state: 0 off, 1 held (see holds), 2 armed, 3 measuring the noise floor, 4 paused for a reading, 5 continuous (no safe timing at these radio settings), 6 continuous (arming failed), 7 inactive while MediaMesh switches channels.
 - holds: bit 0 Mains, 1 scanner, 2 MediaMesh, 3 recent send, 4 USB host, 5 Wi-Fi, 6 boot.
@@ -178,6 +179,7 @@ In Battery mode the SX1262 sleeps between short listen windows instead of receiv
 - FEM bypasses: loop waits since boot in which the LNA was bypassed at least once.
 - Packets caught armed: received packets that stopped an armed cycle before being read. Caught asleep: of those, the radio was already asleep (BUSY high). Counters run since boot.
 - Wake retries and failed wakes: wakes before a stop or arm that needed more than one NSS pulse, or left BUSY high after three.
+- Radio resets (LR1110): BUSY still high 1 s after a stop and three more wake pulses: the radio is reset through RESET and set up again (frequency, modem, TX power, boosted gain). Since boot; always 0 on SX1262 boards.
 
 ## Networks and ports
 

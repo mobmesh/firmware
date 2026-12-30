@@ -94,7 +94,7 @@ void modRadioRxObserve(ModRxEvent event);   // core sees every event first, owne
 bool modDirectResend(const mesh::Packet* packet);
 bool modDirectReply(const uint8_t* data, size_t len, uint32_t delay_millis);
 uint32_t modAirtimeFor(int len);
-uint32_t modRadioRawAirtimeUs(int len);   // airtime in microseconds: SX126x from its cached LoRa settings (no SPI), other radios from RadioLib
+uint32_t modRadioRawAirtimeUs(int len);   // airtime in microseconds: SX126x and LR1110 from their cached LoRa settings (no SPI), other radios from RadioLib
 
 // Every mod CLI command, dispatched from MyMesh before upstream's own chain runs. Version
 // and build date are passed because only the call site can see the example's macros.

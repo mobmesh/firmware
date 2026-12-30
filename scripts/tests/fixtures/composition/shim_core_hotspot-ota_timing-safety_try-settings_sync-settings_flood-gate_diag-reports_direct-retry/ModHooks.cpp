@@ -325,24 +325,9 @@ bool  modRadioRegWrite(uint16_t addr, uint8_t value) { return radio.writeRegiste
 #elif defined(USE_LR1110)
 #include <helpers/CoreAirtime.h>
 extern RADIO_CLASS radio;
-uint32_t modRadioRawAirtimeUs(int len)      { return coreAirtimeChecked(radio.getTimeOnAir((size_t)len)); }
+uint32_t modRadioRawAirtimeUs(int len)      { return coreLrAirtimeUs(radio, (size_t)len); }
 // LR1110 two-channel primitives: the SX126x retune in LR11x0 commands, RX to RX without RadioLib's full receive setup.
 #define MOD_LR_STANDBY_XOSC 0x01   // RadioLib 7.8.1 defines RADIOLIB_LR11X0_STANDBY_XOSC as 0x00, which is RC standby and stops the TCXO
-// LRxxxx keeps its cached LoRa settings protected even under RADIOLIB_GODMODE; member pointers named through a subclass reach them.
-struct ModLr : LRxxxx {
-  template <typename T> static T& at(T LRxxxx::* m) { return radio.*m; }
-  static uint8_t& sf()  { return at(&ModLr::spreadingFactor); }
-  static uint8_t& bw()  { return at(&ModLr::bandwidth); }
-  static float& khz()   { return at(&ModLr::bandwidthKhz); }
-  static uint8_t& cr()  { return at(&ModLr::codingRate); }
-  static uint8_t& ldro() { return at(&ModLr::ldrOptimize); }
-  static uint16_t& pre() { return at(&ModLr::preambleLengthLoRa); }
-  static uint8_t& hdr() { return at(&ModLr::headerType); }
-  static size_t& len()  { return at(&ModLr::implicitLen); }
-  static uint8_t& crc() { return at(&ModLr::crcTypeLoRa); }
-  static bool& iq()     { return at(&ModLr::invertIQEnabled); }
-  static float& freq()  { return at(&ModLr::freqMHz); }
-};
 static uint8_t modLrBwCode(float bw) {
   if (fabsf(bw - 62.5f) < 0.05f) return RADIOLIB_LR11X0_LORA_BW_62_5;
   if (fabsf(bw - 125.0f) < 0.05f) return RADIOLIB_LR11X0_LORA_BW_125_0;
@@ -370,16 +355,16 @@ void     modRadioRawXoscStandby(bool)       { }   // only the retune needs the c
 void     modRadioRawStandbyXosc()           { radio.standby(MOD_LR_STANDBY_XOSC, false); }
 // SF, bandwidth and coding rate go out in one write, and only when one of them differs.
 void modRadioRawModem(float bw, uint8_t sf, uint8_t cr) {
-  if (ModLr::sf() == sf && ModLr::khz() == bw && ModLr::cr() == cr - 4) return;
+  if (CoreLr::sf(radio) == sf && CoreLr::khz(radio) == bw && CoreLr::cr(radio) == cr - 4) return;
   const uint8_t code = modLrBwCode(bw), ldro = modLrLdro(bw, sf);
   if (!code || radio.setModulationParamsLoRa(sf, code, cr - 4, ldro) != RADIOLIB_ERR_NONE) return;
-  ModLr::sf() = sf;
-  ModLr::bw() = code;
-  ModLr::khz() = bw;
-  ModLr::cr() = cr - 4;
-  ModLr::ldro() = ldro;
+  CoreLr::sf(radio) = sf;
+  CoreLr::bw(radio) = code;
+  CoreLr::khz(radio) = bw;
+  CoreLr::cr(radio) = cr - 4;
+  CoreLr::ldro(radio) = ldro;
 }
-void     modRadioRawPreamble(uint16_t symbols) { ModLr::pre() = symbols; }
+void     modRadioRawPreamble(uint16_t symbols) { CoreLr::pre(radio) = symbols; }
 void modRadioRawHoldFor(float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uint32_t* preamble_ms, uint32_t* payload_ms) {
   PacketMillis pm = radio_driver.calcMaxPacketMillis(sf, bw, cr, preamble ? preamble : RadioLibWrapper::preambleLengthForSF(sf));
   *preamble_ms = pm.preambleMillis;
@@ -388,21 +373,21 @@ void modRadioRawHoldFor(float bw, uint8_t sf, uint8_t cr, uint16_t preamble, uin
 void     modRadioRawHold(uint32_t, uint32_t) { }   // CustomLR1110 judges activity from its IRQ bits, not from timers
 bool modRadioRawRxAgain() {
   return radio.clearIrqState(RADIOLIB_LR11X0_IRQ_ALL) == RADIOLIB_ERR_NONE
-      && radio.setPacketParamsLoRa(ModLr::pre(), ModLr::hdr(), ModLr::len(), ModLr::crc(),
-                                   (uint8_t)ModLr::iq()) == RADIOLIB_ERR_NONE
+      && radio.setPacketParamsLoRa(CoreLr::pre(radio), CoreLr::hdr(radio), CoreLr::len(radio), CoreLr::crc(radio),
+                                   (uint8_t)CoreLr::iq(radio)) == RADIOLIB_ERR_NONE
       && radio.setRx(RADIOLIB_LR11X0_RX_TIMEOUT_INF) == RADIOLIB_ERR_NONE;
 }
 bool     modRadioRawUlpMask()               { return false; }
 bool     modRadioRawRunScript(const uint8_t*, size_t) { return false; }
 size_t   modRadioRawRxScript(float, float, uint8_t, uint8_t, uint16_t, uint32_t*, size_t) { return 0; }
 void modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble) {
-  ModLr::freq() = freq;
-  ModLr::khz() = bw;
-  ModLr::bw() = modLrBwCode(bw);
-  ModLr::sf() = sf;
-  ModLr::cr() = cr - 4;
-  ModLr::ldro() = modLrLdro(bw, sf);
-  ModLr::pre() = preamble;
+  CoreLr::freq(radio) = freq;
+  CoreLr::khz(radio) = bw;
+  CoreLr::bw(radio) = modLrBwCode(bw);
+  CoreLr::sf(radio) = sf;
+  CoreLr::cr(radio) = cr - 4;
+  CoreLr::ldro(radio) = modLrLdro(bw, sf);
+  CoreLr::pre(radio) = preamble;
 }
 // LR11x0 flags in the SX126x positions the callers read: RX done, preamble, header valid, header error, CRC error.
 uint16_t modRadioRawIrqFlags() {

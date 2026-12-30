@@ -1,4 +1,4 @@
-"""Core's cached-settings LoRa airtime equals RadioLib's SX126x::getTimeOnAir, with RadioLib from MOBMESH_RADIOLIB_SRC, a pinned libdeps copy or a clone."""
+"""Core's cached-settings LoRa airtime equals RadioLib's SX126x and LR11x0 getTimeOnAir, with RadioLib from MOBMESH_RADIOLIB_SRC, a pinned libdeps copy or a clone."""
 
 import glob
 import os
@@ -52,7 +52,7 @@ class CoreAirtimeHostTestCase(unittest.TestCase):
             if rl is None or not (rl / "RadioLib.h").exists():
                 self.skipTest(f"RadioLib {RADIOLIB_PIN} source not found and not fetchable")
             srcs = [rl / "Module.cpp", rl / "Hal.cpp", rl / "protocols" / "PhysicalLayer" / "PhysicalLayer.cpp"]
-            srcs += sorted((rl / "utils").glob("*.cpp")) + sorted((rl / "modules" / "SX126x").glob("*.cpp"))
+            srcs += sorted((rl / "utils").glob("*.cpp")) + sorted((rl / "modules" / "SX126x").glob("*.cpp")) + sorted((rl / "modules" / "LR11x0").glob("*.cpp"))
             binary = Path(tmp) / "test_airtime"
             built = subprocess.run(
                 ["g++", "-std=c++17", "-O1", "-Wall", "-Wno-cpp", "-DRADIOLIB_GODMODE=1", "-I", str(rl),

@@ -61,6 +61,26 @@ class ShimRadioContractTestCase(unittest.TestCase):
         self.assertIsNotNone(sx126x)
         self.assertIn("return coreSx126xAirtimeUs(radio, (size_t)len);", sx126x.group(1))
         self.assertNotIn("getTimeOnAir", sx126x.group(1))
+        lr = re.search(r"#elif defined\(USE_LR1110\)\n(.*?)\n#else\n", GENERATOR.read_text(), re.S)
+        self.assertIsNotNone(lr)
+        self.assertIn("return coreLrAirtimeUs(radio, (size_t)len);", lr.group(1))
+        self.assertNotIn("getTimeOnAir", lr.group(1))
+        self.assertNotIn("ModLr", GENERATOR.read_text())
+
+    def test_lr1110_wrapper_matches_the_sx1262_guards(self):
+        path = "src/helpers/radiolib/CustomLR1110Wrapper.h"
+        lr = self.added(path)
+        removed = "\n".join(self.hunks[path][1])
+        self.assertIn("    modRxMode(MOD_RX_PARAMS, _radio);", lr)
+        self.assertIn("    if (modRxMode(MOD_RX_ASLEEP, _radio)) return false;", lr)
+        self.assertIn("float getLastRSSI() const override { return modLastRssi(); }", lr)
+        self.assertIn("float getLastSNR() const override { return modLastSnr(); }", lr)
+        self.assertIn("getRSSI()", removed)
+        self.assertIn("getSNR()", removed)
+        self.assertIn("if (modRxQuiesce(_radio)) rxToIdle();", lr)
+        self.assertNotIn("MOD_RX_ARMED", lr)
+        base = self.added("src/helpers/radiolib/RadioLibWrappers.h")
+        self.assertIn("virtual void powerOff() { modRxQuiesce(_radio); _radio->sleep(); }", base)
 
     def test_first_sleep_gate_is_latched(self):
         text = self.added("examples/simple_repeater/main.cpp")

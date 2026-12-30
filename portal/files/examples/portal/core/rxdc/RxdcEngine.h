@@ -34,6 +34,7 @@ public:
   virtual bool recalibrate() { return false; }                  // the board's AGC reset, only on a listening, idle receiver; false = refused, nothing changed
   virtual float temperatureC() { return NAN; }                  // CPU die; NAN where the board has no sensor
   virtual bool transmitting() { return false; }                 // a send is on air; its end starts receive, so no restart is needed
+  virtual bool geometry(uint8_t preamble, RxdcGeometry* out) { return rxdcGeometry(sf(), bw(), preamble, transitionUs(), out); }   // the radio family's timing; SX1262 by default
 };
 
 enum RxdcState : uint8_t {
@@ -112,5 +113,5 @@ private:
   int16_t _err = 0;
   uint32_t _calib_start = 0, _calib_last = 0, _rearm_since = 0;
   volatile uint32_t _pause_start = 0;
-  RxdcGeometry _geo = {0, 0, 0};
+  RxdcGeometry _geo = {0, 0, 0, 0, 0};
 };

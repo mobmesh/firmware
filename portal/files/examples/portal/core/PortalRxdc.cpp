@@ -24,13 +24,17 @@ uint8_t rxdcModeFromPrefs(uint8_t saved) {
   return saved == RXDC_OFF ? RXDC_OFF : RXDC_AUTO;
 }
 
-uint8_t rxdcSetParse(const uint8_t* data, uint16_t len, uint8_t* mode, uint8_t* flags) {
+uint8_t rxdcSetParse(const uint8_t* data, uint16_t len, uint8_t* mode, uint8_t* flags, uint8_t known) {
   if (len < 1 || len > 2) return ERR_INVALID_LENGTH;
   if (data[0] > RXDC_OFF) return ERR_INVALID_PARAM;
-  if (len == 2 && (data[1] & (uint8_t)~RXDC_FLAGS_KNOWN)) return ERR_INVALID_PARAM;
+  if (len == 2 && (data[1] & (uint8_t)~(known & RXDC_FLAGS_KNOWN))) return ERR_INVALID_PARAM;
   *mode = data[0];
   if (len == 2) *flags = data[1];
   return 0;
+}
+
+uint32_t rxdcCapabilities(bool rxdc, bool fem_gate) {
+  return (rxdc ? (uint32_t)CAP_RXDC : 0u) | (rxdc && fem_gate ? (uint32_t)CAP_FEM_GATE : 0u);
 }
 
 uint8_t rxdcStateCode(uint8_t mode, uint8_t holds, uint8_t engine_state) {
@@ -70,6 +74,7 @@ uint16_t rxdcStatusEncode(const RxdcStatus& s, uint8_t out[RXDC_STATUS_LEN]) {
   memcpy(p, &s.rx_age_s, 2); p += 2;
   p = put32(p, s.agc_max_us);
   p = put32(p, s.agc_wake_retries);
+  p = put32(p, s.radio_resets);
   return (uint16_t)(p - out);
 }
 

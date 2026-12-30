@@ -1,4 +1,4 @@
-// Portal copy of rx-duty-cycle's integration: SX1262 duty cycle, ESP32-S3 ULP and nRF52 PPI FEM gates; any change here gets a review of mods/rx-duty-cycle, and the reverse.
+// Portal copy of rx-duty-cycle's integration: SX1262 and LR1110 duty cycle, ESP32-S3 ULP and nRF52 PPI FEM gates; any change here gets a review of mods/rx-duty-cycle, and the reverse.
 #include "PortalRxdc.h"
 #include "core/RxSettle.h"
 
@@ -9,13 +9,17 @@
 // Portal: every receive start, armed or not, holds noise-floor sampling until the receiver settles, so the floor cannot ratchet to -120.
 static portal::RxSettle rx_settle;
 
-#if defined(PORTAL_RXDC) && defined(MOBMESH_HAS_SX1262)
+#if defined(PORTAL_RXDC) && (defined(MOBMESH_HAS_SX1262) || defined(USE_LR1110))
 #define PRXDC 1
 #include <RadioLib.h>
 #include <Mesh.h>
 #include <helpers/CoreIntegration.h>
 #include "core/rxdc/RxdcEngine.h"
+#if defined(MOBMESH_HAS_SX1262)
 #include <helpers/radiolib/SX126xReset.h>
+#else
+#include <helpers/CoreLrFields.h>
+#endif
 #if defined(ESP32)
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -42,6 +46,7 @@ static bool onRadioTask() { return radio_task != nullptr && xTaskGetCurrentTaskH
 // The last receive start used the duty-cycle interrupt mask, so a wake can be a timeout; a plain receive start clears it.
 static bool mask_dirty;
 
+#if defined(MOBMESH_HAS_SX1262)
 class Sx1262Radio : public RxdcRadio {
 public:
   SX126x* r = nullptr;
@@ -123,8 +128,91 @@ private:
 };
 
 static Sx1262Radio radio_io;
+#else
+#define RXDC_STUCK_MS 1000   // BUSY high this long with the cycle stopped: the chip is reset
+
+// LR1110 on its own 32.768 kHz RTC; ticks come from the geometry in 64-bit math, so periods past 131 ms program correctly.
+class Lr1110Radio : public RxdcRadio {
+public:
+  LR11x0* r = nullptr;
+  bool timeout_enabled = false;   // never set: SetRxDutyCycle refuses the false-preamble timeout on LR11x0
+  int16_t arm(uint32_t rx_us, uint32_t sleep_us) override {
+    // Awake and in standby first: every LR11x0 command waits on BUSY, up to a second.
+    if (!wake()) return RADIOLIB_ERR_SPI_CMD_TIMEOUT;
+    int16_t err = r->standby(RADIOLIB_LR11X0_STANDBY_RC, false);
+    if (err != RADIOLIB_ERR_NONE) return err;
+    // The cycle's timer on the internal 32.768 kHz RC with ConfigLfClock's busy-release bit set; stop() puts the reset value back.
+    err = r->configLfClock(RADIOLIB_LR11X0_LF_CLK_RC | RADIOLIB_LR11X0_LF_BUSY_RELEASE_ENABLED);
+    if (err != RADIOLIB_ERR_NONE) return err;
+    lf_changed = true;
+    const uint32_t tr = transitionUs();
+    const uint32_t rx_ticks = rxdcLrTicks(rx_us), sleep_ticks = sleep_us > tr ? rxdcLrTicks(sleep_us - tr) : 0;
+    if (rx_ticks == 0 || rx_ticks > RXDC_LR_MAX_TICKS) return RADIOLIB_ERR_INVALID_RX_PERIOD;
+    if (sleep_ticks == 0 || sleep_ticks > RXDC_LR_MAX_TICKS) return RADIOLIB_ERR_INVALID_SLEEP_PERIOD;
+    // Preamble reported as upstream's continuous receive does; DIO9 also rises on a timeout and a header error, so the driver restarts receive.
+    RadioModeConfig_t cfg = {};
+    cfg.receive.timeout = RADIOLIB_LR11X0_RX_TIMEOUT_INF;
+    cfg.receive.irqFlags = RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED);
+    cfg.receive.irqMask = RADIOLIB_IRQ_RX_DEFAULT_MASK | (1UL << RADIOLIB_IRQ_TIMEOUT) | (1UL << RADIOLIB_IRQ_HEADER_ERR);
+    cfg.receive.len = 0;
+    err = r->stageMode(RADIOLIB_RADIO_MODE_RX, &cfg);
+    if (err != RADIOLIB_ERR_NONE) return err;
+    r->getMod()->setRfSwitchState(Module::MODE_RX);   // MCU-driven switch pins only; the T1000-E's LR1110 drives its own DIO5-8
+    mask_dirty = true;
+    return r->setRxDutyCycle(rx_ticks, sleep_ticks, RADIOLIB_LR11X0_RX_DUTY_CYCLE_MODE_RX);
+  }
+  int16_t continuous() override {
+    mask_dirty = false;
+    return ((PhysicalLayer*)r)->startReceive();
+  }
+  // IRQ flags stay set: the RX-done gate still reads them.
+  void stop() override {
+    if (!wake()) return;   // no SPI to a chip that never woke; the loop's stuck-BUSY watch takes over
+    r->standby(RADIOLIB_LR11X0_STANDBY_RC, false);
+    if (lf_changed && r->configLfClock(RADIOLIB_LR11X0_LF_CLK_RC | RADIOLIB_LR11X0_LF_BUSY_RELEASE_DISABLED) == RADIOLIB_ERR_NONE) lf_changed = false;
+  }
+  bool busy() override { return digitalRead(RXDC_BUSY_PIN) == HIGH; }
+  // NOP pulses, no BUSY wait, until BUSY drops: a NOP sent while the chip enters sleep is ignored.
+  bool wake() {
+    for (uint8_t i = 0; i < RXDC_WAKE_TRIES && busy(); i++) {
+      if (i == 1) wake_retries++;   // a healthy sleep wakes on the first pulse
+      r->getMod()->SPIwriteStream((uint16_t)RADIOLIB_LR11X0_CMD_NOP, NULL, 0, false, false);
+      const uint32_t t0 = micros();
+      while (busy() && micros() - t0 < RXDC_WAKE_WAIT_US) {}
+    }
+    if (busy()) wake_failed++;
+    return !busy();
+  }
+  uint32_t wake_retries = 0, wake_failed = 0;
+  bool restart(bool retry) override { return coreRadioRestartRx(retry); }
+  uint8_t sf() override { return CoreLr::sf(*r); }
+  float bw() override { return CoreLr::khz(*r); }
+  uint32_t transitionUs() override { return CoreLr::tcxo(*r) + 1000; }
+  bool geometry(uint8_t preamble, RxdcGeometry* out) override { return rxdcGeometryLr11x0(sf(), bw(), preamble, transitionUs(), out); }
+  bool transmitting() override { return modRadioTransmitting(); }
+
+private:
+  bool lf_changed = false;
+};
+
+static Lr1110Radio radio_io;
+#endif
 static RxdcEngine engine;
 static uint8_t cfg_mode = portal::RXDC_AUTO, cfg_flags = 0, holds = 0;
+
+#if !defined(MOBMESH_HAS_SX1262)
+static uint32_t busy_since = 0, radio_resets = 0;
+static bool reset_due = false;
+
+// BUSY high a second with the cycle stopped and nothing sending: one more round of wake pulses, then the loop resets the chip.
+static void watchBusy(uint32_t now) {
+  if (engine.armed() || modRadioTransmitting() || !radio_io.busy()) { busy_since = 0; return; }
+  if (busy_since == 0) { busy_since = now | 1; return; }
+  if (now - busy_since < RXDC_STUCK_MS) return;
+  busy_since = 0;
+  if (!radio_io.wake()) reset_due = true;
+}
+#endif
 static bool fem_gate = true;
 
 // FEM gate only where the board declares a switchable LNA (MOBMESH_HAS_FEM_LNA); FEM power is never switched.
@@ -476,7 +564,7 @@ static void applyPower() {
 }
 
 int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
-  if (radio != nullptr) radio_io.r = (SX126x*)radio;
+  if (radio != nullptr) radio_io.r = (decltype(radio_io.r))radio;
   if (radio_io.r == nullptr) return event == MOD_RX_START ? MOD_RX_PASS : event == MOD_RX_SAMPLE_OK ? 1 : 0;
   uint32_t now = millis();
   switch (event) {
@@ -501,6 +589,9 @@ int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
       radio_task = xTaskGetCurrentTaskHandle();
       notePackets(now);
       applyPower();
+#if !defined(MOBMESH_HAS_SX1262)
+      watchBusy(now);
+#endif
       return engine.loop(radio_io, now);
     case MOD_RX_PARAMS:     engine.params(radio_io); return 0;
     case MOD_RX_PAUSE:
@@ -538,12 +629,20 @@ bool portalRxdcFemAvailable() {
 #endif
 }
 
+uint8_t portalRxdcFlagsKnown() {
+#if defined(MOBMESH_HAS_SX1262)
+  return portal::RXDC_FLAGS_KNOWN;
+#else
+  return portal::RXDC_FLAGS_KNOWN_LR11X0;
+#endif
+}
+
 void portalRxdcConfigure(uint8_t mode, uint8_t flags) {
 #if defined(RXDC_FEM_PPI)
   femBoot();
 #endif
   cfg_mode = portal::rxdcModeFromPrefs(mode);
-  cfg_flags = flags & portal::RXDC_FLAGS_KNOWN;
+  cfg_flags = flags & portalRxdcFlagsKnown();
   fem_gate = !(cfg_flags & portal::RXDC_FLAG_FEM_OFF);
   const bool timeout = (cfg_flags & portal::RXDC_FLAG_TIMEOUT_ON) != 0;
   if (radio_io.timeout_enabled != timeout) {
@@ -555,6 +654,17 @@ void portalRxdcConfigure(uint8_t mode, uint8_t flags) {
 void portalRxdcSetHolds(uint8_t h) { holds = h; }
 
 bool portalRxdcArmed() { return radio_io.r != nullptr && engine.armed(); }
+
+bool portalRxdcTakeReset() {
+#if defined(MOBMESH_HAS_SX1262)
+  return false;
+#else
+  if (!reset_due) return false;
+  reset_due = false;
+  radio_resets++;
+  return true;
+#endif
+}
 
 bool portalRxdcAsleep() { return radio_io.r != nullptr && engine.asleep(radio_io); }
 
@@ -618,9 +728,13 @@ void portalRxdcStatus(portal::RxdcStatus* out) {
   out->wake_failed = radio_io.wake_failed;
   const uint32_t rx_age = (millis() - rx_last_ms) / 1000;
   out->rx_age_s = rx_last_ms == 0 ? 0xFFFF : (uint16_t)(rx_age > 0xFFFE ? 0xFFFE : rx_age);
+#if defined(MOBMESH_HAS_SX1262)
   out->agc_max_us = sx126xAgcMaxUs();
   sx126xAgcMaxUs() = 0;
   out->agc_wake_retries = sx126xAgcWakeRetries();
+#else
+  out->radio_resets = radio_resets;   // no AGC reset on the T1000-E portal: its two fields stay 0
+#endif
 }
 
 #else
@@ -637,9 +751,11 @@ void portalRxdcAgcReset() {}
 void portalRxdcPacketWaiting() {}
 bool portalRxdcAvailable() { return false; }
 bool portalRxdcFemAvailable() { return false; }
+uint8_t portalRxdcFlagsKnown() { return portal::RXDC_FLAGS_KNOWN; }
 void portalRxdcConfigure(uint8_t mode, uint8_t flags) { (void)mode; (void)flags; }
 void portalRxdcSetHolds(uint8_t h) { (void)h; }
 bool portalRxdcArmed() { return false; }
+bool portalRxdcTakeReset() { return false; }
 bool portalRxdcAsleep() { return false; }
 uint32_t portalRxdcMsUntilDue(uint32_t now_ms) { (void)now_ms; return 0xFFFFFFFFu; }
 void portalRxdcSleep() {}

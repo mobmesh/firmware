@@ -704,17 +704,43 @@ index b8b4096a..41499893 100644
      ((CustomLLCC68 *)_radio)->setSpreadingFactor(sf);
      ((CustomLLCC68 *)_radio)->setBandwidth(bw);
 diff --git a/src/helpers/radiolib/CustomLR1110Wrapper.h b/src/helpers/radiolib/CustomLR1110Wrapper.h
-index 3c8acbb4..d0bd1293 100644
+index 3c8acbb4..f81de2bd 100644
 --- a/src/helpers/radiolib/CustomLR1110Wrapper.h
 +++ b/src/helpers/radiolib/CustomLR1110Wrapper.h
-@@ -9,6 +9,7 @@ public:
+@@ -9,6 +9,8 @@ public:
    CustomLR1110Wrapper(CustomLR1110& radio, mesh::MainBoard& board) : RadioLibWrapper(radio, board) { }
  
    void setParams(float freq, float bw, uint8_t sf, uint8_t cr) override {
 +    idle();  // standby while reconfiguring; the next recvRaw() restarts Rx
++    modRxMode(MOD_RX_PARAMS, _radio);
      ((CustomLR1110 *)_radio)->setFrequency(freq);
      ((CustomLR1110 *)_radio)->setSpreadingFactor(sf);
      ((CustomLR1110 *)_radio)->setBandwidth(bw);
+@@ -25,6 +27,7 @@ public:
+     return crc;
+   }
+   bool isReceivingPacket() override {
++    if (modRxMode(MOD_RX_ASLEEP, _radio)) return false;
+     return ((CustomLR1110 *)_radio)->isReceiving();
+   }
+   float getCurrentRSSI() override {
+@@ -43,13 +46,14 @@ public:
+     _radio->setPreambleLength(preambleLengthForSF(getSpreadingFactor())); // overcomes weird issues with small and big pkts
+   }
+ 
+-  float getLastRSSI() const override { return ((CustomLR1110 *)_radio)->getRSSI(); }
+-  float getLastSNR() const override { return ((CustomLR1110 *)_radio)->getSNR(); }
++  float getLastRSSI() const override { return modLastRssi(); }
++  float getLastSNR() const override { return modLastSnr(); }
+ 
+   uint8_t getSpreadingFactor() const override { return ((CustomLR1110 *)_radio)->getSpreadingFactor(); }
+   
+   bool supportsRxBoostedGain() const override { return true; }
+   bool setRxBoostedGainMode(bool en) override {
++    if (modRxQuiesce(_radio)) rxToIdle();   // no SPI to a duty-cycling chip; the next recvRaw() re-arms
+     return ((CustomLR1110 *)_radio)->setRxBoostedGainMode(en) == RADIOLIB_ERR_NONE;
+   }
+   bool getRxBoostedGainMode() const override {
 diff --git a/src/helpers/radiolib/CustomLR1121Wrapper.h b/src/helpers/radiolib/CustomLR1121Wrapper.h
 index d1b6814b..9c83e95b 100644
 --- a/src/helpers/radiolib/CustomLR1121Wrapper.h
@@ -971,7 +997,7 @@ index 0faeebac..12d483c1 100644
  
  // Approximate SNR threshold per SF for successful reception (based on Semtech datasheets)
 diff --git a/src/helpers/radiolib/RadioLibWrappers.h b/src/helpers/radiolib/RadioLibWrappers.h
-index 02ce8343..4f763c24 100644
+index 02ce8343..281fe3f7 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.h
 +++ b/src/helpers/radiolib/RadioLibWrappers.h
 @@ -2,6 +2,7 @@
@@ -990,19 +1016,21 @@ index 02ce8343..4f763c24 100644
    void startRecv();
    float packetScoreInt(float snr, int sf, int packet_len);
    virtual bool isReceivingPacket() =0;
-@@ -36,6 +36,12 @@ public:
+@@ -36,7 +36,13 @@ public:
    }
  
    void begin() override;
+-  virtual void powerOff() { _radio->sleep(); }
 +  uint8_t rxState() const;
 +  void rxToIdle();
 +  void rxStart();
 +  bool rxArriving();
 +  void rxMarkReady();
 +  void idle();
-   virtual void powerOff() { _radio->sleep(); }
++  virtual void powerOff() { modRxQuiesce(_radio); _radio->sleep(); }   // the sleep command reaches an awake chip
    int recvRaw(uint8_t* bytes, int sz) override;
    uint32_t getEstAirtimeFor(int len_bytes) override;
+   bool startSendRaw(const uint8_t* bytes, int len) override;
 @@ -46,7 +52,7 @@ public:
    bool isChannelActive();
  

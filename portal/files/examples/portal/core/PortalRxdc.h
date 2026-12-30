@@ -8,7 +8,7 @@ namespace portal {
 enum RxdcPortalMode : uint8_t { RXDC_AUTO = 0, RXDC_OFF = 1 };
 
 // SetRxDutyCycle flags; zero is the default (FEM gate on, false-preamble timeout off).
-enum : uint8_t { RXDC_FLAG_FEM_OFF = 0x01, RXDC_FLAG_TIMEOUT_ON = 0x02, RXDC_FLAGS_KNOWN = 0x03 };
+enum : uint8_t { RXDC_FLAG_FEM_OFF = 0x01, RXDC_FLAG_TIMEOUT_ON = 0x02, RXDC_FLAGS_KNOWN = 0x03, RXDC_FLAGS_KNOWN_LR11X0 = 0x01 };
 
 // Why the duty cycle is held off; GetRxDutyCycle reports the set bits.
 enum : uint8_t {
@@ -45,8 +45,11 @@ private:
   bool _seen = false;
 };
 
-// SetRxDutyCycle payload: [mode] or [mode, flags]. Returns 0, or an error code (flags left unchanged with one byte).
-uint8_t rxdcSetParse(const uint8_t* data, uint16_t len, uint8_t* mode, uint8_t* flags);
+// SetRxDutyCycle payload: [mode] or [mode, flags]; known is the board's flag set. Returns 0, or an error code (flags left unchanged with one byte).
+uint8_t rxdcSetParse(const uint8_t* data, uint16_t len, uint8_t* mode, uint8_t* flags, uint8_t known = RXDC_FLAGS_KNOWN);
+
+// Capability bits for the duty cycle and the FEM gate (CAP_RXDC, CAP_FEM_GATE).
+uint32_t rxdcCapabilities(bool rxdc, bool fem_gate);
 
 // GetRxDutyCycle state codes.
 enum : uint8_t {
@@ -75,9 +78,10 @@ struct RxdcStatus {
   uint16_t rx_age_s;                      // s since the last packet read, 0xFFFF none (0.2.28+)
   uint32_t agc_max_us;                    // longest AGC reset since the last read (0.2.29+)
   uint32_t agc_wake_retries;              // AGC resets whose wake needed a second NSS pulse (0.2.29+)
+  uint32_t radio_resets;                  // stuck-BUSY radio resets since boot; 0 on SX1262 boards (0.2.51+)
 };
 
-static const uint16_t RXDC_STATUS_LEN = 55;
+static const uint16_t RXDC_STATUS_LEN = 59;
 uint16_t rxdcStatusEncode(const RxdcStatus& s, uint8_t out[RXDC_STATUS_LEN]);
 
 }  // namespace portal
