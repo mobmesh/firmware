@@ -163,6 +163,13 @@ def write_envs(cfg, up, extra_flags, framework=None):
              f"-D PORTAL_UPSTREAM_VERSION=\\\"{upstream_version(cfg)}\\\""]
     common = list(cfg.get("build_flags", [])) + list(shared.get("build_flags", [])) + stamp + extra_flags
     shared_src = [f"  {f}" for f in shared.get("build_src_filter", [])]
+    # nRF52: MobMesh's own sources at -Os (scripts/pio_mobmesh_os.py); upstream's keep the framework's -Ofast.
+    size_sources = []
+    if any(t.get("nrf52") for t in cfg["targets"]):
+        shutil.copy(os.path.join(REPO, "scripts", "pio_mobmesh_os.py"), up)
+        listed = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "generate-board-config.py"), "mobmesh-sources",
+                                 "--mods", ",".join(shared.get("mods") or [])], capture_output=True, text=True, check=True).stdout
+        size_sources = ["examples/portal/"] + listed.split()
     for t in cfg["targets"]:
         flags = common + list(t.get("build_flags", []))
         if t.get("base_section"):
@@ -187,8 +194,8 @@ def write_envs(cfg, up, extra_flags, framework=None):
                 lines.append("  ${" + base + ".build_unflags}")
         if t.get("nrf52"):
             # Patched Bluefruit52Lib copy that refuses pairing (portal_bluefruit.py).
-            lines += ["extra_scripts =", "  ${" + base + ".extra_scripts}", "  pre:portal_bluefruit.py",
-                      "lib_extra_dirs = portal_libs"]
+            lines += ["extra_scripts =", "  ${" + base + ".extra_scripts}", "  pre:portal_bluefruit.py", "  pre:pio_mobmesh_os.py",
+                      "lib_extra_dirs = portal_libs", "custom_mobmesh_sources ="] + [f"  {s}" for s in size_sources]
         # ESP32 targets take the pinned framework; PORTAL_PLATFORM_PACKAGES overrides it for local trials.
         if os.environ.get("PORTAL_PLATFORM_PACKAGES"):
             lines.append("platform_packages = " + os.environ["PORTAL_PLATFORM_PACKAGES"])

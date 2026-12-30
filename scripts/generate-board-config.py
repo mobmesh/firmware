@@ -31,9 +31,13 @@ Single source of truth for per-board config, split three ways:
   - "compose-mods" validates each selected mod's integration declaration and
                    generates the shim-owned hook and CLI aggregate sources.
 
+  - "mobmesh-sources" lists the upstream-root paths of the C/C++ sources the
+                   selected mods put into the tree (copied and generated).
+
 Requires PyYAML (pip install pyyaml).
 """
 import argparse
+import configparser
 import gzip
 import json
 import re
@@ -53,6 +57,8 @@ from project_config import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# nRF52 pre-script that builds MobMesh's own sources at -Os; upstream's stay at the framework's -Ofast.
+SIZE_SCRIPT = REPO_ROOT / "scripts" / "pio_mobmesh_os.py"
 SYMBOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # The bootloader offset is a fixed per-chip-family constant, not encoded in
@@ -1104,6 +1110,71 @@ def find_value_block_end(section_lines: list, key_idx: int):
     return last
 
 
+def mobmesh_sources(mods: list) -> list[str]:
+    """Upstream-root paths of every C/C++ source the mods copy in or generate, in mod order."""
+    sources = []
+    for mod in mods:
+        definition = load_mod_definition(mod)
+        files = REPO_ROOT / "mods" / mod / "files"
+        if files.is_dir():
+            sources += [path.relative_to(files).as_posix() for path in sorted(files.rglob("*"))
+                        if path.suffix in (".c", ".cpp") and path.is_file()]
+        composition = definition.composition
+        for output in ((composition.hooks, composition.cli) if composition else ()):
+            if output and Path(output).suffix in (".c", ".cpp"):
+                sources.append(Path(output).as_posix())
+    return list(dict.fromkeys(sources))
+
+
+def ini_chain_has(upstream_root: Path, section: str, option: str) -> bool:
+    """True if an upstream ini section, or one it extends, sets option (a missing ${sec.opt} breaks the build)."""
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    ini.read([upstream_root / "platformio.ini"] + sorted((upstream_root / "variants").glob("*/platformio.ini")))
+    seen = set()
+    while section and section not in seen and ini.has_section(section):
+        seen.add(section)
+        if ini.has_option(section, option):
+            return True
+        section = ini.get(section, "extends", fallback="").split(",")[0].strip()
+    return False
+
+
+def add_size_script(section_lines: list, env: str, ini_path: Path, mods: list) -> None:
+    """Adds the -Os pre-script and its source list to an nRF52 env, keeping every inherited extra script."""
+    upstream_root = ini_path.parent.parent.parent
+    shutil.copy(SIZE_SCRIPT, upstream_root / SIZE_SCRIPT.name)
+    indent = "  "
+    # PlatformIO splits multi-value options on newlines, so each script needs its own line.
+    entry = f"{indent}pre:{SIZE_SCRIPT.name}\n"
+    added = []
+    es_idx = find_key_line(section_lines, "extra_scripts")
+    if es_idx is not None:
+        es_end = find_value_block_end(section_lines, es_idx)
+        section_lines[es_end + 1 : es_end + 1] = [entry]
+    else:
+        ex_idx = find_key_line(section_lines, "extends")
+        bases = section_lines[ex_idx].split("=", 1)[1].split(",") if ex_idx is not None else []
+        bases = [b.strip() for b in bases if b.strip()]
+        if len(bases) > 1:
+            sys.exit(f"error: [env:{env}] in {ini_path} extends {len(bases)} sections; "
+                     "cannot tell which one's extra_scripts to keep")
+        added.append("extra_scripts =\n")
+        if bases and ini_chain_has(upstream_root, bases[0], "extra_scripts"):
+            added.append(f"{indent}${{{bases[0]}.extra_scripts}}\n")
+        added.append(entry)
+    added.append("custom_mobmesh_sources =\n")
+    added += [f"{indent}{path}\n" for path in mobmesh_sources(mods)]
+    sf_idx = find_key_line(section_lines, "build_src_filter")
+    if sf_idx is None:
+        sys.exit(f"error: 'build_src_filter =' not found in [env:{env}] section of {ini_path}")
+    sf_end = find_value_block_end(section_lines, sf_idx)
+    section_lines[sf_end + 1 : sf_end + 1] = added
+
+
+def cmd_mobmesh_sources(args):
+    print("\n".join(mobmesh_sources(selected_mods(args.mods))))
+
+
 def cmd_copy_src(args):
     """Copy each mod's own source into the upstream clone, before any patch applies.
 
@@ -1330,6 +1401,10 @@ def cmd_inject_env(args):
             sys.exit(f"error: 'build_src_filter =' not found in [env:{env}] section of {ini_path}")
         section_lines[sf_idx + 1 : sf_idx + 1] = [f"{indent}{e}\n" for e in src_filter_entries]
 
+    size_script = board_profile.platform == "nrf52"
+    if size_script:
+        add_size_script(section_lines, env, ini_path, mods)
+
     if ota_page_mod:
         # The mod serves the page and identity itself, so upstream's OTA web library -- ~53 KB
         # of embedded page -- is dropped, keeping the rest of upstream's own dependency list.
@@ -1374,6 +1449,7 @@ def cmd_inject_env(args):
         + (f", {len(append_flag_lines)} appended flag(s)" if append_flag_lines else "")
         + (", 1 partitions override" if partitions_override else "")
         + (f", {len(src_filter_entries)} build_src_filter entrie(s)" if src_filter_entries else "")
+        + (f", {SIZE_SCRIPT.name}" if size_script else "")
         + f" into [env:{env}] in {ini_path}"
     )
 
@@ -1435,6 +1511,10 @@ def main():
              "PlatformIO splits on spaces, so use the joined form (-UFOO, not -U FOO).",
     )
     p_ie.set_defaults(func=cmd_inject_env)
+
+    p_ms = sub.add_parser("mobmesh-sources", help="list the C/C++ sources the selected mods put into the tree")
+    p_ms.add_argument("--mods", required=True, help="comma-separated mod names")
+    p_ms.set_defaults(func=cmd_mobmesh_sources)
 
     p_cs = sub.add_parser("copy-src", help="copy each mod's own source into the upstream clone")
     p_cs.add_argument("--upstream", required=True, help="path to the upstream clone's root")

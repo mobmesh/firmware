@@ -9,6 +9,7 @@ import glob
 import importlib.util
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -257,6 +258,19 @@ class UpstreamCouplingTestCase(unittest.TestCase):
         self.assertIn("groups.setdefault((t['role'], family(t['board_id'])), [])", workflow)
         self.assertIn("t['mods'] + extras", workflow)
         self.assertIn('compose-mods --upstream dev-src --mods "$mods"', workflow)
+
+    def test_drift_canary_parses_the_env_from_every_spec_loop(self):
+        """The vanilla rebuild once took the upstream variant for the env, so a patch break always read as upstream's."""
+        workflow = Path(REPO_ROOT, ".github/workflows/patch-drift-canary.yml").read_text()
+        printed = re.search(r"print\('\|'\.join\(\[(.*)\]\)\)", workflow).group(1)
+        self.assertEqual(printed, "','.join(mods), t['board_id'], t['build_env'], t['upstream_variant']")
+        parses = [line.strip() for line in workflow.splitlines() if "env=${" in line and "SPEC" in line]
+        self.assertEqual(len(parses), 2, parses)
+        for parse in parses:
+            with self.subTest(parse=parse):
+                script = f'SPEC="shim,core|heltec_v4|heltec_v4_repeater|heltec_v4_variant"; {parse}; printf %s "$env"'
+                got = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
+                self.assertEqual(got, "heltec_v4_repeater")
 
     def test_radio_build_epoch_reaches_release_and_canary_builds(self):
         for name in ("build-release.yml", "patch-drift-canary.yml"):

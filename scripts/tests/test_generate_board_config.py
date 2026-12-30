@@ -318,6 +318,149 @@ class InjectEnvTestCase(unittest.TestCase):
         self.assertIn("+<helpers/esp32/CommonCliMods.cpp>", result)
 
 
+# Mirrors upstream's nRF52 layout: the env inherits its extra scripts through a board section.
+NRF52_INI = """[env:RAK_4631_repeater]
+extends = rak4631
+build_flags =
+  ${rak4631.build_flags}
+  -D MAX_NEIGHBOURS=50
+;  -D MESH_DEBUG=1
+build_src_filter = ${rak4631.build_src_filter}
+  +<../examples/simple_repeater>
+lib_deps =
+  foo
+"""
+NRF52_BASE_INI = """[nrf52_base]
+extra_scripts = create-uf2.py
+
+[rak4631]
+extends = nrf52_base
+"""
+
+
+class SizeScriptTestCase(InjectEnvTestCase):
+    """nRF52 envs get scripts/pio_mobmesh_os.py and the list of MobMesh sources it builds at -Os."""
+
+    def _setup(self, platform="nrf52", ini=NRF52_INI):
+        self._write(
+            "mods/shim/mod.yaml",
+            "name: shim\ncomposition:\n  outputs:\n"
+            "    hooks: src/helpers/ModHooks.cpp\n"
+            "    cli: src/helpers/esp32/CommonCliMods.cpp\n",
+        )
+        self._write("mods/core/mod.yaml", "name: core\n")
+        self._write("mods/core/files/src/helpers/CoreCli.cpp", "")
+        self._write("mods/core/files/src/helpers/query/QueryCore.cpp", "")
+        self._write("mods/core/files/src/helpers/CoreIntegration.h", "")
+        self._make_overrides("rak4631", f"platform: {platform}\nbuild_values: {{}}\npartitions_override: null\n")
+        self._write("up/platformio.ini", NRF52_BASE_INI)
+        return self._write("up/variants/rak4631/platformio.ini", ini)
+
+    def test_nrf52_env_keeps_inherited_scripts_and_lists_mobmesh_sources(self):
+        ini_path = self._setup()
+        self._run(ini_path, board="rak4631", env="RAK_4631_repeater", mods="shim,core")
+        lines = ini_path.read_text().splitlines()
+        start = lines.index("extra_scripts =")
+        self.assertEqual(lines[start + 1:start + 3], ["  ${rak4631.extra_scripts}", "  pre:pio_mobmesh_os.py"])
+        listed = lines.index("custom_mobmesh_sources =")
+        self.assertEqual(lines[listed + 1:listed + 5], [
+            "  src/helpers/ModHooks.cpp", "  src/helpers/esp32/CommonCliMods.cpp",
+            "  src/helpers/CoreCli.cpp", "  src/helpers/query/QueryCore.cpp"])
+        self.assertTrue(lines[listed + 5].startswith("lib_deps"))
+        self.assertEqual((ini_path.parents[2] / "pio_mobmesh_os.py").read_text(), gbc.SIZE_SCRIPT.read_text())
+
+    def test_existing_extra_scripts_gain_their_own_line(self):
+        ini_path = self._setup(ini=NRF52_INI.replace("lib_deps =", "extra_scripts = ${rak4631.extra_scripts}\nlib_deps ="))
+        self._run(ini_path, board="rak4631", env="RAK_4631_repeater", mods="shim,core")
+        text = ini_path.read_text()
+        self.assertIn("extra_scripts = ${rak4631.extra_scripts}\n  pre:pio_mobmesh_os.py\n", text)
+        self.assertEqual(text.count("extra_scripts"), 2)
+
+    def test_chain_without_extra_scripts_gets_the_script_alone(self):
+        ini_path = self._setup()
+        self._write("up/platformio.ini", "[nrf52_base]\n\n[rak4631]\nextends = nrf52_base\n")
+        self._run(ini_path, board="rak4631", env="RAK_4631_repeater", mods="shim,core")
+        self.assertIn("extra_scripts =\n  pre:pio_mobmesh_os.py\ncustom_mobmesh_sources =\n", ini_path.read_text())
+
+    def test_two_extends_hard_fail(self):
+        ini_path = self._setup(ini=NRF52_INI.replace("extends = rak4631", "extends = rak4631, other"))
+        with self.assertRaises(SystemExit):
+            self._run(ini_path, board="rak4631", env="RAK_4631_repeater", mods="shim,core")
+
+    def test_esp32_env_is_left_at_its_framework_flags(self):
+        ini_path = self._setup(platform="esp32")
+        self._run(ini_path, board="rak4631", env="RAK_4631_repeater", mods="shim,core")
+        text = ini_path.read_text()
+        self.assertNotIn("pio_mobmesh_os", text)
+        self.assertNotIn("custom_mobmesh_sources", text)
+        self.assertFalse((ini_path.parents[2] / "pio_mobmesh_os.py").exists())
+
+
+class SizeScriptFlagsTestCase(unittest.TestCase):
+    """The pre-script's flag rewrite, and the listed sources it applies to, run outside SCons."""
+
+    def _load(self, project, listed):
+        class Env(dict):
+            def subst(self, value):
+                return str(project) if value == "$PROJECT_DIR" else value
+
+            def GetProjectOption(self, name, default=None):
+                return listed if name == "custom_mobmesh_sources" else default
+
+            def AddBuildMiddleware(self, callback):
+                self.middleware = callback
+
+        env = Env()
+        source = gbc.SIZE_SCRIPT.read_text()
+        scope = {"Import": lambda name: None, "env": env, "__name__": "pio_mobmesh_os"}
+        exec(compile(source, str(gbc.SIZE_SCRIPT), "exec"), scope)
+        return env, scope
+
+    def test_ofast_becomes_os_and_the_inline_limit_goes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _env, scope = self._load(tmp, "")
+            flags = ["-mthumb", "-Ofast", "-ffunction-sections", "--param", "max-inline-insns-single=500",
+                     "--param", "max-unrolled-insns=4", "--param=max-inline-insns-single=9", "-Wall"]
+            self.assertEqual(scope["size_flags"](flags),
+                             ["-mthumb", "-Os", "-ffunction-sections", "--param", "max-unrolled-insns=4", "-Wall"])
+
+    def test_only_listed_sources_are_rebuilt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            for rel in ("src/helpers/CoreCli.cpp", "src/Mesh.cpp", "examples/portal/main.cpp"):
+                (project / rel).parent.mkdir(parents=True, exist_ok=True)
+                (project / rel).write_text("")
+            env, _scope = self._load(project, "src/helpers/CoreCli.cpp\nexamples/portal/")
+
+            class Node:
+                def __init__(self, rel):
+                    self.path = str(project / rel)
+
+                def srcnode(self):
+                    return self
+
+                def get_abspath(self):
+                    return self.path
+
+            class Builder(dict):
+                def Object(self, node, **kw):
+                    return ("rebuilt", node.path, kw["CCFLAGS"])
+
+            benv = Builder(CCFLAGS=["-Ofast", "--param", "max-inline-insns-single=500"])
+            for rel, rebuilt in (("src/helpers/CoreCli.cpp", True), ("examples/portal/main.cpp", True),
+                                 ("src/Mesh.cpp", False)):
+                with self.subTest(rel=rel):
+                    node = Node(rel)
+                    got = env.middleware(benv, node)
+                    self.assertEqual(got == ("rebuilt", node.path, ["-Os"]), rebuilt)
+                    self.assertEqual(got is node, not rebuilt)
+
+    def test_a_listed_source_missing_from_the_tree_fails_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                self._load(tmp, "src/helpers/Gone.cpp")
+
+
 class BoardsJsonTestCase(unittest.TestCase):
     """cmd_boards_json: the per-variant postFlashCommands passthrough."""
 

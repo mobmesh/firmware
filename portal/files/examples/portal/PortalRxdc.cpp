@@ -66,6 +66,8 @@ public:
     // The preamble flag is reported as upstream's continuous receive does, so listen-before-talk sees a packet starting.
     // DIO1 also reports a receive timeout and a header error, so the driver restarts receive instead of leaving the radio idle; continuous receive keeps RX done alone.
     mask_dirty = true;
+    // startReceiveDutyCycle never drives an RXEN/TXEN RF switch, which standby() leaves idle.
+    r->getMod()->setRfSwitchState(Module::MODE_RX);
     return r->startReceiveDutyCycle(rx_us, sleep_us, RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED),
                                     RADIOLIB_IRQ_RX_DEFAULT_MASK | (1UL << RADIOLIB_IRQ_TIMEOUT) | (1UL << RADIOLIB_IRQ_HEADER_ERR));
   }

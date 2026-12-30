@@ -37,7 +37,12 @@ bool modPowerSavingOn() {
 }
 
 void modCliDispatch(uint32_t sender_timestamp, char* command, char* reply) {
+#if !defined(MOBMESH_PORTAL)
   if (bound.cli) bound.cli->handleCommand(sender_timestamp, command, reply);
+#else
+  // The portal binds no node CLI, and the call alone would link all of upstream's.
+  (void)sender_timestamp; (void)command; (void)reply;
+#endif
 }
 
 bool modPolicyRead(ModPolicyValues* out) {

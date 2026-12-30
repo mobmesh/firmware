@@ -1,5 +1,10 @@
 #pragma once
 
+// Fast math folds isnan()/isfinite() to constants; on nRF52 scripts/pio_mobmesh_os.py builds MobMesh sources without it.
+#if defined(__FAST_MATH__)
+#error "MobMesh sources must not build with -ffast-math (-Ofast): NaN and infinity checks would be compiled out"
+#endif
+
 #include <helpers/ModHooks.h>
 
 // Runs after every other mod: answers `q` and `qr`, names the build in `ver`, serves stats-* over the remote CLI and refuses a poweroff no mod can wake from.

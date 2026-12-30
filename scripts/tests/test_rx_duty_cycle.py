@@ -32,5 +32,28 @@ class RxDutyCycleHostTestCase(unittest.TestCase):
         self.run_case("test_engine", "RxdcEngine.cpp", "RxdcGeometry.cpp")
 
 
+ARMS = (SOURCES / "RxDutyCycleIntegration.cpp", REPO_ROOT / "portal" / "files" / "examples" / "portal" / "PortalRxdc.cpp")
+ARM_START = "  int16_t arm(uint32_t rx_us, uint32_t sleep_us) override {\n"
+SWITCH_RX = "r->getMod()->setRfSwitchState(Module::MODE_RX);"
+
+
+class RxDutyCycleRfSwitchTestCase(unittest.TestCase):
+    """RadioLib's standby() drives an RXEN/TXEN switch idle and startReceiveDutyCycle never sets it back, so arm() must."""
+
+    def arm_statements(self, path):
+        text = path.read_text()
+        start = text.index(ARM_START) + len(ARM_START)
+        body = text[start:text.index("\n  }\n", start)]
+        return [line.strip() for line in body.splitlines() if line.strip() and not line.strip().startswith("//")]
+
+    def test_switch_selects_receive_right_before_the_duty_cycle_starts(self):
+        for path in ARMS:
+            with self.subTest(path=path.relative_to(REPO_ROOT)):
+                statements = self.arm_statements(path)
+                start = next(i for i, s in enumerate(statements) if "startReceiveDutyCycle(" in s)
+                self.assertEqual(statements[start - 1], SWITCH_RX)
+                self.assertEqual(sum(SWITCH_RX in s for s in statements), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

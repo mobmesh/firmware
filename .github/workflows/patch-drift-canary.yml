@@ -339,7 +339,7 @@ jobs:
           git clone --quiet --branch dev "https://github.com/${UPSTREAM_REPO}.git" vanilla-src
           VERDICT=upstream
           for SPEC in $FAILED; do
-            rest=${SPEC#*|}; env=${rest##*|}
+            rest=${SPEC#*|}; rest=${rest#*|}; env=${rest%%|*}
             if (cd vanilla-src && pio run -e "$env" > "../vanilla-$env.log" 2>&1); then
               VERDICT=patches
             else
