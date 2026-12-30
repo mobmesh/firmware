@@ -8,8 +8,8 @@ diff --git a/src/helpers/ModHooks.cpp b/src/helpers/ModHooks.cpp
 +#include "../../examples/portal/PortalRxdc.h"
  
  bool modRadioInit(const char* build_id) {
- 
-@@ -60,8 +61,7 @@
+   coreBeforeRadioInit();
+@@ -62,8 +63,7 @@ bool modIdleRestAllowed() {
  
  int16_t modRxMode(ModRxEvent event, PhysicalLayer* radio) {
    modRadioRxObserve(event);
@@ -19,7 +19,7 @@ diff --git a/src/helpers/ModHooks.cpp b/src/helpers/ModHooks.cpp
  }
  
  void modObserveRecv(const mesh::Packet* packet, bool accepted,
-@@ -125,6 +125,7 @@
+@@ -146,6 +146,7 @@ void     modRadioRxMarkReady()            { radio_driver.rxMarkReady(); }
  float    modRadioCurrentRssi()            { return radio_driver.getCurrentRSSI(); }
  void     modBeforeAgcReset() {
    coreAgcReset();
