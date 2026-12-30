@@ -95,7 +95,18 @@ static void usbTxKick() {
   was_plugged = plugged;
   int free_now = Serial.availableForWrite();
   if (free_now > most_free) most_free = free_now;
-  if (free_now < most_free && HWCDC::isPlugged()) usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+  static int last_free = -1;
+  if (free_now < most_free && plugged) {
+    usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+    // A plug blip inside the ISR clears IN_EMPTY with nothing left to raise it; flushing the empty FIFO raises it again.
+    if (free_now == last_free && usb_serial_jtag_ll_txfifo_writable()) usb_serial_jtag_ll_txfifo_flush();
+  }
+  last_free = free_now;
+  // HWCDC sends no zero-length packet, so output ending on a full 64-byte packet waits in the host for more: one spare FEND (an empty KISS frame) follows each burst.
+  static uint32_t seen = 0;
+  static bool tail_due = false;
+  if (usb_port.written() != seen) { seen = usb_port.written(); tail_due = true; }
+  else if (tail_due && free_now == most_free && plugged) { static const uint8_t fend = 0xC0; Serial.write(&fend, 1); tail_due = false; }
 }
 #else
 static uint32_t usb_unplug_blips = 0;

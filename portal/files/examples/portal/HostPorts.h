@@ -23,6 +23,7 @@ class StreamPort : public rbm::HostPort {
   Stream& _s;
   bool (*_present)();
   bool (*_ready)();
+  uint32_t _written = 0;
 public:
   // present: whether a host has the port open (Serial's bool: DTR on nRF52 and TinyUSB, USB host seen on ESP32 HWCDC); nullptr = always.
   // ready: whether output is worth queuing at all (ESP32: a host enumerates the port); nullptr = always.
@@ -40,8 +41,11 @@ public:
     int avail = _s.availableForWrite();
     if (avail <= 0) return 0;
     if (avail > len) avail = len;
-    return (int)_s.write(buf, (size_t)avail);
+    const int n = (int)_s.write(buf, (size_t)avail);
+    _written += (uint32_t)n;
+    return n;
   }
+  uint32_t written() const { return _written; }   // bytes handed to the stream so far
   // As the stock modem, output is attempted whenever ready() allows; a host that never reads is handled by the mux stall timeout.
   bool isReady() override { return _ready ? _ready() : true; }
   bool hostPresent() override { return _present ? _present() : true; }
