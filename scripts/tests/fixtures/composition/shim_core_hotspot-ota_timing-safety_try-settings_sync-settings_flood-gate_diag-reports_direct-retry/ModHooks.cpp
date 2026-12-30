@@ -14,6 +14,7 @@
 #include <helpers/direct_retry/DirectRetryIntegration.h>
 
 bool modRadioInit(const char* build_id) {
+  coreBeforeRadioInit();
   hotspotOtaBeforeRadioInit();
   if (!hotspotOtaRadioInit(build_id)) return false;
   modAgcGuardInit();

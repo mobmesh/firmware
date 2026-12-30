@@ -15,3 +15,5 @@ integration:
     # First in each list: the radio is back on its main channel before any other mod acts.
     agc_reset: coreAgcReset
     before_deep_sleep: coreBeforeDeepSleep
+    # First at boot: REG1 is on DC-DC before the radio draws its first current.
+    before_radio_init: coreBeforeRadioInit

@@ -15,7 +15,7 @@
 #include <helpers/media_mesh/MediaMeshIntegration.h>
 
 bool modRadioInit(const char* build_id) {
-
+  coreBeforeRadioInit();
   if (!modBoardRadioInit()) return false;
   modAgcGuardInit();
   return true;

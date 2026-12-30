@@ -127,6 +127,8 @@ void coreUlpGive(uint8_t owner);
 
 void coreAgcReset();
 void coreBeforeDeepSleep();
+// Boards flagged MOBMESH_NRF52_DCDC switch the nRF52840's REG1 regulator to DC-DC; no-op elsewhere.
+void coreBeforeRadioInit();
 
 // SX1262 AGC lock-up guard: b5 sets 0x08B5 bit 0 (upstream's), a3 keeps only bit 0 of 0x08A3 (ST's); never both on.
 enum CoreAgcGuard : uint8_t { CORE_AGC_GUARD_B5 = 1, CORE_AGC_GUARD_A3 = 2 };

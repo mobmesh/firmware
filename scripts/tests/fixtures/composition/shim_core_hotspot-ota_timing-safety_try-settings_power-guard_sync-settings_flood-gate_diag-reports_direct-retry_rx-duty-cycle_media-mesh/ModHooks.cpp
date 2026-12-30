@@ -17,6 +17,7 @@
 #include <helpers/media_mesh/MediaMeshIntegration.h>
 
 bool modRadioInit(const char* build_id) {
+  coreBeforeRadioInit();
   hotspotOtaBeforeRadioInit();
   powerGuardBeforeRadioInit();
   if (!hotspotOtaRadioInit(build_id)) return false;

@@ -13,6 +13,11 @@ capabilities:
   deep_sleep_rail_shutdown: false
   sx1262_radio: true
 
+# Injected as build flags into this board's PlatformIO environments.
+build_values:
+  # The schematic carries the DCC inductor but upstream's begin() skips DC-DC; core switches REG1 to DC-DC.
+  MOBMESH_NRF52_DCDC: 1
+
 # Pin numbers are the nRF52840's own; the radio is emulated, so these must match upstream's wiring.
 qemu:
   enabled: true
