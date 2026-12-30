@@ -867,7 +867,7 @@ Wireless Tracker V2, and off on other boards until it has been tested on them.
 | See what the radio is doing | `get radio.rxdc` | The mode, and whether the radio is sleeping between listens now |
 | Save power while power saving is on | `set radio.rxdc auto` | The radio sleeps between listens whenever power saving runs |
 | Always listen continuously | `set radio.rxdc off` | Stock behavior, even with power saving on |
-| Also save the LNA's power | `set radio.fem.rxdc on` | Heltec V4.3, T096 and Wireless Tracker V2 only; on by default |
+| Also save the LNA's power | `set radio.fem.rxdc on` | Heltec V4.3, V4.3 R8, T096 and Wireless Tracker V2 only; on by default |
 
 See the [full rx-duty-cycle syntax](#15-complete-command-and-syntax-reference) at the end.
 

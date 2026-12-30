@@ -39,3 +39,5 @@ board_ids:
     board: heltec_t096
   - id: 19
     board: heltec_tracker_v2
+  - id: 20
+    board: heltec_v4_r8

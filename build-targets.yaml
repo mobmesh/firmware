@@ -27,7 +27,7 @@ targets:
     role: repeater
     build_env: heltec_v4_repeater
     vendor_flasher_assets: true
-    # heltec_v4 only: its battery divider is the one that has been bench-measured.
+    # power-guard on the V4 and R8 only: the V4's battery divider is the one that has been bench-measured.
     mods: [hotspot-ota, timing-safety, try-settings, power-guard, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
     # Headless: drops the OLED and the button's long-press power-off.
     # Joined form -- PlatformIO splits "-U FOO" into a bare -U.
@@ -39,6 +39,23 @@ targets:
     vendor_flasher_assets: false
     mods: [hotspot-ota, timing-safety, try-settings, sync-settings, direct-retry]
     # qemu_boot_check: false   # opt this role out of the emulator gate
+
+  # V4.3-R8: own pins and images; power-guard uses the V4's battery thresholds.
+  - board: heltec_v4_r8
+    role: repeater
+    build_env: heltec_v4_r8_repeater
+    vendor_flasher_assets: true
+    beta: true
+    mods: [hotspot-ota, timing-safety, try-settings, power-guard, sync-settings, flood-gate, diag-reports, direct-retry, rx-duty-cycle, media-mesh]
+    # rx-duty-cycle ships off here until tested on the board; `set radio.rxdc auto` opts in.
+    build_flags_append: ["-UDISPLAY_CLASS", "-DRXDC_DEFAULT_AUTO=0"]
+
+  - board: heltec_v4_r8
+    role: room_server
+    build_env: heltec_v4_r8_room_server
+    vendor_flasher_assets: false
+    beta: true
+    mods: [hotspot-ota, timing-safety, try-settings, sync-settings, direct-retry]
 
   - board: xiao_c3
     role: repeater

@@ -22,6 +22,8 @@ class CurrentProjectModelTestCase(unittest.TestCase):
         self.assertEqual(set(rows), {
             ("heltec_v4", "repeater"),
             ("heltec_v4", "room_server"),
+            ("heltec_v4_r8", "repeater"),
+            ("heltec_v4_r8", "room_server"),
             ("xiao_c3", "repeater"),
             ("xiao_c3", "room_server"),
             ("grumpy_node", "repeater"),
@@ -60,6 +62,10 @@ class CurrentProjectModelTestCase(unittest.TestCase):
         self.assertEqual(rows[("waveshare_esp32s3_lr1121", "repeater")].asset_basename,
                          "waveshare_esp32s3_lr1121_rep_mobmesh_beta")
         self.assertEqual(rows[("heltec_v4", "room_server")].ota_role_id, 2)
+        self.assertEqual(rows[("heltec_v4_r8", "repeater")].asset_basename, "heltec_v4_r8_rep_mobmesh_beta")
+        self.assertEqual(rows[("heltec_v4_r8", "room_server")].ota_board_id, 20)
+        self.assertEqual(rows[("heltec_v4_r8", "repeater")].mods, rows[("heltec_v4", "repeater")].mods)
+        self.assertEqual(rows[("heltec_v4_r8", "room_server")].mods, rows[("heltec_v4", "room_server")].mods)
         self.assertEqual(rows[("heltec_v4", "repeater")].mods,
                          ("shim", "core", "hotspot-ota", "timing-safety", "try-settings", "power-guard", "sync-settings",
                           "flood-gate", "diag-reports", "direct-retry", "rx-duty-cycle", "media-mesh"))
