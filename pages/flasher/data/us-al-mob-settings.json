@@ -12,6 +12,7 @@
     "set loop.detect minimal",
     "set agc.reset.interval 16",
     "set multi.acks 1",
+    "set txdelay 1.0",
 
     {
       "if_mod": "sync-settings",
