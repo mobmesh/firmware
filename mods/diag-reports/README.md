@@ -39,7 +39,7 @@ See: diag radio.rfscan
 ```
 
 - Every observation is kept by hour of day, so a symptom is blamed on the cause active in the same hours: a link that drops only in the loud hours is noise, not the link.
-- Causes weighed: noise, a blocker beside the channel, receiver freezes, lost lock-up protection, LNA overload or fault, the node's own antenna, a neighbour that does not hear us, collisions, channel load, cold, load drain, the panel, heat, the clock.
+- Causes weighed: noise, a blocker beside the channel, receiver freezes, lost lock-up protection, LNA overload or fault, the node's own antenna, a neighbour that does not hear us, collisions, channel load, cold, load drain, the panel, heat, the clock, the radio chip not answering.
 - How sure: the same cause in the same hours across recorded days.
 
 ## Guard

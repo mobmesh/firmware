@@ -11,7 +11,7 @@
 // The diag engine: evidence in, competing causes scored, each symptom attributed to the cause that explains it, one fix out. Pure.
 
 enum DiagAreaId : uint8_t {
-  AREA_LINKS, AREA_LNA, AREA_NEARBY, AREA_NOISE, AREA_GUARD, AREA_DECODES, AREA_BATTERY, AREA_LOAD, AREA_PATHS, AREA_CLOCK, AREA_COUNT,
+  AREA_LINKS, AREA_LNA, AREA_NEARBY, AREA_NOISE, AREA_GUARD, AREA_DECODES, AREA_BATTERY, AREA_LOAD, AREA_PATHS, AREA_CLOCK, AREA_RADIO, AREA_COUNT,
 };
 
 enum DiagCause : uint8_t {
@@ -37,6 +37,7 @@ enum DiagCause : uint8_t {
   CAUSE_CLOCK,
   CAUSE_STRONG_NEIGHBOUR,              // a very strong neighbour swamping the receiver
   CAUSE_FOREIGN_LORA,                  // another LoRa network sharing the channel
+  CAUSE_RADIO_CHIP,                    // the processor failed to read the radio
   CAUSE_COUNT,
 };
 
@@ -82,6 +83,7 @@ struct EngineInput {
   const DiagEvidence* ev;              // the shared evidence; built by the caller from the same sources
   const char* lna_auto;                // LNA auto status ("auto: off now; on 12-14"), or nullptr when auto is off
   bool lna_auto_dead;                  // auto parked because the LNA does not work
+  uint32_t radio_read_fails;           // packet reads the radio never answered, since boot or clear stats
 };
 
 struct EngineArea {
@@ -100,6 +102,7 @@ struct EngineResult {
   uint32_t cause_hours;                // local hours the leading cause shows in; 0 = no hour pattern
   uint8_t explained;                   // areas the leading cause explains
   char headline[48];
+  char why[2][40];                     // what was seen, before the fix; empty for most causes
   char fix[2][64];
   char see[48];
   char confidence[56];

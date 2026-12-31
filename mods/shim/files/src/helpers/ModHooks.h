@@ -148,6 +148,8 @@ void    modRadioRxMarkReady();             // sets the packet-ready flag a misse
 void    modRadioToIdle();                  // core: resetAGC's state change, atomic against the interrupt; the selected AGC guard first
 void    modRadioRestartPoll(bool requested);   // core: the wrapper loop's guarded restart; requested is MOD_RX_RESTART; a packet finishing in the sub-ms claim-to-startReceive window is lost, as upstream's restart loses it
 bool    modRadioRxDone();                  // core: the wrapper's read gate; false when the wake had no RX done (a timeout or header error), true wherever the owner sets no gate
+enum { MOD_ERR_CRC_MISMATCH = -7, MOD_ERR_HEADER_DAMAGED = -24 };   // RadioLib's readData codes core's receive-error split tells apart
+bool    modRecvErrorCounts(int err);       // core: counts a failed packet read by cause (crc, hdr, nocrc, spi); true when recv_errors counts it
 bool    modRadioRxBusy();                  // core: a received packet is unread (flag set, or listening with DIO1 high); isReceiving() reports it before any scan
 bool    modRxQuiesce(PhysicalLayer* radio);   // core: stops an armed rx duty cycle before SPI; true when it stopped one
 bool    modRadioTransmitting();            // core: a send is on air (startSendRaw until the dispatcher sees it finish); the FEM stays on the PA meanwhile
@@ -219,7 +221,7 @@ bool     modRadioRawRunScript(const uint8_t* script, size_t len);   // runs retu
 bool     modRadioRawUlpMask();                 // the ULP's IRQ map, set once before a hand-over, then RX again
 void     modRadioRawAdopt(float freq, float bw, uint8_t sf, uint8_t cr, uint16_t preamble);   // RadioLib follows a ULP retune
 uint16_t modRadioRawIrqFlags();
-enum { MOD_IRQ_RX_DONE = 0x0002 };         // SX126x IRQ bit positions, as modRadioRawIrqFlags reports them (LR11x0 is mapped to match)
+enum { MOD_IRQ_RX_DONE = 0x0002, MOD_IRQ_HEADER_VALID = 0x0010, MOD_IRQ_HEADER_ERR = 0x0020, MOD_IRQ_CRC_ERR = 0x0040 };   // SX126x IRQ bit positions, as modRadioRawIrqFlags reports them (LR11x0 is mapped to match)
 bool     modRadioRawPacketWaiting();           // DIO1 high, without an SPI read
 bool     modRadioRawIsReceiving();             // a packet is arriving now
 bool     modRadioInRecvMode();

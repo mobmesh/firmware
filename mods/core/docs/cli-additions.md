@@ -22,7 +22,7 @@ Commands answered by `core` on every MobMesh build, over serial and authenticate
 | [`get radio2.ulp`](#radio2ulp) | ULP hop counters and timing |
 | [`set radio.agc.guard <b5\|a3\|default>`](#radioagcguard) | Choose the SX1262 AGC lock-up guard |
 | [`get radio.agc.guard`](#radioagcguard) | The guard in use, and whether it is the default |
-| [`get radio.health`](#radiohealth) | Receiver counts: recovered packets, recalibrations and empty wakes |
+| [`get radio.health`](#radiohealth) | Receiver counts: recovered packets, recalibrations, empty wakes and receive errors by cause |
 | [`get sleep.stats`](#sleepstats) | Idle light sleeps by what ended them: the 30 s timer, a mod's deadline or a packet |
 | [`q <item>;<item>…`](#q) | Run several read-only commands and return their replies in one |
 | [`qr`](#qr) | Send the last `q` reply again |
@@ -220,8 +220,14 @@ Receiver counts since boot or the last `clear stats`, which also zeroes them:
 | `missed` | Receive interrupts that never reached the radio driver, so the packet was found by the radio's interrupt line instead: after a light sleep or a ULP sleep. Each one is read and relayed as normal; a count that climbs fast points at the sleep path. |
 | `recal` | Receiver recalibrations: an AGC reset run on request instead of `agc.reset.interval`, which waits while rx duty cycle is armed, calibrating or paused. One runs every 30 minutes, or when the CPU die temperature has moved 5 °C either way since the last calibration, and only when the receiver is listening with no packet unread or arriving and none being sent; otherwise it is tried again until it can. Stays 0 on builds without rx duty cycle and while the radio is not duty-cycling. |
 | `rxto` | Times the radio woke the driver without a packet to read: a receive timeout or a header error with no packet received. While rx duty cycle is armed these wake the driver, which reads nothing and restarts receive at once. `missed` counts only recovered packets, never these. Stays 0 on builds without rx duty cycle. |
+| `crc` | Packets lost to a failed payload CRC: the radio flagged a CRC error, or reported no flags to tell the cause (radios other than SX126x and LR11x0). Counted in `recv_errors`. |
+| `hdr` | Header errors with no valid header, which the radio library reports as a CRC failure: noise, not a lost packet. Not counted in `recv_errors`. |
+| `nocrc` | Packets whose header says no payload CRC; MeshCore always sends one, so this is usually a damaged header. Counted in `recv_errors`. |
+| `spi` | Any other failed read, such as a radio command timeout: driver timing, not a lost packet. Not counted in `recv_errors`. |
 
-**Response:** `> missed=<n> recal=<n> rxto=<n>`
+`recv_errors` in `stats-packets` and the app status counts `crc` + `nocrc`; stock firmware counts all four, so `crc` + `hdr` + `nocrc` + `spi` is the figure to compare against stock.
+
+**Response:** `> missed=<n> recal=<n> rxto=<n> crc=<n> hdr=<n> nocrc=<n> spi=<n>`
 
 ## sleep.stats
 

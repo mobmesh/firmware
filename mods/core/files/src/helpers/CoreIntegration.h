@@ -51,6 +51,8 @@ struct CoreIrqLock {
 };
 bool coreSleepStatsCli(char* command, char* reply);   // get sleep.stats: idle light sleeps by what ended them; zeroed on clear stats
 bool coreRestartCli(char* command, char* reply);   // get radio.health; zeroes its counts on clear stats
+struct CoreRecvErrors { uint32_t crc, hdr, nocrc, spi; };   // failed packet reads by cause, since boot or clear stats
+void coreRecvErrorsGet(CoreRecvErrors* out);
 bool coreRadioRecalRx();   // one AGC reset, only on a listening, idle receiver; false = refused, nothing changed
 bool coreRadioRestartRx(bool retry);   // guarded receive restart; false = refused, nothing changed; retry keeps it queued for the loop
 void coreRadioScanEnter(float bw);

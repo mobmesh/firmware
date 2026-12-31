@@ -20,7 +20,7 @@ static void fake(char* command, char* out, void*) {
   if (!strcmp(command, "get name")) strcpy(out, "> Bench R8");
   else if (!strcmp(command, "get radio")) strcpy(out, "> 907.525,62.5,7,5");
   else if (!strcmp(command, "get tx")) strcpy(out, "> 22");
-  else if (!strcmp(command, "get radio.health")) strcpy(out, "> missed=7 recal=3 rxto=5");
+  else if (!strcmp(command, "get radio.health")) strcpy(out, "> missed=7 recal=3 rxto=5 crc=21 hdr=4 nocrc=2 spi=1");
   else if (!strcmp(command, "diag")) strcpy(out, "link ok\nnoise floor -112 dBm, busy 3%\nbatt 4012 mV");
   else if (!strcmp(command, "get long")) { memset(out, 'x', 120); out[120] = 0; }
   else if (!strncmp(command, "get ", 4)) sprintf(out, "??: %s", command + 4);
@@ -49,11 +49,15 @@ int main() {
 
   strcpy(items, "get name;get radio.health");
   queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);
-  expect("batch radio.health", reply, "Bench R8\x1F" "missed=7 recal=3 rxto=5");
+  expect("batch radio.health", reply, "Bench R8\x1F" "missed=7 recal=3 rxto=5 crc=21 hdr=4 nocrc=2 spi=1");
 
   strcpy(items, "get radio.health|recal=;get radio.health|rxto=");
   queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);
   expect("radio.health fields", reply, "3\x1F" "5");
+
+  strcpy(items, "get radio.health|crc=;get radio.health|hdr=;get radio.health|nocrc=;get radio.health|spi=");
+  queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);
+  expect("radio.health error split", reply, "21\x1F" "4\x1F" "2\x1F" "1");   // crc= never matches inside nocrc=
 
   strcpy(items, "get long;get long;get tx");
   queryRun(items, reply, QUERY_REPLY_MAX, fake, NULL);

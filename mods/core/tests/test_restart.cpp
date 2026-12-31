@@ -38,7 +38,7 @@ void    modRadioResetAgc() { if (wrapper_refuses) return; resets++; modRadioToId
 
 static void reset() { state = MOD_RXS_RX; arriving = dio1 = started = wrapper_refuses = gate_on = false; irq_flags = 0; arriving_reads = dio1_reads = resets = irq_reads = 0; }
 static unsigned long health(const char* key) {
-  char reply[64] = {};
+  char reply[160] = {};
   CHECK(coreRestartCli((char*)"get radio.health", reply));
   CHECK(strncmp(reply, "> missed=", 9) == 0);
   const char* at = strstr(reply, key);
@@ -162,7 +162,7 @@ int main() {
   // The read gate: only a wake with RX done has a packet; a timeout or header error is counted and read as nothing.
   CHECK(rxto() == 0);
   reset(); irq_flags = IRQ_TIMEOUT;
-  CHECK(modRadioRxDone() && irq_reads == 0 && rxto() == 0);   // no owner for the gate: nothing read, nothing counted
+  CHECK(modRadioRxDone() && irq_reads == 1 && rxto() == 0);   // no owner for the gate: one read for the error split, nothing counted
   reset(); gate_on = true; irq_flags = IRQ_RX_DONE;
   CHECK(modRadioRxDone() && irq_reads == 1 && rxto() == 0);
   reset(); gate_on = true; irq_flags = IRQ_RX_DONE | IRQ_CRC_ERR;
@@ -195,6 +195,58 @@ int main() {
   state = MOD_RXS_RX | MOD_RXS_INT_READY;
   CHECK(!modRadioRxDone() && missed() == m0 + 2);
 
+  // The receive-error split: the wake's flags, read before readData, name the cause; only crc and nocrc count in recv_errors.
+  struct ErrCase { int err; uint16_t irq; const char* key; bool counts; };
+  const ErrCase err_cases[] = {
+    {MOD_ERR_CRC_MISMATCH, IRQ_RX_DONE | IRQ_CRC_ERR, " crc=", true},                       // payload CRC failed
+    {MOD_ERR_CRC_MISMATCH, IRQ_RX_DONE | 0x0010 | IRQ_CRC_ERR, " crc=", true},              // header valid, payload CRC failed
+    {MOD_ERR_CRC_MISMATCH, IRQ_CRC_ERR | IRQ_HEADER_ERR, " crc=", true},                    // CRC error wins over a header error
+    {MOD_ERR_CRC_MISMATCH, IRQ_HEADER_ERR, " hdr=", false},                                 // header error, no valid header: noise
+    {MOD_ERR_CRC_MISMATCH, IRQ_RX_DONE | IRQ_HEADER_ERR, " hdr=", false},
+    {MOD_ERR_CRC_MISMATCH, 0, " crc=", true},                                               // no flags read (other radios): conservative
+    {MOD_ERR_CRC_MISMATCH, IRQ_RX_DONE, " crc=", true},                                     // flags lack both bits: conservative
+    {MOD_ERR_HEADER_DAMAGED, IRQ_RX_DONE, " nocrc=", true},                                 // header says no payload CRC
+    {MOD_ERR_HEADER_DAMAGED, IRQ_HEADER_ERR, " nocrc=", true},
+    {-705, IRQ_RX_DONE, " spi=", false},                                                    // SPI command timeout
+    {-6, IRQ_RX_DONE | IRQ_CRC_ERR, " spi=", false},                                        // RX timeout, whatever the flags
+    {-1, 0, " spi=", false},
+  };
+  const char* const err_keys[] = {" crc=", " hdr=", " nocrc=", " spi="};
+  unsigned long recv_errors = 0;
+  for (const ErrCase& c : err_cases) {
+    unsigned long before[4];
+    for (int k = 0; k < 4; k++) before[k] = health(err_keys[k]);
+    reset(); gate_on = (c.irq & IRQ_RX_DONE) != 0; irq_flags = c.irq;
+    modRadioRxDone();
+    irq_flags = 0;   // readData clears the flags: the split must use the snapshot
+    const bool counts = modRecvErrorCounts(c.err);
+    if (counts) recv_errors++;
+    CHECK(counts == c.counts);
+    for (int k = 0; k < 4; k++) CHECK(health(err_keys[k]) == before[k] + (strcmp(err_keys[k], c.key) == 0 ? 1 : 0));
+  }
+  CHECK(recv_errors == 7 && health(" crc=") == 5 && health(" hdr=") == 2 && health(" nocrc=") == 2 && health(" spi=") == 3);
+  CoreRecvErrors got;
+  coreRecvErrorsGet(&got);   // diag reads the same counts
+  CHECK(got.crc == 5 && got.hdr == 2 && got.nocrc == 2 && got.spi == 3);
+  // The snapshot is used once: a second failure with no new wake has no flags, so it falls back to crc.
+  reset(); irq_flags = IRQ_HEADER_ERR;
+  modRadioRxDone();
+  CHECK(!modRecvErrorCounts(MOD_ERR_CRC_MISMATCH) && modRecvErrorCounts(MOD_ERR_CRC_MISMATCH) && health(" hdr=") == 3 && health(" crc=") == 6);
+  // The longest reply fits the 160-byte CLI reply with room to spare, every field in order.
+  {
+    reset(); irq_flags = IRQ_CRC_ERR;
+    modRadioRxDone();
+    modRecvErrorCounts(MOD_ERR_CRC_MISMATCH);
+    char big[200];
+    memset(big, 'x', sizeof(big));
+    CHECK(coreRestartCli((char*)"get radio.health", big));
+    CHECK(strlen(big) < 160 && big[159] == 'x');   // the write stops at the terminator, never past 160
+    const char* order[] = {"> missed=", " recal=", " rxto=", " crc=", " hdr=", " nocrc=", " spi="};
+    const char* at = big;
+    for (const char* key : order) { const char* f = strstr(at, key); CHECK(f != nullptr); if (f) at = f; }
+    CHECK(strlen("> missed=4294967295 recal=4294967295 rxto=4294967295 crc=4294967295 hdr=4294967295 nocrc=4294967295 spi=4294967295") < 160);
+  }
+
   // A send is on air in TX_WAIT, with or without its done flag; nothing else counts.
   for (uint8_t s : states) {
     reset(); state = s;
@@ -225,6 +277,9 @@ int main() {
   CHECK(missed() + recals() + rxto() > 0);   // earlier cases counted something, so the clear below is seen
   CHECK(!coreRestartCli((char*)"clear stats", reply));   // falls through so upstream clears its own
   CHECK(missed() == 0 && recals() == 0 && rxto() == 0);
+  CHECK(health(" crc=") == 0 && health(" hdr=") == 0 && health(" nocrc=") == 0 && health(" spi=") == 0);
+  coreRecvErrorsGet(&got);
+  CHECK(got.crc == 0 && got.hdr == 0 && got.nocrc == 0 && got.spi == 0);
 
   // Quiesce: an armed cycle is stopped once and reported; with none armed nothing is sent.
   rxdc_armed = false; rxdc_stops = 0;

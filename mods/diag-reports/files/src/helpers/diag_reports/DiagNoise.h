@@ -8,6 +8,8 @@
 #define NOISE_BLOCKS    6
 #define NOISE_MIN_HOURS 6
 #define NOISE_NO_MARGIN -1000.0f       // no neighbour judged yet
+#define NOISE_READS_MIN 50             // packet reads before the noise-read share is judged
+#define NOISE_READS_PCT 20             // share of reads that were noise, not packets, that raises the verdict
 
 enum NoiseKind : uint8_t {
   NOISE_K_NONE,                        // no hours yet
@@ -19,6 +21,22 @@ enum NoiseKind : uint8_t {
   NOISE_K_LOUD_LOSS,                   // loud and failed decodes rose with it
   NOISE_K_FREEZES,                     // receiver freezes, no noise rise
   NOISE_K_BUSY,                        // loud hours that are mesh traffic, not interference
+};
+
+// What to try when noise is mistaken for packets, from the node's own settings.
+enum NoiseReadFix : uint8_t {
+  NOISE_FIX_TIMEOUT,                   // the rx duty cycle false-preamble timeout is on
+  NOISE_FIX_LNA,                       // the LNA is on
+  NOISE_FIX_SCAN,                      // neither: look for the source
+};
+
+// Hourly packet reads and the share that were noise (a header error, no packet), kept in RAM for the last 24 h.
+struct NoiseReadHour {
+  uint32_t hour;                       // epoch hour; 0 = empty
+  uint32_t noise, reads;
+};
+struct NoiseReads {
+  NoiseReadHour h[24];
 };
 
 struct NoiseBlock {
@@ -51,6 +69,9 @@ struct NoiseView {
   uint32_t err_mask;                   // bit per local hour in a block with raised failed decodes
   uint32_t freeze_mask;                // bit per local hour with a receiver freeze
   uint32_t have_mask;                  // bit per local hour with a usable floor
+  bool noise_reads;                    // noise mistaken for packets leads the report
+  uint8_t noise_read_pct;              // that share of the reads, %
+  uint8_t noise_read_fix;              // NoiseReadFix
   NoiseBlock block[NOISE_BLOCKS];
 };
 
@@ -60,6 +81,12 @@ NoiseView noiseAnalyse(const DiagStore& s, uint32_t now_hour, int8_t tz_hours, u
 void noiseFormat(const NoiseView& v, const char* weakest, const StoreCapture* capture, int8_t tz_hours, const DiagNote* note, DiagOut& o);
 // One-line form for the diag screen; returns the view's level.
 int noiseSummary(const NoiseView& v, char* out, size_t len);
+void noiseReadsClear(NoiseReads& r);
+void noiseReadsAddHour(NoiseReads& r, uint32_t hour, uint32_t noise, uint32_t reads);
+// Closed hours in the 24 before now_hour.
+void noiseReadsWindow(const NoiseReads& r, uint32_t now_hour, uint32_t* noise, uint32_t* reads);
+// Noise mistaken for packets: 20% or more of 50 or more reads; leads unless freezes or a red verdict already do.
+void noiseMarkReads(NoiseView& v, uint32_t noise, uint32_t reads, uint8_t fix);
 // The loud hours are mesh traffic: a capture saw packets, or they carry twice the packets of quiet hours.
 void noiseMarkBusy(NoiseView& v);
 void noiseLoudText(const NoiseView& v, char* out, size_t len);   // "8am-5pm", "at times" or "all day"

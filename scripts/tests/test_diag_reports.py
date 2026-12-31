@@ -41,6 +41,9 @@ class DiagReportsHostTestCase(unittest.TestCase):
         self.run_case("test_relate", "DiagOut.cpp", "DiagStore.cpp", "DiagNoise.cpp", "DiagBatt.cpp", "DiagLinks.cpp", "DiagScan.cpp",
                       "DiagLna.cpp", "DiagEvidence.cpp", "DiagRelate.cpp", "DiagEngine.cpp", "DiagLnaAuto.cpp", "DiagTrend.cpp")
 
+    def test_noise_reads(self):
+        self.run_case("test_noise_reads", "DiagOut.cpp", "DiagStore.cpp", "DiagLnaAuto.cpp", "DiagNoise.cpp")
+
     def test_lna_auto(self):
         self.run_case("test_lna_auto", "DiagLnaAuto.cpp")
 

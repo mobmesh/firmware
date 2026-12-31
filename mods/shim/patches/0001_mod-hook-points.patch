@@ -842,7 +842,7 @@ index 9d75ce12..f748a622 100644
      ((CustomSX1276 *)_radio)->setSpreadingFactor(sf);
      ((CustomSX1276 *)_radio)->setBandwidth(bw);
 diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
-index 0faeebac..12d483c1 100644
+index 0faeebac..eedca133 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.cpp
 +++ b/src/helpers/radiolib/RadioLibWrappers.cpp
 @@ -1,6 +1,7 @@
@@ -936,7 +936,12 @@ index 0faeebac..12d483c1 100644
      if (len > 0) {
        if (len > sz) { len = sz; }
        int err = _radio->readData(bytes, len);
-@@ -142,6 +163,7 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -138,10 +159,11 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+       if (err != RADIOLIB_ERR_NONE) {
+         MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
+         len = 0;
+-        n_recv_errors++;
++        if (modRecvErrorCounts(err)) n_recv_errors++;   // core splits the cause; noise and driver timing stay out of recv_errors
        } else {
        //  Serial.print("  readData() -> "); Serial.println(len);
          n_recv++;

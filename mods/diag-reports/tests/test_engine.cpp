@@ -582,6 +582,43 @@ int main() {
     CHECK(!rig.r.area[AREA_LNA].shown && rig.r.score[CAUSE_LNA_OVERLOAD] == 0 && rig.r.score[CAUSE_LNA_FAULT] == 0 && rig.r.score[CAUSE_LNA_SETTING] == 0);
   }
 
+  // The radio chip: no line while every read is answered; one failed read is red and leads with its own fix.
+  rig.healthy();
+  rig.run();
+  CHECK(!rig.r.area[AREA_RADIO].shown);
+  HAS_NOT("Radio");
+  HAS_NOT("Chip");
+  rig.healthy();
+  rig.in.radio_read_fails = 1;
+  rig.run();
+  CAUSE_IS(CAUSE_RADIO_CHIP);
+  CHECK(rig.r.area[AREA_RADIO].shown && rig.r.area[AREA_RADIO].level == DIAG_PROBLEM && rig.r.level == DIAG_PROBLEM);
+  HAS("\U0001F4FB Radio    \U0001F534 Chip Not Answering");
+  HAS("~\n🩺 Diag     \U0001F534 radio chip not answering\nThe processor couldn't read the\nradio 1 time.\nBest fix: reboot it, and if it\ncomes back, report it.");
+  HAS_NOT("spi");
+  checkShape("radio chip");
+  rig.in.radio_read_fails = 12;
+  rig.run();
+  HAS("radio 12 times.");
+  checkShape("radio chip 12");
+  // Beside a noisy site it still leads; a low battery, which can starve the radio, keeps the lead.
+  noiseSite();
+  rig.in.radio_read_fails = 3;
+  rig.run();
+  CAUSE_IS(CAUSE_RADIO_CHIP);
+  checkShape("radio chip, noise");
+  rig.battRamp(3400, 5, 21);
+  rig.in.radio_read_fails = 3;
+  rig.run();
+  CAUSE_IS(CAUSE_BATT_LOW);
+  HAS("\U0001F4FB Radio    \U0001F534 Chip Not Answering");
+  checkShape("radio chip, battery");
+  // The lead is passed on as soon as the count is cleared.
+  rig.healthy();
+  rig.in.radio_read_fails = 0;
+  rig.run();
+  CAUSE_IS(CAUSE_NONE);
+
   CHECK(engineRotate(0x000001, -6) == 0x040000 && engineRotate(0x040000, 6) == 0x000001 && engineRotate(0xFFFFFF, 5) == 0xFFFFFF);
   DONE();
 }

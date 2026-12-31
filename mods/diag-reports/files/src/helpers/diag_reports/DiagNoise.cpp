@@ -185,6 +185,36 @@ void noiseMarkBusy(NoiseView& v) {
   if (v.level == DIAG_PROBLEM) v.level = DIAG_CAUTION;
 }
 
+void noiseReadsClear(NoiseReads& r) {
+  memset(&r, 0, sizeof(r));
+}
+
+void noiseReadsAddHour(NoiseReads& r, uint32_t hour, uint32_t noise, uint32_t reads) {
+  if (!hour) return;
+  NoiseReadHour& h = r.h[hour % 24];
+  h.hour = hour;
+  h.noise = noise > reads ? reads : noise;
+  h.reads = reads;
+}
+
+void noiseReadsWindow(const NoiseReads& r, uint32_t now_hour, uint32_t* noise, uint32_t* reads) {
+  *noise = *reads = 0;
+  for (const NoiseReadHour& h : r.h) {
+    if (!h.hour || h.hour >= now_hour || now_hour - h.hour > 24) continue;
+    *noise += h.noise;
+    *reads += h.reads;
+  }
+}
+
+void noiseMarkReads(NoiseView& v, uint32_t noise, uint32_t reads, uint8_t fix) {
+  v.noise_reads = false;
+  if (reads < NOISE_READS_MIN || (uint64_t)noise * 100 < (uint64_t)reads * NOISE_READS_PCT) return;
+  if (v.kind == NOISE_K_FREEZES || v.level == DIAG_PROBLEM) return;   // a freeze or a red verdict keeps the lead
+  v.noise_reads = true;
+  v.noise_read_pct = (uint8_t)((uint64_t)noise * 100 / reads);
+  v.noise_read_fix = fix;
+}
+
 void noiseLoudText(const NoiseView& v, char* out, size_t len) {
   if (v.scattered) snprintf(out, len, "at times");
   else if (v.loud_len == 24) snprintf(out, len, "all day");
@@ -212,7 +242,8 @@ static void loudTitle(const NoiseView& v, char* out, size_t len) {
 
 static void header(const NoiseView& v, char* out, size_t len) {
   char loud[24];
-  if (v.hours < NOISE_MIN_HOURS && v.kind != NOISE_K_FREEZES) snprintf(out, len, "⚪ Watching, %u of 24h", v.hours);
+  if (v.noise_reads) snprintf(out, len, "%s Noise Mistaken for Packets", diagOrb(DIAG_CAUTION));
+  else if (v.hours < NOISE_MIN_HOURS && v.kind != NOISE_K_FREEZES) snprintf(out, len, "⚪ Watching, %u of 24h", v.hours);
   else if (v.kind == NOISE_K_QUIET) snprintf(out, len, "%s Quiet Site", diagOrb(v.level));
   else if (v.kind == NOISE_K_ERRORS) snprintf(out, len, "%s Errors, Not Noise", diagOrb(v.level));
   else if (v.kind == NOISE_K_FREEZES) snprintf(out, len, "%s Freezes, Not Noise", diagOrb(DIAG_CAUTION));
@@ -228,7 +259,7 @@ static void header(const NoiseView& v, char* out, size_t len) {
 
 void noiseFormat(const NoiseView& v, const char* weakest, const StoreCapture* capture, int8_t tz_hours, const DiagNote* note, DiagOut& o) {
   char text[64], span[20], at[8];
-  if (v.hours == 0 && v.freezes == 0) {
+  if (v.hours == 0 && v.freezes == 0 && !v.noise_reads) {
     outLine(o, "\U0001F50A Noise: ⚪ Watching, 0 of 24h");
     outLine(o, "The first hour closes on the hour.");
     return;
@@ -259,6 +290,24 @@ void noiseFormat(const NoiseView& v, const char* weakest, const StoreCapture* ca
 
   bool watching = v.hours < NOISE_MIN_HOURS;
   outSep(o);
+  if (v.noise_reads) {
+    // One action, from the node's own settings, in place of the relation's: the timeout first, then the LNA, else find the source.
+    outLine(o, "%u%% of reads were noise.", v.noise_read_pct);
+    if (v.noise_read_fix == NOISE_FIX_TIMEOUT) {
+      outLine(o, "The false-preamble timeout makes");
+      outLine(o, "the radio grab noise.");
+      outLine(o, "Try: set radio.rxdc.timeout off");
+    } else if (v.noise_read_fix == NOISE_FIX_LNA) {
+      outLine(o, "The LNA is lifting noise.");
+      outLine(o, "Try: set radio.fem.rxgain off");
+    } else {
+      outLine(o, "Something near the antenna is");
+      outLine(o, "sending noise.");
+      outLine(o, "Try: diag radio.rfscan");
+    }
+    if (v.hours < 24) outLine(o, "%u of 24h watched so far.", v.hours);
+    return;
+  }
   if (notePrint(note, o)) {
     if (v.hours < 24) outLine(o, "%u of 24h watched so far.", v.hours);
     return;

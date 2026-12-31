@@ -17,16 +17,17 @@
 #define DRAIN_WORSE_MV   30
 #define SURE_DAYS        3
 
-static const char* const ICON[AREA_COUNT] = {"\U0001F517", "\U0001F4F6", "\U0001F4E1", "\U0001F50A", "\U0001F6E1", "\U0001F4C9", "🔋", "\U0001F4CA", "\U0001F9ED", "\U0001F550"};
-static const char* const NAME[AREA_COUNT] = {"Links", "LNA", "Nearby", "Noise", "Guard", "Decodes", "Battery", "Load", "Paths", "Clock"};
+static const char* const ICON[AREA_COUNT] = {"\U0001F517", "\U0001F4F6", "\U0001F4E1", "\U0001F50A", "\U0001F6E1", "\U0001F4C9", "🔋", "\U0001F4CA", "\U0001F9ED", "\U0001F550", "\U0001F4FB"};
+static const char* const NAME[AREA_COUNT] = {"Links", "LNA", "Nearby", "Noise", "Guard", "Decodes", "Battery", "Load", "Paths", "Clock", "Radio"};
 
 // Causes before symptoms: among equally severe causes the lower rank gives the fix.
-static const uint8_t RANK[CAUSE_COUNT] = {99, 0, 1, 1, 1, 2, 3, 3, 3, 3, 3, 4, 4, 5, 6, 7, 8, 8, 9, 10, 6, 6};
+static const uint8_t RANK[CAUSE_COUNT] = {99, 0, 1, 1, 1, 2, 3, 3, 3, 3, 3, 4, 4, 5, 6, 7, 8, 8, 9, 10, 6, 6, 0};
 
 const char* engineCauseName(uint8_t cause) {
   static const char* const names[CAUSE_COUNT] = {"none", "battery low", "guard off", "noise", "blocker", "antenna", "LNA fault", "LNA overload",
                                                  "cold", "load drain", "panel", "freezes", "far side", "weak link", "congestion", "collisions",
-                                                 "LNA setting", "heat", "single path", "clock", "strong neighbour", "foreign LoRa"};
+                                                 "LNA setting", "heat", "single path", "clock", "strong neighbour", "foreign LoRa",
+                                                 "radio chip"};
   return cause < CAUSE_COUNT ? names[cause] : "?";
 }
 
@@ -261,6 +262,7 @@ static void score(const EngineInput& in, const Evidence& e, uint8_t s[CAUSE_COUN
   }
 
   if (e.top_share >= 70 || (e.top_share >= 0 && e.neighbours == 1)) s[CAUSE_SINGLE_PATH] = 20;
+  if (in.radio_read_fails) s[CAUSE_RADIO_CHIP] = 90;
   char text[40];
   if (linkClockSummary(*in.links, in.now_ms, text, sizeof(text)) == DIAG_CAUTION) s[CAUSE_CLOCK] = 15;
 }
@@ -516,6 +518,14 @@ static void areas(const EngineInput& in, const Evidence& e, EngineResult& r) {
   a = &show(r, AREA_CLOCK);
   a->level = (uint8_t)linkClockSummary(*in.links, in.now_ms, a->text, sizeof(a->text));
   if (a->level == DIAG_CAUTION) a->cause = CAUSE_CLOCK;
+
+  // Shown only once a read has failed: a healthy radio adds no line.
+  if (in.radio_read_fails) {
+    a = &show(r, AREA_RADIO);
+    snprintf(a->text, sizeof(a->text), "Chip Not Answering");
+    a->level = DIAG_PROBLEM;
+    a->cause = CAUSE_RADIO_CHIP;
+  }
 }
 
 // The cause that leads: worst area first, then causes before symptoms, then the one that explains most, then score.
@@ -567,7 +577,7 @@ static void advise(const EngineInput& in, const Evidence& e, EngineResult& r) {
   char id[8] = "", at[8], span[20];
   const NoiseView& n = *in.noise;
   const char* lna_off = in.lna_available && in.lna_on ? "tryset 86400 radio.fem.rxgain off" : nullptr;
-  r.fix[0][0] = r.fix[1][0] = r.see[0] = r.confidence[0] = 0;
+  r.why[0][0] = r.why[1][0] = r.fix[0][0] = r.fix[1][0] = r.see[0] = r.confidence[0] = 0;
   r.cause_hours = 0;
 #define HEAD(...) snprintf(r.headline, sizeof(r.headline), __VA_ARGS__)
 #define FIX0(...) snprintf(r.fix[0], sizeof(r.fix[0]), __VA_ARGS__)
@@ -822,6 +832,13 @@ static void advise(const EngineInput& in, const Evidence& e, EngineResult& r) {
       FIX1("range adds backup.");
       SEE("diag radio.links");
       break;
+    case CAUSE_RADIO_CHIP:
+      HEAD("radio chip not answering");
+      snprintf(r.why[0], sizeof(r.why[0]), "The processor couldn't read the");
+      snprintf(r.why[1], sizeof(r.why[1]), "radio %lu time%s.", (unsigned long)in.radio_read_fails, in.radio_read_fails == 1 ? "" : "s");
+      FIX0("reboot it, and if it");
+      FIX1("comes back, report it.");
+      break;
     case CAUSE_CLOCK:
       HEAD("clock off");
       FIX0("sync the clock from");
@@ -887,6 +904,7 @@ void engineFormat(const EngineInput& in, const EngineResult& r, DiagOut& o) {
     }
   } else {
     outLine(o, "🩺 %-8s %s %s", "Diag", diagOrb(r.level), r.headline);
+    for (const char* why : r.why) if (why[0]) outLine(o, "%s", why);
     outLine(o, "Best fix: %s", r.fix[0]);
     if (r.fix[1][0]) outLine(o, "%s", r.fix[1]);
     if (r.see[0]) outLine(o, "See: %s", r.see);

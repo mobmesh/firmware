@@ -82,6 +82,8 @@ static DbmHistogram histo;
 static uint8_t histo_lna;
 static uint8_t skip_samples;
 static uint32_t recv0, err0, air0;
+static NoiseReads noise_reads;          // RAM only: a reboot starts the window again
+static uint32_t read_noise0, reads0;     // the open hour's starting counts
 static bool counters_start;
 static uint32_t last_noise_ms, last_batt_ms, last_tick_ms;
 static uint8_t batt_zeros;
@@ -510,6 +512,9 @@ static void buildInput(EngineInput& in, NoiseView& nv, BattView& bv, StoreDay* h
     in.errors = errors;
   }
   in.air_s = modAirtimeTotalSecs();
+  CoreRecvErrors read_errors;
+  coreRecvErrorsGet(&read_errors);
+  in.radio_read_fails = read_errors.spi;
   in.agc_interval = agcInterval();
   in.rxdc_engaged = modRxMode(MOD_RX_AGC_PAUSED, nullptr) != 0;
   CoreAgcGuardRegs regs;
@@ -584,8 +589,30 @@ static void recordDay(uint32_t day) {
   }
 }
 
+// Every packet read the radio woke for (both channels), and those that were noise: a header error with no packet.
+static void readCounts(uint32_t* noise, uint32_t* reads) {
+  uint32_t recv, errors;
+  modRadioRawCounters(&recv, &errors);
+  CoreRecvErrors e;
+  coreRecvErrorsGet(&e);
+  *noise = e.hdr;
+  *reads = recv + e.crc + e.hdr + e.nocrc + e.spi;
+}
+
+// The last 24 h of reads, the open hour included; a clear stats in the hour leaves that hour out.
+static void readsWindow(uint32_t* noise, uint32_t* reads) {
+  noiseReadsWindow(noise_reads, cur_hour, noise, reads);
+  uint32_t n, r;
+  readCounts(&n, &r);
+  if (counters_start && n >= read_noise0 && r >= reads0) {
+    *noise += n - read_noise0;
+    *reads += r - reads0;
+  }
+}
+
 static void startHour(uint32_t hour) {
   cur_hour = hour;
+  readCounts(&read_noise0, &reads0);
   histoReset(histo);
   histo_lna = lnaSettled();
   modRadioCounters(&recv0, &err0);
@@ -599,6 +626,9 @@ static void startHour(uint32_t hour) {
 static void closeHour() {
   uint32_t recv, errors;
   modRadioCounters(&recv, &errors);
+  uint32_t read_noise, reads;
+  readCounts(&read_noise, &reads);
+  if (counters_start && read_noise >= read_noise0 && reads >= reads0) noiseReadsAddHour(noise_reads, cur_hour, read_noise - read_noise0, reads - reads0);
   bool valid = counters_start && recv >= recv0 && errors >= err0;
   int8_t floor_dbm = histo.count >= NOISE_MIN_SAMPLES ? histoMedian(histo) : STORE_NO_FLOOR;
   storeNoiseHour(store, cur_hour, floor_dbm, histo_lna, valid, valid ? recv - recv0 : 0, valid ? errors - err0 : 0);
@@ -1623,6 +1653,12 @@ static void runNoise() {
   NoiseView v = noiseView(weakest, sizeof(weakest));
   buildEvidence(v);
   relateNoise(evidence, links, v, note);
+  uint32_t read_noise, reads;
+  readsWindow(&read_noise, &reads);
+  char command[32] = "get radio.rxdc.timeout", answer[160] = "";
+  modRunCli(0, command, answer);   // before any output: the nested pass through this handler resets out
+  const uint8_t fix = strcmp(answer, "> on") == 0 ? NOISE_FIX_TIMEOUT : modFemLnaAvailable() && modFemLnaGet() ? NOISE_FIX_LNA : NOISE_FIX_SCAN;
+  noiseMarkReads(v, read_noise, reads, fix);
   noiseFormat(v, weakest, store.noise_capture.at ? &store.noise_capture : nullptr, modTzHours(), &note, out);
 }
 
@@ -1752,6 +1788,7 @@ static void resetHistory() {
   if (run) finishStudy(true);
   bool auto_on = store.lna_auto.enabled;
   storeInit(store);
+  noiseReadsClear(noise_reads);
   if (auto_on) autoInit(store.lna_auto, clockHour() ? storeLocalDay(clockHour(), modTzHours()) : 0);
   linkInit(links);
   have_scan = false;
@@ -1988,6 +2025,10 @@ static void runProbe(const ModCliContext& context, const char* arg, char* reply)
   uint8_t cause = r->cause;
   free(r);
   const char* area = engineProbeFor(cause);
+  if (cause == CAUSE_RADIO_CHIP) {
+    strcpy(reply, "No live check for this: reboot it.");
+    return;
+  }
   if (*area == 0) {
     strcpy(reply, "Nothing to check: all green.");
     return;

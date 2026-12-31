@@ -2,6 +2,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <helpers/CoreIntegration.h>
+#if __has_include(<RadioLib.h>)
+#include <RadioLib.h>
+static_assert(MOD_ERR_CRC_MISMATCH == RADIOLIB_ERR_CRC_MISMATCH && MOD_ERR_HEADER_DAMAGED == RADIOLIB_ERR_LORA_HEADER_DAMAGED, "RadioLib error codes moved");
+#endif
 
 #if defined(ESP32)
 static portMUX_TYPE irq_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -21,6 +25,8 @@ void coreIrqRestore(uint32_t saved) { irq_depth = saved; if (saved == 0) interru
 static bool restart_pending;
 static uint32_t missed_edges, recals, rx_timeouts;
 static bool claimed_flag;   // the packet flag now pending came from a missed edge, not the interrupt
+static uint16_t wake_irq;   // the wake's IRQ flags, read before readData clears them
+static uint32_t err_crc, err_hdr, err_nocrc, err_spi;
 
 // RX done latches DIO1 while the wrapper never saw the edge: flag it so the next read takes it; false when the receiver is not exactly listening.
 static bool claimMissedEdge() {
@@ -81,12 +87,29 @@ bool modRadioRxBusy() {
 bool modRadioRxDone() {
   const bool claimed = claimed_flag;
   claimed_flag = false;
-  if (modRxMode(MOD_RX_DONE_GATE, nullptr) && !(modRadioRawIrqFlags() & MOD_IRQ_RX_DONE)) {
+  wake_irq = modRadioRawIrqFlags();   // one read per wake: the gate and the receive-error split share it
+  if (modRxMode(MOD_RX_DONE_GATE, nullptr) && !(wake_irq & MOD_IRQ_RX_DONE)) {
     rx_timeouts++;
     if (claimed && missed_edges) missed_edges--;
     return false;
   }
   return true;
+}
+
+// A failed read by cause; only a real lost packet (payload CRC, or a damaged header saying no CRC) counts in recv_errors.
+bool modRecvErrorCounts(int err) {
+  const uint16_t irq = wake_irq;
+  wake_irq = 0;
+  if (err == MOD_ERR_HEADER_DAMAGED) { err_nocrc++; return true; }
+  if (err != MOD_ERR_CRC_MISMATCH) { err_spi++; return false; }
+  if (!(irq & MOD_IRQ_CRC_ERR) && (irq & MOD_IRQ_HEADER_ERR)) { err_hdr++; return false; }   // RadioLib's header-error mapping; no flags read counts as crc
+  err_crc++;
+  return true;
+}
+
+void coreRecvErrorsGet(CoreRecvErrors* out) {
+  CoreIrqLock lock;
+  *out = {err_crc, err_hdr, err_nocrc, err_spi};
 }
 
 // Before SPI that would reach a duty-cycling chip: the cycle stops with the chip awake in standby; true when one was armed.
@@ -118,9 +141,11 @@ bool coreRestartCli(char* command, char* reply) {
   if (memcmp(command, "clear stats", 11) == 0) {   // same match as upstream; false so upstream still clears its own
     CoreIrqLock lock;
     missed_edges = recals = rx_timeouts = 0;
+    err_crc = err_hdr = err_nocrc = err_spi = 0;
     return false;
   }
   if (strcmp(command, "get radio.health") != 0) return false;
-  snprintf(reply, 64, "> missed=%lu recal=%lu rxto=%lu", (unsigned long)missed_edges, (unsigned long)recals, (unsigned long)rx_timeouts);
+  snprintf(reply, 160, "> missed=%lu recal=%lu rxto=%lu crc=%lu hdr=%lu nocrc=%lu spi=%lu", (unsigned long)missed_edges, (unsigned long)recals,
+           (unsigned long)rx_timeouts, (unsigned long)err_crc, (unsigned long)err_hdr, (unsigned long)err_nocrc, (unsigned long)err_spi);
   return true;
 }

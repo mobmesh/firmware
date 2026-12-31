@@ -47,8 +47,9 @@ diag radio
 | 📊 Load | always | 10 minutes up |
 | 🧭 Paths | always | 20 packets |
 | 🕐 Clock | always | 3 neighbours' adverts |
+| 📻 Radio | only after the radio failed to answer a packet read since boot or the last `clear stats`: `🔴 Chip Not Answering`; it leads unless the battery is low, and the fix gives the count: reboot, and report it if it comes back | — |
 
-**One cause:** each symptom is matched in time against the causes that could explain it (noise in certain hours, a blocker beside the channel or a transmitter on it, receiver freezes, lost lock-up protection, LNA overload or fault, the node's own antenna, a neighbour that does not hear us, a neighbour strong enough to swamp the receiver, collisions, channel load, cold, load drain, the panel, heat and restarts after heat). What the automatic captures and probes saw counts as evidence: a carrier caught at the failures makes them interference, packets caught in the loud hours make them a busy mesh. An explained area keeps its colour and names its cause (`4.5%, from noise`); the leading cause gives the only fix.
+**One cause:** each symptom is matched in time against the causes that could explain it (noise in certain hours, a blocker beside the channel or a transmitter on it, receiver freezes, lost lock-up protection, LNA overload or fault, the node's own antenna, a neighbour that does not hear us, a neighbour strong enough to swamp the receiver, collisions, channel load, cold, load drain, the panel, heat, restarts after heat and the radio chip not answering). What the automatic captures and probes saw counts as evidence: a carrier caught at the failures makes them interference, packets caught in the loud hours make them a busy mesh. An explained area keeps its colour and names its cause (`4.5%, from noise`); the leading cause gives the only fix.
 
 | Guard line | Meaning |
 | --- | --- |
@@ -80,6 +81,7 @@ diag probe
 | Freezes, a blocker, lost protection | The selected lock-up guard and receiver state now, then `guard=b5` or `guard=a3`, last freeze, strong signals at resets | No | instant |
 | LNA overload, fault or setting | The floor with the LNA on and off (boards with a switchable LNA only) | No | under 1 s |
 | Battery low, cold, panel, load drain | The last hour's battery change against the day's | No | instant |
+| The radio chip not answering | None: `No live check for this: reboot it.` | No | instant |
 | A one-way, weak or failing link | One direct ping to that neighbour (the one-way one, else the weakest) | Yes, one direct trace | `ok, pinging <id> ~2s`, then `out / back` SNR and which side is weak, or `No answer from <id>` |
 
 What a probe finds is kept as evidence: a clean ping clears a one-way verdict for 24 hours, a burst is filed as a capture, a scan replaces the cached scan, the LNA check feeds the overload rule.
@@ -159,12 +161,15 @@ diag radio.noise
 | `🔊 Noise: 🟡 Loud <hours>` | As above, too few packets to judge decodes |
 | `🔊 Noise: 🔴 Loud <hours>, Links Drop` | The rise exceeds the weakest link's margin |
 | `🔊 Noise: 🔴 Loud <hours>, Losing Packets` | Loud, and failed decodes rose with it |
+| `🔊 Noise: 🟡 Noise Mistaken for Packets` | 20% or more of 50 or more packet reads in the last 24 h were noise (a header error with no packet); leads every verdict but freezes and the red ones, even while watching |
 
 Block lines: status first, the hours, `+<lo> to +<hi> dB`, `<n>% err` when failed decodes are at least twice and 3 points above normal, `froze <n>x` for freezes.
 
-After `~`: a weekly schedule; what a capture caught; where the source likely is from its strength, steadiness and hours (`Strong, follows charging: own charger or panel.`, `Strong, daytime: solar gear close by.`, `Weak, steady, evenings: lights or household.`); how much of the failed decodes it explains; how far a floor sits above this site's usual for that hour.
+After `~` for `Noise Mistaken for Packets`: the share of reads that were noise, then one action: with `radio.rxdc.timeout` on, `set radio.rxdc.timeout off`; else with the LNA on, `set radio.fem.rxgain off`; else `diag radio.rfscan` to find the source.
 
-**Method:** one idle RSSI reading every 15 s (skipped mid-packet and just after a scan), median per hour, plus the radio's packet and failed-decode counters per hour. Hours sampled in the other LNA state are left out. Never transmits.
+After `~` otherwise: a weekly schedule; what a capture caught; where the source likely is from its strength, steadiness and hours (`Strong, follows charging: own charger or panel.`, `Strong, daytime: solar gear close by.`, `Weak, steady, evenings: lights or household.`); how much of the failed decodes it explains; how far a floor sits above this site's usual for that hour.
+
+**Method:** one idle RSSI reading every 15 s (skipped mid-packet and just after a scan), median per hour, plus the radio's packet and failed-decode counters per hour. The noise share of packet reads is kept in memory for the last 24 h and starts again at a reboot. Hours sampled in the other LNA state are left out. Never transmits.
 
 ## diag radio.rfscan
 
