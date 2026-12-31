@@ -87,6 +87,7 @@ enum ModRxEvent {
   MOD_RX_ARMED,                        // 1 while the owner holds the radio in its own receive mode
   MOD_RX_AGC_PAUSED,                   // 1 while the scheduled AGC reset waits for the owner's own recalibration; 0 with no owner
   MOD_RX_DONE_GATE,                    // 1 while a wake may be a timeout or header error: a packet read then needs RX done; 0 with no owner
+  MOD_RX_TIMEOUT_ON,                   // 1 while the owner's false-preamble timeout setting (radio.rxdc.timeout) is on; 0 with no owner
 };
 enum { MOD_RX_PASS = 1, MOD_RX_RESTART = 1, MOD_RX_FRESH_FLOOR = 2 };
 int16_t modRxMode(ModRxEvent event, PhysicalLayer* radio);

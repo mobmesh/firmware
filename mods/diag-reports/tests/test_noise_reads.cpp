@@ -65,15 +65,22 @@ int main() {
   noiseMarkReads(v, 10, 100, NOISE_FIX_SCAN);
   CHECK(!v.noise_reads);   // a later, lower window clears the lead
 
+  // The action from the node's settings: the timeout outranks the LNA; with neither, a scan.
+  CHECK(noiseReadFixFor(true, true) == NOISE_FIX_TIMEOUT);
+  CHECK(noiseReadFixFor(true, false) == NOISE_FIX_TIMEOUT);
+  CHECK(noiseReadFixFor(false, true) == NOISE_FIX_LNA);
+  CHECK(noiseReadFixFor(false, false) == NOISE_FIX_SCAN);
+
   // Each action branch: one action, after the `~`, in place of the relation's advice.
-  const struct { uint8_t fix; const char* line1; const char* action; } fixes[] = {
-    {NOISE_FIX_TIMEOUT, "The false-preamble timeout makes", "Try: set radio.rxdc.timeout off"},
-    {NOISE_FIX_LNA, "The LNA is lifting noise.", "Try: set radio.fem.rxgain off"},
-    {NOISE_FIX_SCAN, "Something near the antenna is", "Try: diag radio.rfscan"},
+  const struct { bool timeout_on, lna_on; const char* line1; const char* action; } fixes[] = {
+    {true, true, "The false-preamble timeout makes", "Try: set radio.rxdc.timeout off"},
+    {true, false, "The false-preamble timeout makes", "Try: set radio.rxdc.timeout off"},
+    {false, true, "The LNA is lifting noise.", "Try: set radio.fem.rxgain off"},
+    {false, false, "Something near the antenna is", "Try: diag radio.rfscan"},
   };
   for (const auto& f : fixes) {
     v = quietView();
-    noiseMarkReads(v, 40, 100, f.fix);
+    noiseMarkReads(v, 40, 100, noiseReadFixFor(f.timeout_on, f.lna_on));
     format(v);
     HAS("\U0001F50A Noise: \U0001F7E1 Noise Mistaken for Packets");
     HAS("~\n40% of reads were noise.\n");

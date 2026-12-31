@@ -441,6 +441,7 @@ int16_t rxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
     case MOD_RX_ARMED:      return engine.armed() ? 1 : 0;
     // A scan's own reset, after it retunes, is not the receiver's schedule.
     case MOD_RX_DONE_GATE:  return mask_dirty ? 1 : 0;
+    case MOD_RX_TIMEOUT_ON: return timeoutSetting() ? 1 : 0;
     case MOD_RX_AGC_PAUSED: return engine.agcResetPaused() && !(coreRadioChannelsHeld() & CORE_HOLD_SCAN) ? 1 : 0;
 #if defined(RXDC_FEM_GATE)
     case MOD_RX_SLEEP:      femSleep(); return 0;

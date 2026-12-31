@@ -31,6 +31,7 @@ get radio.rxdc
 | `> <mode>, continuous (no safe timing at these radio settings)` | The current SF and bandwidth leave no safe listen and sleep pair |
 | `> <mode>, continuous (arming failed), err <code>` | Three arms in a row failed; continuous until the mode or radio settings change |
 | `> off` | Mode is off |
+| `ERR: rx duty cycle needs an SX1262` | The board's radio is not an SX1262 |
 
 While the state is `armed`, `calibrating`, `paused for a reading` or `continuous (send queued)` the scheduled AGC reset (`agc.reset.interval`) is paused and the receiver recalibrates every 30 minutes or on a 5 °C CPU temperature move instead; [`get radio.recal`](../../core/docs/cli-additions.md#radiorecal) counts them.
 
@@ -51,6 +52,7 @@ set radio.rxdc off
 | `OK - radio.rxdc <mode>` | Mode set and saved |
 | `ERR: radio.rxdc <mode>, not saved` | Previous mode remains active until reboot; the settings file could not be written, so saved settings may be lost |
 | `ERR: usage: set radio.rxdc auto\|off` | Unknown mode |
+| `ERR: rx duty cycle needs an SX1262` | The board's radio is not an SX1262 |
 
 Only the first word of the value is read, so the full `get radio.rxdc` line can be given back as a value (as `tryset` does when it restores).
 
@@ -64,6 +66,7 @@ get radio.rxdc.timeout
 | --- | --- |
 | `> on` | Enabled for eligible duty-cycle receive windows |
 | `> off` | Disabled |
+| `ERR: rx duty cycle needs an SX1262` | The board's radio is not an SX1262 |
 
 ## set radio.rxdc.timeout
 
@@ -82,6 +85,7 @@ set radio.rxdc.timeout off
 | `OK - radio.rxdc.timeout <on\|off>` | Set and saved |
 | `ERR: radio.rxdc.timeout <on\|off>, not saved` | Previous setting remains active until reboot; the settings file could not be written, so saved settings may be lost |
 | `ERR: usage: set radio.rxdc.timeout on\|off` | Unknown value |
+| `ERR: rx duty cycle needs an SX1262` | The board's radio is not an SX1262 |
 
 Changes apply when RX duty cycling next arms. The radio uses its regular timeout in continuous receive.
 

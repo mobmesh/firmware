@@ -85,6 +85,8 @@ void noiseReadsClear(NoiseReads& r);
 void noiseReadsAddHour(NoiseReads& r, uint32_t hour, uint32_t noise, uint32_t reads);
 // Closed hours in the 24 before now_hour.
 void noiseReadsWindow(const NoiseReads& r, uint32_t now_hour, uint32_t* noise, uint32_t* reads);
+// The one thing to try: the false-preamble timeout when it is on, else the LNA when it is on, else a scan.
+uint8_t noiseReadFixFor(bool timeout_on, bool lna_on);
 // Noise mistaken for packets: 20% or more of 50 or more reads; leads unless freezes or a red verdict already do.
 void noiseMarkReads(NoiseView& v, uint32_t noise, uint32_t reads, uint8_t fix);
 // The loud hours are mesh traffic: a capture saw packets, or they carry twice the packets of quiet hours.

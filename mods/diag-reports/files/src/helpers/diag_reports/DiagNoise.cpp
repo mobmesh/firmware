@@ -206,6 +206,10 @@ void noiseReadsWindow(const NoiseReads& r, uint32_t now_hour, uint32_t* noise, u
   }
 }
 
+uint8_t noiseReadFixFor(bool timeout_on, bool lna_on) {
+  return timeout_on ? NOISE_FIX_TIMEOUT : lna_on ? NOISE_FIX_LNA : NOISE_FIX_SCAN;
+}
+
 void noiseMarkReads(NoiseView& v, uint32_t noise, uint32_t reads, uint8_t fix) {
   v.noise_reads = false;
   if (reads < NOISE_READS_MIN || (uint64_t)noise * 100 < (uint64_t)reads * NOISE_READS_PCT) return;

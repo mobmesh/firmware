@@ -610,6 +610,7 @@ int16_t portalRxdcRxMode(ModRxEvent event, PhysicalLayer* radio) {
     case MOD_RX_BUSY:       return engine.busyHold() ? 1 : 0;
     case MOD_RX_ARMED:      return engine.armed() ? 1 : 0;
     case MOD_RX_DONE_GATE:  return mask_dirty ? 1 : 0;
+    case MOD_RX_TIMEOUT_ON: return radio_io.timeout_enabled ? 1 : 0;
     case MOD_RX_AGC_PAUSED: return 0;   // no reset schedule to pause: the portal resets only after a scan or a confirmed lock
     case MOD_RX_SLEEP:      portalRxdcSleep(); return 0;
     case MOD_RX_WAKE:       portalRxdcWake(); return 0;

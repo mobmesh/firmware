@@ -1655,9 +1655,7 @@ static void runNoise() {
   relateNoise(evidence, links, v, note);
   uint32_t read_noise, reads;
   readsWindow(&read_noise, &reads);
-  char command[32] = "get radio.rxdc.timeout", answer[160] = "";
-  modRunCli(0, command, answer);   // before any output: the nested pass through this handler resets out
-  const uint8_t fix = strcmp(answer, "> on") == 0 ? NOISE_FIX_TIMEOUT : modFemLnaAvailable() && modFemLnaGet() ? NOISE_FIX_LNA : NOISE_FIX_SCAN;
+  const uint8_t fix = noiseReadFixFor(modRxMode(MOD_RX_TIMEOUT_ON, nullptr) != 0, modFemLnaAvailable() && modFemLnaGet());
   noiseMarkReads(v, read_noise, reads, fix);
   noiseFormat(v, weakest, store.noise_capture.at ? &store.noise_capture : nullptr, modTzHours(), &note, out);
 }
