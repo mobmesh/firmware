@@ -7025,7 +7025,7 @@
     "grammarVerified": false,
     "remote": null,
     "sensitive": false,
-    "brief": "Receiver counts since boot or the last clear stats: recovered packets, recalibrations and empty wakes.",
+    "brief": "Receiver counts since boot or the last clear stats: recovered packets, recalibrations, empty wakes and failed reads by cause.",
     "since": "8b35926"
   },
   {

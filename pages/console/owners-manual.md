@@ -857,8 +857,7 @@ See the [full direct-retry syntax](#15-complete-command-and-syntax-reference) at
 
 Normally the radio listens all the time. With `rx-duty-cycle`, while power saving is on, the
 radio sleeps between short listens and still wakes in time to catch every packet's start. It
-ships on every SX1262 repeater. It is on by default on the Heltec V4, Heltec T096 and Heltec
-Wireless Tracker V2, and off on other boards until it has been tested on them.
+ships on every SX1262 repeater and is on by default.
 
 ### Common tasks
 
@@ -867,7 +866,7 @@ Wireless Tracker V2, and off on other boards until it has been tested on them.
 | See what the radio is doing | `get radio.rxdc` | The mode, and whether the radio is sleeping between listens now |
 | Save power while power saving is on | `set radio.rxdc auto` | The radio sleeps between listens whenever power saving runs |
 | Always listen continuously | `set radio.rxdc off` | Stock behavior, even with power saving on |
-| Also save the LNA's power | `set radio.fem.rxdc on` | Heltec V4.3, T096 and Wireless Tracker V2 only; on by default |
+| Also save the LNA's power | `set radio.fem.rxdc on` | Heltec V4.3, V4.3 R8, T096 and Wireless Tracker V2 only; on by default |
 
 See the [full rx-duty-cycle syntax](#15-complete-command-and-syntax-reference) at the end.
 
@@ -1287,7 +1286,7 @@ These commands are available on SX1262 repeaters.
 | Command / syntax | Purpose and important limits |
 |---|---|
 | `get radio.rxdc` | Show the mode and what the radio is doing now. |
-| `set radio.rxdc <auto\|off>` | `auto` sleeps between listens while power saving runs; default `auto` on Heltec V4, T096 and Wireless Tracker V2, `off` elsewhere. |
+| `set radio.rxdc <auto\|off>` | `auto` sleeps between listens while power saving runs; default `auto`. |
 | `get radio.rxdc.timeout` | Show the false-preamble timeout setting. |
 | `set radio.rxdc.timeout <on\|off>` | Stop listening early on a false packet start; default off. |
 | `get radio.fem.rxdc` | Show whether the LNA is bypassed while the radio sleeps. |
