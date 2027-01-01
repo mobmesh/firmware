@@ -351,6 +351,17 @@ static void lna_cases() {
   build(false, false, &facts);
   relateLna(ev, note);
   CHECK(note.n == 0 && !ev.lna_available && ev.lna_off_better == 0);
+
+  // No study yet: with the LNA off the offer warns that a study turns it on; with it on, the plain offer.
+  outReset(out);
+  lnaFormatResult(nullptr, LNA_OFF, SF, 0, nullptr, out);
+  OUT("A study turns the LNA on half");
+  OUT("Rural, quiet sites only:");
+  CHECK(!outHas("Start one"));
+  outReset(out);
+  lnaFormatResult(nullptr, LNA_ON, SF, 0, nullptr, out);
+  OUT("Start one: diag radio.lna start");
+  CHECK(!outHas("Rural"));
 }
 
 static void power_cases() {

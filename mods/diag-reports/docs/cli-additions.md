@@ -215,7 +215,7 @@ diag radio.lna stop
 | --- | --- |
 | `hours` | Study length, 6-168; omitted means 48 |
 
-**Response:** progress (`📶 LNA: ⚪ Studying, <h> of <h>h`, pairs, neighbours, a leaning) while a study runs; otherwise the last result, its freezes per state, `~`, and the advice; `📶 LNA: ⚪ No Study Yet` before the first. `ERR: no switchable LNA on this board` for every form on boards without one, `ERR: study already running (diag radio.lna stop)`, `ERR: LNA auto test running, try again in a minute` (an auto test's pings take under a minute), `ERR: hours 6-168`, `ERR: no study running`.
+**Response:** progress (`📶 LNA: ⚪ Studying, <h> of <h>h`, pairs, neighbours, a leaning) while a study runs; otherwise the last result, its freezes per state, `~`, and the advice; `📶 LNA: ⚪ No Study Yet` before the first, with a warning while the LNA is off that a study runs it on half the time and suits rural, quiet sites only. `ERR: no switchable LNA on this board` for every form on boards without one, `ERR: study already running (diag radio.lna stop)`, `ERR: LNA auto test running, try again in a minute` (an auto test's pings take under a minute), `ERR: hours 6-168`, `ERR: no study running`.
 
 | Result | Meaning |
 | --- | --- |

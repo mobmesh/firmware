@@ -305,7 +305,15 @@ void lnaFormatResult(const LnaStudy* s, uint8_t live, uint8_t sf, int8_t tz_hour
   if (s == nullptr || s->result == LNA_V_NONE) {
     outLine(o, "📶 LNA: ⚪ No Study Yet");
     outSep(o);
-    outLine(o, "Start one: diag radio.lna start");
+    // A study from off runs the LNA on half the time, which can freeze a noisy site.
+    if (live == LNA_OFF) {
+      outLine(o, "A study turns the LNA on half");
+      outLine(o, "the time. Noisy sites can freeze.");
+      outLine(o, "Rural, quiet sites only:");
+      outLine(o, "diag radio.lna start");
+    } else {
+      outLine(o, "Start one: diag radio.lna start");
+    }
     return;
   }
   unsigned pairs = s->wins[LNA_ON] + s->wins[LNA_OFF] + s->ties;
